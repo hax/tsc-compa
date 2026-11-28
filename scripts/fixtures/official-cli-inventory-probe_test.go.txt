@@ -1,0 +1,141 @@
+package tsctests
+
+// Read-only overlay probe for the pinned TypeScript CLI test runner. Cases are
+// built inside Go test functions and helper closures, so source regexes cannot
+// enumerate the real argv/cwd. The runner calls recordCliInventory from its
+// shared tscInput.run entry point; this file only receives and classifies the
+// runner's own scenario name, argv, cwd, and edit count.
+//
+// Prototype scope: ordinary one-shot checks. Watch and build cases are
+// recorded, but explicitly marked not restored because their lifecycle is not a
+// single CLI process (edits additionally require incremental replay).
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"sort"
+	"sync"
+	"testing"
+)
+
+const cliInventoryRunnerCommit = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"
+
+type cliInventoryRecord struct {
+	Test             string   `json:"test"`
+	Scenario         string   `json:"scenario"`
+	Baseline         string   `json:"baseline"`
+	ID               string   `json:"id"`
+	Kind             string   `json:"kind"`
+	Args             []string `json:"args"`
+	ArgsPresent      bool     `json:"argsPresent"`
+	Cwd              string   `json:"cwd"`
+	Edits            int      `json:"edits"`
+	EnvKeys          []string `json:"envKeys"`
+	OutputIsTTY      bool     `json:"outputIsTTY"`
+	IgnoreCase       bool     `json:"ignoreCase"`
+	WindowsStyleRoot string   `json:"windowsStyleRoot"`
+	Restoration      string   `json:"restoration"`
+	Reason           string   `json:"reason,omitempty"`
+	Occurrences      int      `json:"occurrences"`
+}
+
+type cliInventoryEvidence struct {
+	RunnerCommit string               `json:"runnerCommit"`
+	Records      []cliInventoryRecord `json:"records"`
+}
+
+var cliInventoryMu sync.Mutex
+var cliInventorySeen = map[string]cliInventoryRecord{}
+
+func recordCliInventory(t *testing.T, test *tscInput, scenario string) {
+	if os.Getenv("TSC_CLI_INVENTORY_OUT") == "" {
+		return
+	}
+	build := containsCliArg(test.commandLineArgs, "-b", "--b", "-build", "--build")
+	watch := containsCliArg(test.commandLineArgs, "-w", "--w", "-watch", "--watch")
+	category := "check"
+	reason := ""
+	switch {
+	case watch:
+		category = "watch"
+		reason = "watch lifecycle is not a one-shot CLI invocation"
+	case build:
+		category = "build"
+		reason = "build/project runner call is enumerated from its original argv/cwd but not restored by this prototype"
+	}
+	restoration := "one-shot-check-candidate"
+	if category != "check" {
+		restoration = "not-supported"
+	} else if len(test.edits) > 0 {
+		restoration = "not-supported"
+		reason = "case has edits; incremental replay is outside the one-shot CLI prototype"
+	} else if len(test.env) > 0 {
+		restoration = "not-supported"
+		reason = "case sets environment variables; not represented by the initial one-shot fixture"
+	} else if test.outputIsTTY != nil {
+		restoration = "not-supported"
+		reason = "case controls TTY output; not represented by the initial one-shot fixture"
+	} else if test.ignoreCase {
+		restoration = "not-supported"
+		reason = "case requests case-insensitive host; not represented by the initial one-shot fixture"
+	} else if test.windowsStyleRoot != "" {
+		restoration = "not-supported"
+		reason = "case uses a Windows-style virtual root; not represented by the initial one-shot fixture"
+	}
+	id := test.getBaselineSubFolder() + "/" + test.subScenario
+	envKeys := make([]string, 0, len(test.env))
+	for key := range test.env {
+		envKeys = append(envKeys, key)
+	}
+	sort.Strings(envKeys)
+	occurrences := 1
+	cliInventoryMu.Lock()
+	if prior, ok := cliInventorySeen[id]; ok {
+		occurrences = prior.Occurrences + 1
+	}
+	cliInventorySeen[id] = cliInventoryRecord{
+		Test: t.Name(), Scenario: scenario, Baseline: test.getBaselineSubFolder(), ID: id, Kind: category,
+		Args: func() []string {
+			if test.commandLineArgs == nil {
+				return nil
+			}
+			return slices.Clone(test.commandLineArgs)
+		}(), ArgsPresent: test.commandLineArgs != nil, Cwd: test.cwd, Edits: len(test.edits),
+		EnvKeys: envKeys, OutputIsTTY: test.outputIsTTY != nil, IgnoreCase: test.ignoreCase,
+		WindowsStyleRoot: test.windowsStyleRoot, Restoration: restoration, Reason: reason, Occurrences: occurrences,
+	}
+	cliInventoryMu.Unlock()
+}
+
+func writeCliInventory() {
+	out := os.Getenv("TSC_CLI_INVENTORY_OUT")
+	if out == "" {
+		return
+	}
+	cliInventoryMu.Lock()
+	records := make([]cliInventoryRecord, 0, len(cliInventorySeen))
+	for _, record := range cliInventorySeen {
+		records = append(records, record)
+	}
+	cliInventoryMu.Unlock()
+	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
+	data, err := json.MarshalIndent(cliInventoryEvidence{RunnerCommit: cliInventoryRunnerCommit, Records: records}, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(out, append(data, '\n'), 0o644); err != nil {
+		panic(err)
+	}
+}
+
+func containsCliArg(args []string, values ...string) bool {
+	for _, arg := range args {
+		for _, value := range values {
+			if arg == value {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -1,0 +1,58 @@
+{
+  "runnerCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+  "records": [
+    {
+      "test": "TestTscComposite",
+      "scenario": "composite",
+      "baseline": "tsc",
+      "id": "tsc/converting to modules",
+      "kind": "check",
+      "args": ["--composite", "false"],
+      "argsPresent": true,
+      "cwd": "",
+      "edits": 1,
+      "envKeys": [],
+      "outputIsTTY": false,
+      "ignoreCase": false,
+      "windowsStyleRoot": "",
+      "restoration": "not-supported",
+      "reason": "case has edits; incremental replay is outside the one-shot CLI prototype",
+      "occurrences": 1
+    },
+    {
+      "test": "TestBuildCommandLine",
+      "scenario": "commandLine",
+      "baseline": "tsbuild",
+      "id": "tsbuild/different options",
+      "kind": "build",
+      "args": ["--build", "--verbose"],
+      "argsPresent": true,
+      "cwd": "",
+      "edits": 11,
+      "envKeys": [],
+      "outputIsTTY": false,
+      "ignoreCase": false,
+      "windowsStyleRoot": "",
+      "restoration": "not-supported",
+      "reason": "build/project runner call is enumerated from its original argv/cwd but not restored by this prototype",
+      "occurrences": 1
+    },
+    {
+      "test": "TestBuildResolveJsonModule",
+      "scenario": "resolveJsonModule",
+      "baseline": "tsbuild",
+      "id": "tsbuild/without-outDir",
+      "kind": "check",
+      "args": ["--resolveJsonModule"],
+      "argsPresent": true,
+      "cwd": "/home/src/workspaces/project",
+      "edits": 0,
+      "envKeys": [],
+      "outputIsTTY": false,
+      "ignoreCase": false,
+      "windowsStyleRoot": "",
+      "restoration": "one-shot-check-candidate",
+      "occurrences": 1
+    }
+  ]
+}

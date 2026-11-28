@@ -21,5 +21,10 @@ command line」一例的显式转录，供 [`official-cli-fixture.test.ts`](../o
 校准真实 CLI 调用。它记录原始用例字段、`cwd`、argv、官方基线的单条诊断与摘要；它是单例校准，
 不是官方 CLI 全套清单，也不代表尚不存在的运行器枚举接口。
 
+[`official-cli-inventory.sample.json`](official-cli-inventory.sample.json) 是真实 Go runner
+探针输出的三条代表性记录（编辑型 check、build、普通 one-shot check），供
+[`official-cli-inventory.test.ts`](../official-cli-inventory.test.ts) 校验证据 schema、
+分类和汇总；它不是全量清单，也不替换生成的 `.cache` 产物。
+
 新增或修改样本时注明读取它的测试及要覆盖的行为，只保留测试所需的内容。
 上游测试集、临时输出和完整运行报告不放在这里。
