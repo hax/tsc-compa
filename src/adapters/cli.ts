@@ -3,13 +3,15 @@
 // v0 用它驱动输出 JSON 诊断数组的检查器 CLI（固定参数 `--json`）。这种方式每案
 // 付一次进程启动成本，只适合做冒烟与协议验证；正式批量口径见 adapters/batch.ts。
 
-import { formatDiagnosticHeader } from "../diagnostic.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializeCase } from "../case.ts";
+import { formatDiagnosticHeader } from "../diagnostic.ts";
 import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic } from "../types.ts";
+import type { ProjectInput } from "../project-input.ts";
+import { projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 /** 已解析诊断的摘要流；空数组给出明确空串。 */
 export function renderDiagnostics(diagnostics: Diagnostic[]): string {
@@ -69,6 +71,33 @@ export class CliAdapter implements Adapter {
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.fixedOptions = options.fixedOptions;
     this.supportsOptions = options.supportsOptions ?? false;
+  }
+
+  /** Shared project executor; the checker-specific --json contract stays here. */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    const extra = [...this.args];
+    return runProjectCli(id, input, {
+      invocation: (materialized) => ({
+        args: [this.bin, ...extra, ...projectInvocationArgv(materialized)],
+        timeoutMs: this.timeoutMs,
+        lastNormalExit: 1,
+      }),
+      parse: (root, _cwd, stdout, stderr, exitCode) => this.parseProjectOutput(root, stdout, stderr, exitCode),
+    });
+  }
+
+  private parseProjectOutput(tmp: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
+    if (exitCode < 0 || exitCode > 1) {
+      return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: stderr.slice(0, 200) };
+    }
+    const parsed = this.parseDiagnostics(tmp, stdout);
+    if (parsed === null) {
+      return { status: "crash", diagnostics: [], reason: "实现输出不是 JSON", message: stdout.slice(0, 200) };
+    }
+    if (parsed.length === 0 && exitCode !== 0) {
+      return { status: "crash", diagnostics: [], reason: `实现退出状态 ${exitCode} 且没有诊断`, message: `stdout=${stdout.slice(0, 200)} stderr=${stderr.slice(0, 200)}` };
+    }
+    return { status: "ok", diagnostics: parsed, fullText: renderDiagnostics(parsed) };
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {

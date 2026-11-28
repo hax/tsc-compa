@@ -10,15 +10,17 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
 import { processFailure } from "./process-failure.ts";
 import { parseExtendedDiagnostics } from "../perf.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
+import type { ProjectInput } from "../project-input.ts";
 import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 export interface ParsedTscOutput {
-  diagnostics: Diagnostic[];
+  diagnostics: ReturnType<typeof parsePlainDiagnostics>["diagnostics"];
   /**
    * 完整诊断摘要流（与官方 `.errors.txt` 摘要区同口径）：每条诊断的首行 + 其
    * 缩进续行，按实现输出顺序拼接；临时目录之外的文件（lib 等）整体剔除，连带
@@ -59,6 +61,72 @@ export function parseTscOutput(tmp: string, text: string): Diagnostic[] {
   return parseTscOutputDetailed(tmp, text).diagnostics;
 }
 
+/** Normalize syntax/config diagnostics that have no source position. */
+export function projectOutputPath(root: string, cwd: string, file: string): string {
+  const absolute = isAbsolute(file) ? resolve(file) : resolve(cwd, file);
+  const rel = relative(root, absolute);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return file;
+  return rel.split(sep).join("/");
+}
+
+export function tscProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number, timeoutMs = 30_000): ProjectCliParse {
+  const text = `${stdout}${stderr}`;
+  if (exitCode < 0 || exitCode > 2) {
+    return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: text.slice(0, 200) };
+  }
+  const parsedRoot = parsePlainDiagnostics(root, cwd, text, { preserveProject: true });
+  if (parsedRoot.headerLines === 0 && parsedRoot.diagnostics.length === 0 && looksLikePrettyDiagnostics(text)) {
+    return { status: "skip", diagnostics: [], reason: "实现输出为 pretty 诊断（暂不支持可靠解析）", message: text.slice(0, 500) };
+  }
+  // Positionless TS diagnostics are valid comparison evidence. Keep the
+  // original ordered mix of positioned and positionless diagnostics.
+  const diagnostics = parsedRoot.projectDiagnostics ?? parsedRoot.diagnostics;
+  const positionless = diagnostics.filter((d) => d.location === null);
+  if (positionless.length > 0) {
+    if (positionless.every(isConfigurationRejection)) {
+      return { status: "ok", diagnostics, disposition: "configuration-rejected", fullText: parsedRoot.rendered };
+    }
+    // A known global diagnostic remains comparable evidence; only an
+    // unrecognized bare line means output could not be classified.
+    if (positionless.every((d) => d.code >= 1000)) {
+      return { status: "ok", diagnostics, fullText: parsedRoot.rendered };
+    }
+    return { status: "skip", diagnostics, reason: "实现输出含无法归类的无文件位置诊断", message: text.slice(0, 500) };
+  }
+  const unsupported = unsupportedCliDiagnostics(exitCode, parsedRoot, text);
+  if (unsupported !== null) {
+    return { status: "skip", diagnostics, reason: unsupported };
+  }
+  if (diagnostics.length === 0 && exitCode !== 0) {
+    return { status: "skip", diagnostics: [], reason: `实现退出状态 ${exitCode} 且没有可比较诊断`, message: text.slice(0, 500) };
+  }
+  const explained = parsedRoot.headerLines > 0 || parsedRoot.outsideHeaders > 0 ||
+    parsedRoot.unpositioned.length > 0 || containsOnlyKnownAuxiliaryLines(text);
+  if (diagnostics.length === 0 && !explained && text.trim().length > 0) {
+    return { status: "skip", diagnostics: [], reason: "实现输出无法解析为诊断", message: text.slice(0, 500) };
+  }
+  return { status: "ok", diagnostics, fullText: parsedRoot.rendered, checkMs: parseExtendedDiagnostics(text)?.checkMs };
+}
+
+/**
+ * Conservative timeout-path parser: only complete diagnostic header blocks are
+ * kept; a nonempty unparsed remainder invalidates the partial result.
+ */
+export function tscPartialProjectParse(root: string, cwd: string, stdout: string, stderr: string): ProjectCliParse {
+  const text = `${stdout}${stderr}`;
+  const parsed = parsePlainDiagnostics(root, cwd, text, { preserveProject: true });
+  const completeText = completeLineText(text);
+  const complete = parsePlainDiagnostics(root, cwd, completeText, { preserveProject: true });
+  if (complete.headerLines + complete.unpositioned.length === 0 || parsed.outsideHeaders > 0) {
+    return { status: "skip", diagnostics: [], reason: "超时输出没有完整的诊断摘要" };
+  }
+  return {
+    status: "ok",
+    diagnostics: complete.projectDiagnostics ?? complete.diagnostics,
+    fullText: complete.rendered,
+  };
+}
+
 export interface TscCliAdapterOptions {
   name?: string;
   /** tsc 可执行文件路径。 */
@@ -90,6 +158,21 @@ export class TscCliAdapter implements Adapter {
     // 这些统计行，性能附录则用它拿 Check 时间（缺失时退 wall 口径）。
     this.extraArgs = ["--noEmit", "--pretty", "false", "--extendedDiagnostics", ...(options.extraArgs ?? [])];
     this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  /** Shared project executor path; the legacy per-case check is unchanged. */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    return runProjectCli(id, input, {
+      invocation: (materialized, input) => ({
+        args: [this.bin, ...this.extraArgs, ...projectInvocationArgv(materialized), ...(input.invocation.kind === "cli" ? [] : ["--pretty", "false"])],
+        timeoutMs: this.timeoutMs,
+        lastNormalExit: 2,
+      }),
+      parse: (root, cwd, stdout, stderr, exitCode) => tscProjectParse(root, cwd, stdout, stderr, exitCode, this.timeoutMs),
+      // Captured complete diagnostic blocks can still be compared; do not invent
+      // a clean result from truncated bytes.
+      parsePartial: (root, cwd, stdout, stderr) => tscPartialProjectParse(root, cwd, stdout, stderr),
+    });
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {

@@ -13,15 +13,17 @@
 // 该适配器只接受显式二进制（`bun-check:<bin>` 或 `BUN_CHECK_BIN`），避免把
 // 当前 runner 的 Bun 版本误当成被评估的候选。
 
-import { formatDiagnosticHeader } from "../diagnostic.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIXED_STRICT_ESNEXT, materializeCase } from "../case.ts";
 import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic } from "../types.ts";
+import type { ProjectInput } from "../project-input.ts";
 import { processFailure } from "./process-failure.ts";
-import { parsePlainDiagnostics } from "./plain-diagnostics.ts";
+import { formatDiagnosticHeader } from "../diagnostic.ts";
+import { parsePlainDiagnostics, type LocatedDiagnostic } from "./plain-diagnostics.ts";
+import { isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 /** 只控制 harness/输出、不属于 tsconfig 的 CLI 选项。 */
 const HARNESS_ONLY = new Set([
@@ -66,22 +68,22 @@ function diagnosticKey(d: Diagnostic): string {
  * max(count_stdout, count_stderr)，不把整段拼接后跨流去重。
  * 顺序以 stdout 为主，stderr 中 stdout 没有出现的诊断追加在后面。
  */
-function mergeDiagnostics(tmp: string, stdout: string, stderr: string): Diagnostic[] {
-  const fromStdout = parsePlainDiagnostics(tmp, withoutSummaryLines(stdout)).diagnostics;
-  const fromStderr = parsePlainDiagnostics(tmp, withoutSummaryLines(stderr)).diagnostics;
+function mergeDiagnostics(tmp: string, stdout: string, stderr: string, cwd = tmp): LocatedDiagnostic[] {
+  const fromStdout = parsePlainDiagnostics(tmp, cwd, withoutSummaryLines(stdout)).diagnostics;
+  const fromStderr = parsePlainDiagnostics(tmp, cwd, withoutSummaryLines(stderr)).diagnostics;
   // 以诊断条数更多的流作为权威顺序；相等时 stdout 优先（Bun 文档口径）。
   const authoritative = fromStderr.length > fromStdout.length ? fromStderr : fromStdout;
   const secondary = authoritative === fromStderr ? fromStdout : fromStderr;
-  const countOf = (diagnostics: Diagnostic[]): Map<string, number> => {
+  const countOf = (diagnostics: LocatedDiagnostic[]): Map<string, number> => {
     const counts = new Map<string, number>();
     for (const d of diagnostics) counts.set(diagnosticKey(d), (counts.get(diagnosticKey(d)) ?? 0) + 1);
     return counts;
   };
   const authoritativeCounts = countOf(authoritative);
   const secondaryCounts = countOf(secondary);
-  const merged: Diagnostic[] = [];
+  const merged: LocatedDiagnostic[] = [];
   const emitted = new Map<string, number>();
-  const push = (d: Diagnostic): void => {
+  const push = (d: LocatedDiagnostic): void => {
     const key = diagnosticKey(d);
     const limit = Math.max(authoritativeCounts.get(key) ?? 0, secondaryCounts.get(key) ?? 0);
     const used = emitted.get(key) ?? 0;
@@ -192,6 +194,69 @@ function checkMsOf(text: string): number | undefined {
   return m === null ? undefined : Number(m[1]);
 }
 
+/** Bun check project-output handling; process lifecycle is shared. */
+export function bunProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
+  const text = `${stdout}\n${stderr}`;
+  if (exitCode < 0 || exitCode > 1) {
+    return { status: "crash", diagnostics: [], reason: `Bun check 异常退出（status=${exitCode}）`, message: text.slice(0, 300) };
+  }
+  const diagnostics = mergeDiagnostics(root, stdout, stderr, cwd);
+  const config = CONFIG_ERROR.exec(text);
+  if (config !== null) {
+    const code = Number(config[1]);
+    const message = config[2]!.trim();
+    if (isConfigurationRejection({ code })) {
+      // Keep source diagnostics printed alongside the configuration error.
+      const configDiagnostic: Diagnostic = { code, severity: "error", message, location: null };
+      if (diagnostics.some((d) => d.code === code && d.location === null)) {
+        return { status: "ok", diagnostics, disposition: "configuration-rejected", fullText: renderedOf(diagnostics) };
+      }
+      const all: Diagnostic[] = [configDiagnostic, ...diagnostics];
+      return {
+        status: "ok",
+        diagnostics: all,
+        disposition: "configuration-rejected",
+        fullText: all.map((d) => d.fullText ?? formatDiagnosticHeader(d)).join("\n"),
+      };
+    }
+    return { status: "skip", diagnostics, reason: `Bun 配置输出无法处理（TS${code}）：${message}`, message: text.slice(0, 500) };
+  }
+  if (diagnostics.length === 0) {
+    if (parsePlainDiagnostics(root, cwd, withoutSummaryLines(text)).headerLines > 0) {
+      return { status: "skip", diagnostics: [], reason: "Bun 诊断无法映射到用例文件", message: text.slice(0, 300) };
+    }
+    if (exitCode === 1) {
+      const cli = CLI_ERROR.exec(stderr) ?? CLI_ERROR.exec(stdout);
+      const message = cli?.[1]?.trim() ?? "Bun check 报告错误但没有可解析诊断";
+      if (OPTION_CLI_ERROR.test(cli?.[0] ?? "")) {
+        const diagnosticText = /error TS(\d+):\s*(.*)/.exec(message) ?? /error TS(\d+):\s*(.*)/.exec(text);
+        if (diagnosticText !== null) {
+          const code = Number(diagnosticText[1]);
+          return {
+            status: "ok", diagnostics: [{ code, severity: "error", message: diagnosticText[2], location: null }],
+            disposition: "configuration-rejected",
+          };
+        }
+        return { status: "skip", diagnostics: [], reason: `Bun check 拒绝不支持的选项：${message}`, message: text.slice(0, 300) };
+      }
+      return { status: "skip", diagnostics: [], reason: message, message: text.slice(0, 300) };
+    }
+  }
+  return {
+    status: "ok",
+    diagnostics,
+    fullText: renderedOf(diagnostics),
+    checkMs: checkMsOf(text),
+  };
+}
+
+/** Bun output before a deadline: complete parsed blocks only, never invent clean. */
+export function bunPartialProjectParse(root: string, cwd: string, stdout: string, stderr: string): ProjectCliParse {
+  const diagnostics = mergeDiagnostics(root, stdout, stderr, cwd);
+  if (diagnostics.length === 0) return { status: "skip", diagnostics: [], reason: "超时输出没有完整诊断" };
+  return { status: "ok", diagnostics, fullText: renderedOf(diagnostics) };
+}
+
 export interface BunCheckAdapterOptions {
   name?: string;
   /** 固定版本的 Bun 可执行文件。 */
@@ -216,6 +281,22 @@ export class BunCheckAdapter implements Adapter {
     this.bin = options.bin;
     this.extraArgs = options.extraArgs ?? [];
     this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  /** Shared project executor path; writes no derived tsconfig. */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    const env: Record<string, string | undefined> = { ...process.env, NO_COLOR: "1" };
+    delete env.FORCE_COLOR;
+    return runProjectCli(id, input, {
+      invocation: (materialized) => ({
+        args: [this.bin, "check", "--no-script", "--no-pretty", "--all", "--timing", ...projectInvocationArgv(materialized)],
+        env,
+        timeoutMs: this.timeoutMs,
+        lastNormalExit: 1,
+      }),
+      parse: (root, cwd, stdout, stderr, exitCode) => bunProjectParse(root, cwd, stdout, stderr, exitCode),
+      parsePartial: (root, cwd, stdout, stderr) => bunPartialProjectParse(root, cwd, stdout, stderr),
+    });
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {
