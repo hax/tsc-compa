@@ -619,8 +619,6 @@ async function main(): Promise<void> {
     const expectationArgs = toTscArgs(options, [...referenceDefaults, ...args.baseArgsExtra]);
     const adapterArgs = toTscArgs(options, [...(args.optionStrategy === "aligned" ? referenceDefaults : []), ...args.baseArgsExtra, ...args.adapterArgsExtra]);
     let expectation: ExpectationResult;
-    // 官方基线原文（T3 字节比对用）；现场生成期望时为 null。
-    let baselineText: string | null = null;
     if (args.expectationSource === "official-baseline") {
       const official = variant.configName === ""
         ? expectationFromOfficialBaseline(args.corpus, parsed.id, parsed)
@@ -631,7 +629,6 @@ async function main(): Promise<void> {
         records.push({ ...skipRecord(id, `官方基线:${official.reason}`, staticTags), options, expectedArgs: expectationArgs, actualArgs: adapterArgs });
         continue;
       }
-      baselineText = official.text;
       officialInputs.update(`${JSON.stringify([id, official.text])}\n`);
       expectation = { status: "ok", diagnostics: official.diagnostics, fullText: official.text === null ? "" : summaryBlockOf(official.text) };
     } else if (apiReference !== null) {
@@ -709,9 +706,10 @@ async function main(): Promise<void> {
         options, expectedArgs: expectationArgs, actualArgs: adapterArgs });
       continue;
     }
-    const record = compareCase(id, expectation.diagnostics, outcome.diagnostics, tags, baselineText, outcome.fullText ?? null, {
+    const record = compareCase(id, expectation.diagnostics, outcome.diagnostics, tags, {
       equivalentCodes,
       expectedOutput: expectation.fullText,
+      actualOutput: outcome.fullText,
       expectedExitCode: expectation.exitCode,
       actualExitCode: outcome.exitCode,
     });
@@ -885,7 +883,6 @@ async function main(): Promise<void> {
     fp: r.fp.map((d) => `${d.file}:${d.line + 1}:${d.col + 1} TS${d.code}`),
     missed: r.missed.map((d) => `${d.file}:${d.line + 1}:${d.col + 1} TS${d.code}`),
     misanchor: r.misanchor,
-    tier: r.tier,
   }));
   mkdirSync(args.out, { recursive: true });
   writeFileSync(join(args.out, "metrics.json"), `${JSON.stringify(metrics, null, 2)}\n`);

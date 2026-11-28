@@ -61,8 +61,6 @@ const BASE_TOTALS: Record<string, unknown> = {
   missTotal: 1,
   messageMismatch: 0,
   coverage: 0.75,
-  byTier: { none: 0, location: 0, category: 0, text: 1, full: 2 },
-  t3Failures: [["elaboration", 1]],
 };
 
 /** 最小但完整的 metrics（只含报告用到的字段），用于断言字段与确定性。 */
@@ -73,29 +71,15 @@ function metricsOf(overrides: FixtureMetrics = {}): Record<string, unknown> {
     ...(overrides.comparison !== undefined ? { comparison: overrides.comparison } : {}),
     skips: overrides.skips ?? [],
     byCode: overrides.byCode ?? { fp: [], miss: [] },
-    samples: overrides.samples ?? { fp: [], miss: [], textDiff: [], messageDiff: [], t3: [] },
+    samples: overrides.samples ?? { fp: [], miss: [], messageDiff: [] },
   };
 }
 
 const BASE_DETAILS = [
-  { id: "compiler/a.ts", status: "ran", expected: 2, actual: 2, hits: 2, fp: [], missed: [], misanchor: 0, tier: "full" },
-  { id: "compiler/b.ts", status: "ran", expected: 2, actual: 3, hits: 1, fp: ["x"], missed: [], misanchor: 0, tier: "text" },
-  { id: "compiler/c.ts", status: "ran", expected: 0, actual: 0, hits: 0, fp: [], missed: [], misanchor: 0, tier: "full" },
+  { id: "compiler/a.ts", status: "ran", expected: 2, actual: 2, hits: 2, fp: [], missed: [], misanchor: 0 },
+  { id: "compiler/b.ts", status: "ran", expected: 2, actual: 3, hits: 1, fp: ["x"], missed: [], misanchor: 0 },
+  { id: "compiler/c.ts", status: "ran", expected: 0, actual: 0, hits: 0, fp: [], missed: [], misanchor: 0 },
 ];
-
-function detailsWithTier(entries: [string, string][]): Record<string, unknown>[] {
-  return entries.map(([id, tier]) => ({
-    id,
-    status: "ran",
-    expected: 1,
-    actual: 1,
-    hits: 1,
-    fp: [],
-    missed: [],
-    misanchor: 0,
-    tier,
-  }));
-}
 
 const NEW_FIELDS = {
   code: "equal",
@@ -145,7 +129,6 @@ function newDetails(overrides: Record<string, unknown> = {}): Record<string, unk
     fp: [],
     missed: [],
     misanchor: 0,
-    tier: "full",
     ...overrides,
   };
 }
@@ -184,14 +167,14 @@ const SAME_V2_SCOPE = {
 };
 
 describe("报告渲染：最小 metrics 输入", () => {
-  test("Markdown 含标题、摘要卡、阶梯、头部口径", () => {
+  test("Markdown 含标题、摘要卡及运行信息", () => {
     const { markdown } = generateReport({ metrics: metricsOf(), details: BASE_DETAILS, source: ".cache/run" });
     expect(markdown).toContain("# tsc-compa 兼容性报告 — 6.0.3");
     expect(markdown).toContain("覆盖 75.0%");
     expect(markdown).toContain("| 覆盖率 | 75.0% |");
     expect(markdown).toContain("| 假阳性 | 1 例 / 1 条 |");
     expect(markdown).toContain("| 漏报 | 1 条 |");
-    expect(markdown).toContain("T3 全文");
+    expect(markdown).toContain("两档比较未提供");
     expect(markdown).toContain("生成时间");
     expect(markdown).toContain("2026-11-16T00:00:00.000Z");
     expect(markdown).toContain("期望源");
@@ -203,15 +186,14 @@ describe("报告渲染：最小 metrics 输入", () => {
     expect(markdown).toContain("没有提供上次运行数据");
   });
 
-  test("HTML 自包含：内联 CSS、内联 SVG、无外部资源标签", () => {
+  test("HTML 自包含：内联 CSS、无外部资源标签", () => {
     const { html } = generateReport({ metrics: metricsOf(), details: BASE_DETAILS, source: ".cache/run" });
     expect(html.startsWith("<!doctype html>")).toBe(true);
     expect(html).toContain("<style>");
-    expect(html).toContain("<svg");
-    expect(html).toContain("T3 全文");
+    expect(html).toContain("两档比较未提供");
+    expect(html).not.toContain("<svg");
     expect(html).not.toMatch(/<link\b/);
     expect(html).not.toMatch(/<script\b/);
-    // 唯一允许出现的 http 前缀是 SVG 命名空间；不能有真正加载外部资源的标签/URL。
     expect(html).not.toMatch(/<img\b|<iframe\b|src="https?:|url\(https?:/);
   });
 
@@ -226,20 +208,20 @@ describe("报告渲染：最小 metrics 输入", () => {
     expect(JSON.stringify({ metrics, details })).toBe(snapshot);
   });
 
-  test("旧版/残缺 metrics 不崩：缺 byTier/samples 时退化为 n/a", () => {
+  test("残缺 metrics 不崩：缺覆盖率和两档结论时显示未提供", () => {
     const { markdown, html } = generateReport({
       metrics: { meta: { ...BASE_META, adapter: "none" }, totals: { cases: 1, ran: 1, skipped: 0 } },
       details: [],
     });
-    expect(markdown).toContain("没有 T0–T3 分档数据");
-    expect(html).toContain("没有 T0–T3 分档数据");
+    expect(markdown).toContain("两档比较未提供");
+    expect(html).toContain("两档比较未提供");
     expect(markdown).toContain("n/a");
     expect(markdown).toContain("none");
   });
 
   test("缺 details.json：按 metrics 的 fp/漏报/样例判断失败，不误报「未发现」", () => {
     const withSamples = generateReport({
-      metrics: metricsOf({ samples: { fp: ["a.ts:1:1 TS1000", "b.ts:2:3 TS1001"], miss: [], textDiff: [], messageDiff: [], t3: [] } }),
+      metrics: metricsOf({ samples: { fp: ["a.ts:1:1 TS1000", "b.ts:2:3 TS1001"], miss: [], messageDiff: [] } }),
       details: [],
     });
     expect(withSamples.markdown).not.toContain("未发现失败或回归");
@@ -248,27 +230,47 @@ describe("报告渲染：最小 metrics 输入", () => {
     expect(withSamples.html).toContain("没有 <code>details.json</code>");
     // 连样例都没保留时，totals 里的假阳性也要触发失败小节。
     const totalsOnly = generateReport({
-      metrics: metricsOf({ samples: { fp: [], miss: [], textDiff: [], messageDiff: [], t3: [] } }),
+      metrics: metricsOf({ samples: { fp: [], miss: [], messageDiff: [] } }),
       details: [],
     });
     expect(totalsOnly.markdown).not.toContain("未发现失败或回归");
-    expect(totalsOnly.markdown).toContain("T3 未达 1 例");
+    expect(totalsOnly.markdown).toContain("假阳性 | 1 例 / 1 条");
     // 只有「位置命中但文案不同」的差异也不能落到「未发现」。
     const mismatchOnly = generateReport({
       metrics: metricsOf({
         totals: { messageMismatch: 2, fpCases: 0, fpTotal: 0, missTotal: 0, misanchorTotal: 0 },
-        samples: { fp: [], miss: [], textDiff: [], messageDiff: [], t3: [] },
+        samples: { fp: [], miss: [], messageDiff: [] },
       }),
       details: [],
     });
     expect(mismatchOnly.markdown).toContain("首行文案不同 2 条");
     expect(mismatchOnly.markdown).not.toContain("未发现失败或回归");
+    expect(mismatchOnly.html).toContain("首行文案不同 2 条");
+  });
+
+  test("首行文案样例不依赖逐案数据、分级或其他差异项", () => {
+    const sample = 'a.ts:1:1 TS2322 expected="<expected>" actual="actual"';
+    const { markdown, html } = generateReport({
+      metrics: metricsOf({
+        totals: { messageMismatch: 0, fpCases: 0, fpTotal: 0, missTotal: 0, misanchorTotal: 0 },
+        samples: { messageDiff: [sample] },
+      }),
+      details: [],
+    });
+    for (const report of [markdown, html]) {
+      expect(report).toContain("首行文案差异样例");
+      expect(report).toContain("a.ts:1:1 TS2322");
+      expect(report).not.toContain("未发现失败或回归");
+    }
+    expect(markdown).toContain(`\`${sample}\``);
+    expect(html).toContain("&lt;expected&gt;");
+    expect(html).not.toContain("<expected>");
   });
 
   test("行内代码围栏按内容里最长反引号串加长，避免提前闭合", () => {
     const { markdown } = generateReport({
       metrics: metricsOf({
-        samples: { fp: ["a.ts:1:1 TS1000 ```", "c.ts:4:5 TS1002 `x`"], miss: [], textDiff: [], messageDiff: [], t3: [] },
+        samples: { fp: ["a.ts:1:1 TS1000 ```", "c.ts:4:5 TS1002 `x`"], miss: [], messageDiff: [] },
       }),
       details: BASE_DETAILS,
     });
@@ -276,15 +278,6 @@ describe("报告渲染：最小 metrics 输入", () => {
     expect(markdown).toContain("```` a.ts:1:1 TS1000 ``` ````");
     // 含单反引号的样例用 2 连围栏；内容以反引号收尾时两侧补空格。
     expect(markdown).toContain("`` c.ts:4:5 TS1002 `x` ``");
-  });
-
-  test("非官方期望源（tsc 现场生成）：T3 全文档标注为不可比", () => {
-    const { markdown, html } = generateReport(
-      { metrics: metricsOf({ meta: { expectationSource: "tsc" } }), details: BASE_DETAILS },
-      {},
-    );
-    expect(markdown).toContain("T3 全文档只对无期望错误的用例成立");
-    expect(html).toContain("T3 全文档只对无期望错误的用例成立");
   });
 
   test("门禁失败：Markdown 与 HTML 都给出失败结论与逐项检查", () => {
@@ -312,7 +305,7 @@ describe("报告渲染：最小 metrics 输入", () => {
   test("HTML 转义：实现名、样例、跳过原因都不以裸 HTML 出现", () => {
     const metrics = metricsOf({
       skips: [['<script>alert("skip")</script>', 2]],
-      samples: { fp: ["<img src=x onerror=alert(1)> TS9999"], miss: [], textDiff: [], messageDiff: [], t3: [] },
+      samples: { fp: ["<img src=x onerror=alert(1)> TS9999"], miss: [], messageDiff: [] },
     });
     const { markdown, html } = generateReport(
       { metrics, details: [{ ...BASE_DETAILS[1]!, id: 'evil"><script>alert(1)</script>' }] },
@@ -355,7 +348,6 @@ describe("新两档报告：比较主视图与逐案展开", () => {
     expect(markdown).toContain("| 兼容档 | 1 | 1 | 1 |");
     expect(markdown).toContain("| 严格一致档 | 0 | 2 | 1 |");
     expect(markdown).toContain("| 完整输出 | 0 | 2 | 1 |");
-    expect(markdown).toContain("（严格一致不是旧 T3 全文比较）");
     expect(html).toContain("<h2>两档比较</h2>");
     expect(html).toContain("兼容档");
   });
@@ -459,13 +451,26 @@ describe("新两档报告：比较主视图与逐案展开", () => {
     expect(markdown).toContain("参考 未提供；候选 `（无）`");
   });
 
-  test("旧详情缺 comparison：两档保持未提供，不用 T3 反推严格一致", () => {
-    const { markdown, html } = generateReport({ metrics: metricsOf(), details: BASE_DETAILS });
-    expect(markdown).not.toContain("## 两档比较");
-    expect(markdown).not.toContain("严格一致档 通过");
-    expect(html).not.toContain("<h2>两档比较</h2>");
-    // 旧 T3 仍显示，但明确是过渡参考。
-    expect(markdown).toContain("旧 metrics.totals 的 T0–T3 阶梯");
+  test("历史产物继续显示公共指标，忽略不认识的旧字段且不改写原数据", () => {
+    const plain = { metrics: metricsOf(), details: BASE_DETAILS };
+    const historical = {
+      metrics: metricsOf({
+        totals: { byTier: { full: 3 }, t3Failures: [["retired-reason", 1]] },
+        samples: { t3: ["retired-sample"], textDiff: ["retired-text-sample"] },
+      }),
+      details: BASE_DETAILS.map((detail) => ({ ...detail, tier: "full", t3Reason: "retired-reason" })),
+    };
+    const snapshot = JSON.stringify(historical);
+    const { markdown, html } = generateReport(historical);
+    expect({ markdown, html }).toEqual(generateReport(plain));
+    for (const report of [markdown, html]) {
+      expect(report).toContain("两档比较未提供");
+      expect(report).toContain("75.0%");
+      expect(report).toContain("假阳性");
+      expect(report).toContain("漏报");
+      expect(report).not.toMatch(/retired-|T[0-3]\b/);
+    }
+    expect(JSON.stringify(historical)).toBe(snapshot);
   });
 
   test("meta 的可追溯信息：manifest/选项策略/参考与候选 provenance；默认与对齐可区分", () => {
@@ -606,15 +611,15 @@ describe("meta.ratchet / meta.gate.reported", () => {
     expect(html).toContain("严格一致回退");
   });
 
-  test("旧 ratchet 结构标旧归档，不推断 profile；门槛不把比较失败当阻断", () => {
+  test("回归记录没有逐项证据时标未提供；门槛不把比较失败当阻断", () => {
     const metrics = metricsOf({
       meta: { ratchet: { path: "config/ratchet-ts71-official.tsv", regressions: 1, improvements: 0, wrote: false, initialized: false } },
       comparison: { compatibility: { pass: 0, fail: 1, unknown: 0 }, strict: { pass: 0, fail: 1, unknown: 0 }, fields: {} },
     });
     const { markdown } = generateReport({ metrics, details: [newDetails()] });
-    expect(markdown).toContain("回归记录（旧 T0–T3 归档）");
-    expect(markdown).toContain("没有 profile / regressionDetails / blocking 信息");
-    expect(markdown).toContain("旧记录未提供阻断信息");
+    expect(markdown).toContain("回归记录（保护档未提供）");
+    expect(markdown).toContain("逐项回归：未提供");
+    expect(markdown).toContain("阻断信息未提供");
     expect(markdown).toContain("本次没有阻断项");
   });
 });
@@ -657,7 +662,7 @@ describe("报告数据逃逸", () => {
       },
       comparison: { compatibility: { pass: 0, fail: 1, unknown: 0 }, strict: { pass: 0, fail: 1, unknown: 0 }, fields: {} },
       skips: [[evil, 1]],
-      samples: { fp: [evil], miss: [], textDiff: [], messageDiff: [], t3: [] },
+      samples: { fp: [evil], miss: [], messageDiff: [] },
     });
     const { markdown, html } = generateReport({ metrics, details: [details, detail] }, { title: evil, notes: [evil], implName: evil });
     expect(html).not.toContain(evil);
@@ -742,51 +747,26 @@ describe("报告 delta 与逐例回归", () => {
     expect(markdown).not.toContain("compiler/unverified.ts");
   });
 
-  test("覆盖率/假阳性变化与档位回落在 Markdown 里对比出来", () => {
+  test("两份缺少两档结论的报告只对照覆盖率和多报等公共指标", () => {
     const previous = {
       metrics: metricsOf({
         totals: { coverage: 1, hitTotal: 4, fpCases: 0, fpTotal: 0, passCases: 3, skipped: 0 },
         meta: { generatedAt: "2026-11-15T00:00:00.000Z" },
       }),
-      details: detailsWithTier([
-        ["compiler/a.ts", "full"],
-        ["compiler/b.ts", "full"],
-        ["compiler/c.ts", "full"],
-      ]),
+      details: BASE_DETAILS,
     };
-    const current = {
-      metrics: metricsOf(),
-      details: [
-        { id: "compiler/a.ts", status: "ran", expected: 2, actual: 2, hits: 2, fp: [], missed: [], misanchor: 0, tier: "full" },
-        { id: "compiler/b.ts", status: "ran", expected: 2, actual: 2, hits: 2, fp: [], missed: [], misanchor: 0, tier: "text" },
-        { id: "compiler/c.ts", status: "ran", expected: 0, actual: 0, hits: 0, fp: [], missed: [], misanchor: 0, tier: "full" },
-      ],
-    };
+    const current = { metrics: metricsOf(), details: BASE_DETAILS };
     const { markdown, html } = generateReport(current, { previous });
-    expect(markdown).toContain("对比基准：2026-11-15T00:00:00.000Z");
-    expect(markdown).toContain("-25.0pp");
-    expect(markdown).toContain("（变差）");
-    expect(markdown).toContain("逐例变化（1 例回归 / 0 例改善）");
-    expect(markdown).toContain("回归** `compiler/b.ts`：T3 全文 → T2 文案");
-    expect(html).toContain("回归（1）");
-    expect(html).toContain("class=\"worse\"");
+    for (const report of [markdown, html]) {
+      expect(report).toContain("2026-11-15T00:00:00.000Z");
+      expect(report).toContain("-25.0pp");
+      expect(report).toContain("只列公共指标");
+      expect(report).not.toContain("逐例变化");
+    }
+    expect(html).toContain('class="worse"');
   });
 
-  test("跳过与不再运行也算回归", () => {
-    const previous = {
-      metrics: metricsOf({ totals: { skipped: 0 } }),
-      details: [{ id: "compiler/a.ts", status: "ran", expected: 1, actual: 1, hits: 1, fp: [], missed: [], misanchor: 0, tier: "full" }],
-    };
-    const current = {
-      metrics: metricsOf({ totals: { skipped: 1, ran: 2 } }),
-      details: [{ id: "compiler/a.ts", status: "skip", skipReason: "实现返回 timeout" }],
-    };
-    const { markdown } = generateReport(current, { previous });
-    expect(markdown).toContain("不再运行：实现返回 timeout");
-    expect(markdown).toContain("1 例回归");
-  });
-
-  test("v2 delta：严格一致 pass → 仅兼容是字段/逐例回归，不按 legacy T3 推断", () => {
+  test("v2 delta：严格一致 pass → 仅兼容是字段/逐例回归", () => {
     const previous = {
       metrics: v2Metrics({ strict: "pass", generatedAt: "2026-11-15T00:00:00.000Z", manifest: SAME_V2_SCOPE }),
       details: [newDetails({ comparison: comparisonOf({ strict: "pass" }) })],
@@ -883,18 +863,19 @@ describe("报告 delta 与逐例回归", () => {
     }
   });
 
-  test("精确配置报告与没有配置摘要的旧版 T0–T3 报告不可比", () => {
+  test("精确配置报告与没有配置摘要的历史报告不可比", () => {
     const id = "compiler/a(target=es2015).ts";
-    const previous = { metrics: metricsOf(), details: detailsWithTier([[id, "full"]]) };
+    const previous = { metrics: metricsOf(), details: [{ ...BASE_DETAILS[0], id }] };
     const current = {
       metrics: v2Metrics({ manifest: { ...SAME_V2_SCOPE, selectedTargetsSha256: "selected-es2015" } }),
-      details: [newDetails({ id, tier: "text" })],
+      details: [newDetails({ id })],
     };
     const { markdown, html } = generateReport(current, { previous });
     for (const report of [markdown, html]) {
       expect(report).toContain("目标配置选择缺少一侧记录，无法对照");
       expect(report).toContain("n/a（范围不可比）");
-      expect(report).not.toContain("T3 全文 → T2 文案");
+      expect(report).not.toContain("兼容档 · 通过");
+      expect(report).not.toContain("逐例变化");
     }
   });
 
@@ -942,15 +923,26 @@ describe("报告 delta 与逐例回归", () => {
     expect(markdown).toContain("n/a（范围不可比）");
   });
 
-  test("旧版 T0–T3 产物仍保留原来的逐例 tier delta", () => {
-    const previous = { metrics: metricsOf(), details: detailsWithTier([["compiler/a.ts", "full"]]) };
-    const current = {
-      metrics: metricsOf(),
-      details: [{ id: "compiler/a.ts", status: "ran", expected: 1, actual: 1, hits: 1, fp: [], missed: [], misanchor: 0, tier: "text" }],
+  test.each([false, true])("混合有／无两档比较的产物（交换顺序：%s）不推断两档变化", (reverse) => {
+    const historical = {
+      metrics: metricsOf({ totals: { passCases: 3, byTier: { full: 3 } } }),
+      details: [{ ...BASE_DETAILS[0], tier: "full" }],
     };
-    const { markdown } = generateReport(current, { previous });
-    expect(markdown).toContain("T3 全文 → T2 文案");
-    expect(markdown).toContain("逐例变化（1 例回归");
+    const modern = {
+      metrics: v2Metrics({ compatibility: "fail", strict: "fail" }),
+      details: [newDetails({ comparison: comparisonOf({ compatibility: "fail", strict: "fail" }) })],
+    };
+    const [previous, current] = reverse ? [modern, historical] : [historical, modern];
+    const { markdown, html } = generateReport(current, { previous });
+    for (const report of [markdown, html]) {
+      expect(report).toContain("只列公共指标");
+      expect(report).not.toContain("兼容档 · 通过");
+      expect(report).not.toContain("严格一致档 · 失败");
+      expect(report).not.toContain("通过 → 失败");
+      expect(report).not.toContain("逐字段分布变化");
+      expect(report).not.toContain("与上次相比回归");
+      expect(report).not.toMatch(/T[0-3]\b/);
+    }
   });
 });
 
@@ -969,7 +961,7 @@ describe("报告 CLI（src/report.ts）", () => {
     const r1 = spawnReport(["--from", dir, "--md", mdA, "--html", htmlA]);
     expect(r1.status).toBe(0);
     expect(readFileSync(mdA, "utf8")).toContain("覆盖率");
-    expect(readFileSync(htmlA, "utf8")).toContain("<svg");
+    expect(readFileSync(htmlA, "utf8")).toContain("<h2>两档比较</h2>");
     const mdB = join(dir, "b.md");
     const htmlB = join(dir, "b.html");
     const r2 = spawnReport(["--from", dir, "--md", mdB, "--html", htmlB]);
@@ -1116,6 +1108,31 @@ describe("run.ts 报告接入", () => {
     expect(existsSync(join(fixture.out, "details.json"))).toBe(true);
   });
 
+  test("运行器按匹配诊断统计首行文案差异，Markdown 和 HTML 都保留样例", () => {
+    const fixture = gateFixture();
+    writeFileSync(join(fixture.corpus, "compiler", "clean.ts"), 'let x: string = 1;\n');
+    writeFileSync(
+      join(fixture.baselineDir, "compiler", "clean.errors.txt"),
+      "clean.ts(1,5): error TS2322: reference wording\n====\n",
+    );
+    const r = spawnRun(fixture, [
+      ...baseArgs(fixture), "--adapter", `tsc-cli:${TSC_6_0}`, "--report-out", fixture.out,
+    ]);
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+    const metrics = JSON.parse(readFileSync(join(fixture.out, "metrics.json"), "utf8"));
+    expect(metrics.totals.messageMismatch).toBe(1);
+    expect(metrics.samples.messageDiff).toHaveLength(1);
+    expect(metrics.comparison.compatibility).toEqual({ pass: 1, fail: 0, unknown: 0 });
+    for (const report of ["report.md", "report.html"]) {
+      const content = readFileSync(join(fixture.out, report), "utf8");
+      expect(content).toContain("首行文案不同 1 条");
+      expect(content).toContain("首行文案差异样例");
+      expect(content).toContain("reference wording");
+      expect(content).not.toMatch(/T[0-3]\b/);
+    }
+  });
+
   test("门禁失败（测试失败）时报告照样生成，进程仍非零退出", () => {
     const fixture = gateFixture();
     writeFileSync(
@@ -1201,14 +1218,15 @@ describe("scripts/merge-reports.ts", () => {
         baseline: "7.1.0-beta-official",
         gate: { passed: false, thresholds: {}, checks: [{ name: "假阳性", ok: false, detail: "1 > 0" }] },
       },
+      comparison: { compatibility: { pass: 2, fail: 1, unknown: 0 }, strict: { pass: 0, fail: 1, unknown: 2 } },
     });
     const largeBody = "完整诊断正文\n".repeat(80_000);
     writeEntry(root, "report-7.1.0-beta-official", failedMetrics, `# 7.1 official\n\n假阳性 1\n${largeBody}`, "<html>bad</html>");
     writeEntry(
       root,
       "report-7.1.0-beta-self",
-      metricsOf({ meta: { baseline: "7.1.0-beta", expectationSource: "tsc" } }),
-      "# 7.1 自比\n\nT3 不可比\n",
+      metricsOf({ meta: { baseline: "7.1.0-beta", expectationSource: "official-baseline" }, totals: { byTier: { full: 987 } } }),
+      "# 7.1 自比\n\n未提供两档比较\n",
       "<html>self</html>",
     );
     mkdirSync(join(root, "report-5.9.3-self"), { recursive: true });
@@ -1232,13 +1250,16 @@ describe("scripts/merge-reports.ts", () => {
     expect(summary).toContain("**门禁失败档位（1）**：7.1.0-beta-official");
     expect(summary).toContain("| 6.0.3-self | 6.0.3 / official |");
     expect(summary).toContain("无 metrics（运行失败）");
-    expect(summary).toContain("| 7.1.0-beta-self | 7.1.0-beta / official | 3/3 | 未提供 | 未提供 | 75.0% | 1 例 / 1 条 | 1 | 0 | 0 | n/a | 未启用 |");
+    expect(summary).toContain("| 7.1.0-beta-self | 7.1.0-beta / official | 3/3 | 未提供 | 未提供 | 75.0% | 1 例 / 1 条 | 1 | 0 | 0 | 未启用 |");
+    expect(summary).toContain("| 7.1.0-beta-official | 7.1.0-beta-official / official | 3/3 | 2/1/0 | 0/1/2 |");
+    expect(summary).not.toMatch(/T[0-3]\b|987/);
     expect(summary).toContain("全部通过");
     expect(summary).toContain("假阳性 1");
     const index = readFileSync(html, "utf8");
     expect(index).toContain("tsc-compa 兼容性报告汇总");
     expect(index).toContain('href="report-6.0.3-self/report.html"');
     expect(index).toContain('class="status-bad"');
+    expect(index).not.toMatch(/T[0-3]\b|987/);
     expect(Buffer.byteLength(summary, "utf8")).toBeGreaterThan(1024 * 1024);
     expect(summary).toContain(largeBody.trimEnd());
     expect(run("--step-summary", stepSummary).status).toBe(0);

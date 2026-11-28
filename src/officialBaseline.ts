@@ -33,7 +33,7 @@ export type OfficialBaselineOutcome =
       original: Diagnostic[];
       /**
        * 原始基线文件内容（含 `====` 正文块）；缺失基线（无错用例）时为 null。
-       * T3「整份 .errors.txt 字节相等」需要它。
+       * 用于校验输入证据；严格一致档只比较 `====` 之前的诊断摘要。
        */
       text: string | null;
     }
@@ -65,14 +65,14 @@ export function officialBaselineDirOf(corpusDir: string): string {
   return insideTests;
 }
 
-/** 摘出摘要块（第一个 `====` 之前的部分），供 T3 字节比对使用。 */
+/** 摘出摘要块（第一个 `====` 之前的部分），供严格一致档比较诊断输出。 */
 export function summaryBlockOf(text: string): string {
   const lines: string[] = [];
   for (const line of text.split(/\r\n|\r|\n/)) {
     if (CASE_HEADER.test(line)) break;
     lines.push(line);
   }
-  // 归一：去掉末尾空行，行尾空白保留（字节比对口径，跨平台只容忍行尾差异）。
+  // 归一：去掉末尾空行，保留非空行的行尾空白。
   while (lines.length > 0 && lines[lines.length - 1]!.trim().length === 0) lines.pop();
   return lines.join("\n");
 }

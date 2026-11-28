@@ -1,43 +1,14 @@
 // 期望 vs 实际：匹配规则与指标汇总。
 //
-// compareDiagnostics 提供两档判定；T0–T3 只为旧产物及旧清单保留。
+// compareDiagnostics 提供兼容与严格一致两档判定，以及逐字段比较。
 // 多报错误、漏报、错锚按新的对应关系汇总；错锚仍不重复计入 fp/miss。
 
 import { comparisonFields, compareDiagnostics, type ComparisonField, type ComparisonOptions, type DiagnosticComparison, type FieldStatus, type Verdict } from "./comparison.ts";
-import { summaryBlockOf } from "./officialBaseline.ts";
 import type { GateProfile, GateReport } from "./gate.ts";
 import type { RatchetStateRegression } from "./ratchet.ts";
 import type { CaseOutcome, CompilerOptions, Diagnostic, OptionRejection, ToolIdentity } from "./types.ts";
 import { verdictBasisText, type OptionAssessment } from "./verdict.ts";
 export type { ToolIdentity } from "./types.ts";
-
-/**
- * 与官方基线的四级一致性（对齐 reference/tsc-rs 的 Agreement 枚举）：
- * - location（T0）：file / line / col / code 多重集相同，不看文案与 category；
- * - category（T1）：+ severity（error/warning）；
- * - text（T2）：+ 首行 message 完全相同；
- * - full（T3）：整份 `.errors.txt` 字节相等（含 elaboration、related 与顺序）。
- *
- * 无官方基线文件（官方只在有诊断时写基线）时：两侧都为空记 full（无期望错误
- * 且实现沉默）；否则最多到 text。
- */
-export type Tier = "none" | "location" | "category" | "text" | "full";
-
-export const TIER_RANK: Record<Tier, number> = { none: 0, location: 1, category: 2, text: 3, full: 4 };
-
-export const TIERS: readonly Tier[] = ["none", "location", "category", "text", "full"];
-
-/**
- * 门禁只看 T0–T2：T3 full 是报告档，归一到 text 后再参与 ratchet/门禁。
- * 因此「full → text」不算回落（不判红），「text → category」才算回落。
- * T3 的实际分布仍记录在 metrics.totals.byTier / t3Failures 里供报告。
- */
-export const GATE_TOP_TIER: Tier = "text";
-
-/** 把一致档位归一成门禁档位：full → text，其余不变。 */
-export function gateTierOf(tier: Tier): Tier {
-  return TIER_RANK[tier] > TIER_RANK[GATE_TOP_TIER] ? GATE_TOP_TIER : tier;
-}
 
 export interface CaseRecord {
   id: string;
@@ -67,100 +38,6 @@ export interface CaseRecord {
   hits: number;
   /** 同文件同码、位置不同：成对计数，既不算 fp 也不算 miss。 */
   misanchor: number;
-  /** 与官方基线的四级一致性（T0~T3）；非 official-baseline 期望源时用「实际诊断 vs 期望诊断」同样计算。 */
-  tier: Tier;
-  /** T3 未达时的原因分类（只有官方基线存在正文时设置）。 */
-  t3Reason?: T3DiffReason;
-}
-
-const fmtDiagLine = (d: Diagnostic): string =>
-  `${d.file}(${d.line + 1},${d.col + 1}): ${d.severity} TS${d.code}: ${d.message ?? ""}`;
-
-/** 把实现返回的诊断渲染成官方 `.errors.txt` 摘要块的形态（T3 用）。 */
-export function renderErrorBlock(diagnostics: Diagnostic[]): string {
-  // 优先用实现原样保留的完整块（首行 + 阐述续行）；没有时只能渲染首行（最多到 T2）。
-  return diagnostics.map((d) => d.fullText ?? fmtDiagLine(d)).join("\n");
-}
-
-const sortedKey = (items: Diagnostic[], include: (d: Diagnostic) => string): string[] =>
-  items.map(include).sort((a, b) => a.localeCompare(b));
-
-/** T3 失败原因分类（只有期望源是官方基线、且存在基线正文时才统计）。 */
-export type T3DiffReason = "missing" | "extra" | "diagnostics" | "order" | "elaboration" | "related" | "other";
-
-const DIAG_START = /^[^\s].*?\(\d+,\d+\): (?:error|warning) TS\d+:/;
-/** related information 的续行形态：`  file(line,col): ...`。 */
-const RELATED_LINE = /^\s+\S+\(\d+,\d+\):/;
-
-/** 把摘要块按诊断切成 block（首行 + 缩进续行）；空行忽略。 */
-function diagnosticBlocksOf(text: string): string[][] {
-  const blocks: string[][] = [];
-  let current: string[] | null = null;
-  for (const line of text.split(/\r\n|\r|\n/)) {
-    if (line.trim().length === 0) continue;
-    if (DIAG_START.test(line)) {
-      if (current !== null) blocks.push(current);
-      current = [line];
-    } else if (current !== null) {
-      current.push(line);
-    }
-  }
-  if (current !== null) blocks.push(current);
-  return blocks;
-}
-
-/**
- * 分类一次 T3 失败：首行（码/位置/文案）一致但阐述不同、related 不同、次序不同，
- * 还是诊断集合本身不同。用于 metrics 的可解释性，不参与任何判定。
- */
-export function classifyT3Diff(expectedText: string, actualText: string): T3DiffReason {
-  const expBlocks = diagnosticBlocksOf(summaryBlockOf(expectedText));
-  const actBlocks = diagnosticBlocksOf(actualText);
-  const firstLines = (blocks: string[][]): string[] => blocks.map((b) => b[0]!);
-  const expFirst = firstLines(expBlocks);
-  const actFirst = firstLines(actBlocks);
-  const sorted = (xs: string[]): string[] => [...xs].sort((a, b) => a.localeCompare(b));
-  if (expFirst.length !== actFirst.length) return expFirst.length > actFirst.length ? "missing" : "extra";
-  if (sorted(expFirst).join("\n") !== sorted(actFirst).join("\n")) return "diagnostics";
-  if (expFirst.join("\n") !== actFirst.join("\n")) return "order";
-  for (let i = 0; i < expBlocks.length; i++) {
-    const expBlock = expBlocks[i]!;
-    const actBlock = actBlocks[i]!;
-    if (expBlock.join("\n") === actBlock.join("\n")) continue;
-    const changed = [...expBlock.slice(1), ...actBlock.slice(1)];
-    return changed.some((line) => RELATED_LINE.test(line) || /related information/i.test(line))
-      ? "related"
-      : "elaboration";
-  }
-  return "other";
-}
-
-/**
- * 计算期望（官方基线或 tsc 现场生成）与实际诊断的四级一致性。
- *
- * @param expectedText 官方基线原文（缺失时为 null）；T3 只比较其第一个 `====`
- *   之前的摘要块（`====` 之后是用例源码标注，不属于诊断文本）。
- * @param actualText 实现渲染的完整摘要块（CaseOutcome.fullText）；缺失时退回
- *   由诊断对象的 fullText/首行拼接。
- */
-export function tierOf(
-  expected: Diagnostic[],
-  actual: Diagnostic[],
-  expectedText: string | null = null,
-  actualText: string | null = null,
-): Tier {
-  const exp = expected;
-  const act = actual;
-  const loc = (d: Diagnostic): string => `${d.file}\u0000${d.line}\u0000${d.col}\u0000${d.code}`;
-  if (sortedKey(exp, loc).join("\n") !== sortedKey(act, loc).join("\n")) return "none";
-  const cat = (d: Diagnostic): string => `${loc(d)}\u0000${d.severity}`;
-  if (sortedKey(exp, cat).join("\n") !== sortedKey(act, cat).join("\n")) return "location";
-  const full = (d: Diagnostic): string => `${cat(d)}\u0000${d.message ?? ""}`;
-  if (sortedKey(exp, full).join("\n") !== sortedKey(act, full).join("\n")) return "category";
-  // T3：整份基线摘要块字节相等（行尾归一后）；没有基线文件时，两侧都空即视为 full。
-  const actBlock = actualText ?? renderErrorBlock(act);
-  if (expectedText === null) return exp.length === 0 && actBlock.trim() === "" ? "full" : "text";
-  return summaryBlockOf(expectedText) === actBlock ? "full" : "text";
 }
 
 interface CompareCaseOptions extends ComparisonOptions {
@@ -173,40 +50,29 @@ export function compareCase(
   expected: Diagnostic[],
   actual: Diagnostic[],
   classes: string[] = [],
-  baselineText: string | null = null,
-  actualText: string | null = null,
   options: CompareCaseOptions = {},
 ): CaseRecord {
-  const expectedOutput = options.expectedOutput ?? (baselineText === null ? undefined : summaryBlockOf(baselineText));
-  const actualOutput = options.actualOutput ?? actualText ?? undefined;
-  const comparison = compareDiagnostics(expected, actual, { ...options, expectedOutput, actualOutput });
+  const comparison = compareDiagnostics(expected, actual, options);
   const movedExpected = new Set(comparison.positionDifferences.map((pair) => pair.expected));
   const movedActual = new Set(comparison.positionDifferences.map((pair) => pair.actual));
   const missed = comparison.missing.filter((i) => !movedExpected.has(i)).map((i) => expected[i]!);
   const fp = comparison.extraErrors.filter((i) => !movedActual.has(i)).map((i) => actual[i]!);
-  const tier = tierOf(expected, actual, baselineText, actualText);
-  const record: CaseRecord = {
+  return {
     id,
     status: "ran",
     classes,
     expected,
     actual,
     comparison,
-    expectedOutput: expectedOutput ?? null,
-    actualOutput: actualOutput ?? null,
+    expectedOutput: options.expectedOutput ?? null,
+    actualOutput: options.actualOutput ?? null,
     expectedExitCode: options.expectedExitCode ?? null,
     actualExitCode: options.actualExitCode ?? null,
     fp,
     missed,
     hits: comparison.matches.length,
     misanchor: comparison.positionDifferences.length,
-    tier,
   };
-  // T3 失败原因只对「官方基线存在正文」的用例归因（无基线 = 期望零错误，归入 fp）。
-  if (tier !== "full" && baselineText !== null) {
-    record.t3Reason = classifyT3Diff(baselineText, actualText ?? renderErrorBlock(actual));
-  }
-  return record;
 }
 
 export function skipRecord(id: string, reason: string, classes: string[] = []): CaseRecord {
@@ -226,7 +92,6 @@ export function skipRecord(id: string, reason: string, classes: string[] = []): 
     missed: [],
     hits: 0,
     misanchor: 0,
-    tier: "none",
   };
 }
 
@@ -313,14 +178,10 @@ export interface Metrics {
     expectTotal: number;
     hitTotal: number;
     missTotal: number;
-    /** 位置命中但首行文案不同的诊断条数（T0 与 T2 的差）。 */
+    /** 匹配诊断中首行文案不同的条数。 */
     messageMismatch: number;
     /** hit / expect；无期望诊断时记 null。 */
     coverage: number | null;
-    /** 与官方基线的四级一致性分布（只统计跑完的用例）。 */
-    byTier: Record<Tier, number>;
-    /** T3 未达用例的原因分布（diagnostics/order/elaboration/related/other）。 */
-    t3Failures: [string, number][];
   };
   comparison: ComparisonTotals;
   /** Option rejections are a subset of skipped, not diagnostic failures or compared configurations. */
@@ -329,7 +190,7 @@ export interface Metrics {
   byClass: Record<string, ClassTotals>;
   byCode: { fp: [string, number][]; miss: [string, number][] };
   skips: [string, number][];
-  samples: { fp: string[]; miss: string[]; textDiff: string[]; messageDiff: string[]; t3: string[] };
+  samples: { fp: string[]; miss: string[]; messageDiff: string[] };
 }
 
 const fmtDiag = (id: string, d: Diagnostic): string => `${id} ${d.file}:${d.line + 1}:${d.col + 1} TS${d.code}`;
@@ -374,34 +235,12 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
   const skips = new Map<string, number>();
   const fpSamples: string[] = [];
   const missSamples: string[] = [];
-  const textDiffSamples: string[] = [];
   const messageDiffSamples: string[] = [];
   let messageMismatch = 0;
-  const byTier: Record<Tier, number> = { none: 0, location: 0, category: 0, text: 0, full: 0 };
-  const t3Reasons = new Map<string, number>();
-  const t3Samples: string[] = [];
   const classAcc = new Map<string, ClassAcc>();
   const comparison: ComparisonTotals = {
     compatibility: verdictCounts(), strict: verdictCounts(),
     fields: Object.fromEntries(comparisonFields.map((f) => [f, { equal: 0, different: 0, unavailable: 0 }])) as ComparisonTotals["fields"],
-  };
-
-  /** T2 未达（T0/T1 已达、文案不同）的样例，供「文案对齐待办」用。 */
-  const textDiffSample = (r: CaseRecord): string | null => {
-    if (r.tier !== "category") return null;
-    const actualByKey = new Map<string, Diagnostic>();
-    for (const d of r.actual) {
-      const key = `${d.file}\u0000${d.line}\u0000${d.col}\u0000${d.code}`;
-      if (!actualByKey.has(key)) actualByKey.set(key, d);
-    }
-    const trunc = (s: string | undefined): string => (s ?? "(无)").slice(0, 100);
-    for (const d of r.expected) {
-      const actual = actualByKey.get(`${d.file}\u0000${d.line}\u0000${d.col}\u0000${d.code}`);
-      if (actual !== undefined && (actual.message ?? "") !== (d.message ?? "")) {
-        return `${r.id} ${d.file}:${d.line + 1}:${d.col + 1} TS${d.code} expected="${trunc(d.message)}" actual="${trunc(actual.message)}"`;
-      }
-    }
-    return `${r.id}（诊断位置一致但文案不同）`;
   };
 
   for (const r of records) {
@@ -464,11 +303,6 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
     hitTotal += r.hits;
     missTotal += r.missed.length;
     misanchorTotal += r.misanchor;
-    byTier[r.tier]++;
-    if (r.t3Reason !== undefined) {
-      t3Reasons.set(r.t3Reason, (t3Reasons.get(r.t3Reason) ?? 0) + 1);
-      if (t3Samples.length < 40) t3Samples.push(`${r.id} ${r.t3Reason}`);
-    }
     for (const match of r.comparison?.matches ?? []) {
       if (match.fields.message !== "different") continue;
       messageMismatch++;
@@ -477,10 +311,6 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
         const a = r.actual[match.actual]!;
         messageDiffSamples.push(`${fmtDiag(r.id, d)} expected=${JSON.stringify(d.message)} actual=${JSON.stringify(a.message)}`);
       }
-    }
-    if (textDiffSamples.length < 40) {
-      const sample = textDiffSample(r);
-      if (sample !== null) textDiffSamples.push(sample);
     }
     if (r.misanchor > 0) misanchorCases++;
     if (r.fp.length === 0) fpFreeCases++;
@@ -524,8 +354,6 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
       missTotal,
       messageMismatch,
       coverage: expectTotal === 0 ? null : hitTotal / expectTotal,
-      byTier,
-      t3Failures: [...t3Reasons.entries()].sort((a, b) => b[1] - a[1]),
     },
     comparison,
     ...(meta.optionAssessment !== undefined || rejected > 0 ? { optionCoverage: {
@@ -534,7 +362,7 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
     byClass,
     byCode: { fp: topEntries(fpByCode, 15), miss: topEntries(missByCode, 15) },
     skips: [...skips.entries()].sort((a, b) => b[1] - a[1]),
-    samples: { fp: fpSamples, miss: missSamples, textDiff: textDiffSamples, messageDiff: messageDiffSamples, t3: t3Samples },
+    samples: { fp: fpSamples, miss: missSamples, messageDiff: messageDiffSamples },
   };
 }
 

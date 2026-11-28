@@ -164,7 +164,7 @@ test("structured rejections stay out of both verdict and diagnostic denominators
     optionRejection: { kind, source: "preflight" as const, reason: "synthetic", args: ["--strict", "false"], options: [] },
   });
   const m = summarize([
-    compareCase("accepted", [], [], ["suite:compiler"], null, ""),
+    compareCase("accepted", [], [], ["suite:compiler"], { actualOutput: "" }),
     rejected("rejected-one", "unsupported-value"), rejected("rejected-two", "unsupported-option"),
     skipRecord("unrelated", "excluded"),
   ], meta);
@@ -230,7 +230,7 @@ test("Euler's first-result worker: repeatable official subset, fixed reason, and
   expect(fixed.details[0]?.options).toContainEqual({ name: "strict", value: true });
 
   // Existing ratchet can report a comparison regression, but cannot be updated.
-  const original = "# tier ratchet\ncompiler/rejected.ts\tfull\n";
+  const original = "# ratchet\ncompiler/rejected.ts\tpass\tunknown\t-\n";
   writeFileSync(f.ratchet, original);
   const readOnly = f.run("--ratchet", f.ratchet);
   expect(readOnly.status).toBe(0);

@@ -84,11 +84,11 @@ function runGate(f: Fixture, extra: string[]): RunResult {
   return spawnRun(f, [...baseArgs(f), "--gate", ...extra]);
 }
 
-/** 写一份 v2 记录，且两档都声明为已验证；用于验证同一回归在不同保护档下的结果。 */
-function writeV2Ratchet(f: Fixture): string {
-  const ratchet = join(f.dir, "ratchet-v2.tsv");
+/** 写一份四列记录，且两档都声明为已验证；用于验证同一回归在不同保护档下的结果。 */
+function writeProtectedRatchet(f: Fixture): string {
+  const ratchet = join(f.dir, "ratchet-protected.tsv");
   const fields = comparisonFields.map((field) => `${field}=equal`).join(",");
-  writeFileSync(ratchet, `# ratchet v2\ncompiler/clean.ts\tpass\tpass\t${fields}\t-\n`);
+  writeFileSync(ratchet, `# ratchet\ncompiler/clean.ts\tpass\tpass\t${fields}\n`);
   return ratchet;
 }
 
@@ -145,7 +145,7 @@ describe("--gate 端到端", () => {
     const f = fixture();
     writeErrorBaseline(f);
     const ratchet = join(f.dir, "ratchet.tsv");
-    writeFileSync(ratchet, "# tier ratchet\ncompiler/clean.ts\tfull\n");
+    writeFileSync(ratchet, "# ratchet\ncompiler/clean.ts\tpass\tunknown\t-\n");
     const r = runGate(f, ["--ratchet", ratchet]);
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("ratchet：1 项回归（1 项阻断）");
@@ -157,10 +157,22 @@ describe("--gate 端到端", () => {
     ]);
   });
 
+  test("旧 ratchet 不会被自动接受或改写", () => {
+    const f = fixture();
+    const ratchet = join(f.dir, "ratchet.tsv");
+    for (const content of ["compiler/clean.ts\ttext\n", "compiler/clean.ts\tpass\tunknown\t-\t-\n"]) {
+      writeFileSync(ratchet, content);
+      const r = runGate(f, ["--ratchet", ratchet]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("必须恰好四列");
+      expect(readFileSync(ratchet, "utf8")).toBe(content);
+    }
+  });
+
   test("门禁模式只读：改善不写回清单", () => {
     const f = fixture();
     const ratchet = join(f.dir, "ratchet.tsv");
-    const content = `# tier ratchet\ncompiler/clean.ts\tlocation\n`;
+    const content = `# ratchet\ncompiler/clean.ts\tpass\tunknown\t-\n`;
     writeFileSync(ratchet, content);
     const r = runGate(f, ["--ratchet", ratchet]);
     expect(r.status).toBe(0);
@@ -185,7 +197,7 @@ describe("--gate 端到端", () => {
   test("同一回归：兼容档阻断兼容，严格档同时阻断兼容与严格", () => {
     const f = fixture();
     writeErrorBaseline(f);
-    const ratchet = writeV2Ratchet(f);
+    const ratchet = writeProtectedRatchet(f);
     const fields = comparisonFields.map((field) => `${field}=equal`).join(",");
 
     const compatibility = runGate(f, ["--ratchet", ratchet]);
@@ -221,7 +233,7 @@ describe("--gate 端到端", () => {
     expect(strictMetrics.meta.gate.reported[0].detail).toContain("field");
     expect(strictMetrics.meta.gate.reported[0].detail).toContain("code");
     // 回归识别与门禁分离：该记录本身仍保留两档历史验证，不被本次失败改写。
-    expect(readFileSync(ratchet, "utf8")).toContain(`compiler/clean.ts\tpass\tpass\t${fields}\t-`);
+    expect(readFileSync(ratchet, "utf8")).toContain(`compiler/clean.ts\tpass\tpass\t${fields}\n`);
   });
 
 });

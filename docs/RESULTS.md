@@ -160,7 +160,7 @@ npm 补丁的逐条差异。
 顺序未对齐。T3 的整份渲染能力已在 2026-11-15 后续实现，见结论 10（120 例自比
 T3 由 0 升到 118/120）。
 
-ratchet：`--ratchet config/ratchet-ts71-official.tsv` 当前登记 28 例（≥T0），
+当时的 ratchet：`--ratchet config/ratchet-ts71-official.tsv` 登记 28 例（≥T0），
 复跑无回落、清单幂等；回落会以非零退出，CI 用同一份清单门禁。清单只记门禁档
 T0–T2（T3 full 归一为 text、不判红），因此 full → text 不算回落。2026-11-15 修
 基线映射后一次运行改善 6 例（原 22 例 → 28 例）。

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { parseOfficialBaselineText, expectationFromOfficialBaseline } from "../src/officialBaseline.ts";
+import { parseOfficialBaselineText, expectationFromOfficialBaseline, summaryBlockOf } from "../src/officialBaseline.ts";
 import type { ParsedCase } from "../src/case.ts";
 
 function parsed(overrides: Partial<ParsedCase> = {}): ParsedCase {
@@ -35,8 +35,7 @@ describe("parseOfficialBaselineText", () => {
     if (result.status !== "ok") return;
     expect(result.diagnostics.map((d) => `${d.line}:${d.col}:${d.code}`)).toEqual(["0:4:2322", "1:2:2554"]);
     expect(result.original).toEqual(result.diagnostics);
-    // 摘要有 elaboration；A0 要求保留原文供完整输出比较。
-    expect(result.text).toContain("Type 'string' is not assignable to type 'number'.");
+    expect(result.text).toBe(text);
   });
 
   test("保留基线原始诊断顺序（不排序）", () => {
@@ -69,13 +68,14 @@ describe("parseOfficialBaselineText", () => {
     expect(result.status).toBe("unsupported");
   });
 
-  test("0 错误基线返回空诊断（并保留原文供 T3）", () => {
+  test("0 错误基线返回空诊断与明确空摘要", () => {
     const text = "==== Foo.ts (0 errors) ====\n";
     const result = parseOfficialBaselineText(text);
     expect(result.status).toBe("ok");
     if (result.status === "ok") {
       expect(result.diagnostics).toEqual([]);
       expect(result.text).toBe(text);
+      expect(summaryBlockOf(result.text)).toBe("");
     }
   });
 });
