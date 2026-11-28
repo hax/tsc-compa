@@ -103,21 +103,21 @@ describe("config/implementations.json", () => {
     expect(impl!.phaseMetrics?.flag).toBe("--timing");
   });
 
-  test("maat 登记为 checker-batch 原生实现，release 指向本仓", () => {
-    const impl = loadRegistry().implementations["maat"];
+  test("zig-checker 登记为 checker-batch 原生实现，release 指向本仓", () => {
+    const impl = loadRegistry().implementations["zig-checker"];
     expect(impl).toBeDefined();
     expect(impl!.adapter).toBe("checker-batch");
     expect(impl!.kind).toBe("native");
     expect(impl!.tsVersion).toBe("7.1.0-beta");
     expect(impl!.acquisition.release).toMatchObject({
       repo: "hax/tsc-compa",
-      version: "497f09f",
-      tag: "binary-maat-497f09f-linux-x64",
+      version: "3d74321",
+      tag: "binary-zig-checker-3d74321-linux-x64",
       format: "binary",
     });
-    expect(impl!.acquisition.release!.url).toContain("binary-maat-497f09f-{platform}");
-    expect(impl!.acquisition.release!.bin).toBe("maat-497f09f-{platform}");
-    expect(impl!.acquisition.localEnv).toBe("MAAT_BIN");
+    expect(impl!.acquisition.release!.url).toContain("binary-zig-checker-3d74321-{platform}");
+    expect(impl!.acquisition.release!.bin).toBe("zig-checker-3d74321-{platform}");
+    expect(impl!.acquisition.localEnv).toBe("ZIG_CHECKER_BIN");
     expect(impl!.baselines).toEqual(["7.1.0-beta-official", "7.1.0-beta"]);
     expect(impl!.notes).toContain("supportsOptions");
   });
