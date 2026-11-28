@@ -250,8 +250,9 @@ export function makeReport(request: Request, plan: Plan, root: string, runUrl: s
       compatibility, strict, executionFailures }, evidence, differences, candidateFailures };
 }
 type CurrentReport = ReturnType<typeof makeReport>;
-type LegacyReport = Omit<CurrentReport, "schemaVersion" | "summary" | "candidateFailures"> & {
+type LegacyReport = Omit<CurrentReport, "schemaVersion" | "summary" | "candidateFailures" | "request"> & {
   schemaVersion: 1;
+  request: WithoutResultPolicy<CurrentRequest>;
   summary: Omit<CurrentReport["summary"], "executionFailures">;
 };
 export type Report = CurrentReport | LegacyReport;
@@ -269,7 +270,11 @@ function preparedHtml(tool: PreparedEvidence, request: Extract<Request, { versio
 <li>发行目录 SHA-256：<code>${request.distributions.candidate}</code></li><li>动态库 SHA-256 清单摘要：<code>${tool.runtimeLibrariesSha256}</code></li>`;
 }
 
-export function reportHtml(r: Report): string {
+export function publicCoverageNotice(summary: Pick<Report["summary"], "ran" | "skipped">): string {
+  return `覆盖不完整｜官方实例总数、已还原数和实际执行数尚未核实｜已比较 ${summary.ran}｜本次计划内未覆盖 ${summary.skipped}`;
+}
+
+export function reportHtml(r: Report, options: { showCoverage?: boolean } = {}): string {
   const { candidate, reference, suite, summary: s, request } = r;
   const verdict = (v: typeof s.compatibility) => `${v.pass} / ${v.fail} / ${v.unknown}`;
   // Pages revalidates stored HTML byte-for-byte; leave the v1 renderer unchanged.
@@ -278,10 +283,11 @@ export function reportHtml(r: Report): string {
     : `完成 ${s.ran}，跳过 ${s.skipped}。`;
   const title = escapeHtml(`${candidate.name} ${candidate.version} · ${suite.label}`);
   const curated = suite.id === curatedSuite.id;
+  const notice = options.showCoverage && suite.id === "full" ? `\n<p><strong>${escapeHtml(publicCoverageNotice(s))}</strong></p>` : "";
   return `<!doctype html>
 <html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>${title} · tsc-compa</title></head>
-<body><main><p><a href="../">返回报告目录</a></p><h1>${title}</h1>
+<body><main><p><a href="../">返回报告目录</a></p><h1>${title}</h1>${notice}
 <p>对照：${escapeHtml(reference.label)}。生成时间：${escapeHtml(r.generatedAt)}。</p>
 <h2>比较结果</h2>
 <ul><li>运行完整性：${s.shards} 个分片已核对。计划 ${s.sourceFiles} 个源文件、${s.records} 条配置记录；${compared}</li>
@@ -548,7 +554,7 @@ function main() {
     mkdirSync(bundle, { recursive: true });
     writeJson(join(bundle, `${id}.json`), report);
     writeFileSync(join(bundle, `${id}.html`), reportHtml(report));
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Public evaluation · complete\n\n- Request: \`${id}\`\n- Compared: ${report.summary.ran}/${report.summary.records}; skipped: ${report.summary.skipped}; candidate crashes: ${report.summary.executionFailures.crash}; candidate timeouts: ${report.summary.executionFailures.timeout}\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### 公开评测 · 分片已核对\n\n${report.suite.id === "full" ? `**${publicCoverageNotice(report.summary)}**\n\n` : ""}- 请求：\`${id}\`\n- 已比较 ${report.summary.ran}/${report.summary.records}；测试器未覆盖 ${report.summary.skipped}；候选崩溃 ${report.summary.executionFailures.crash}、超时 ${report.summary.executionFailures.timeout}。\n`);
   } else if (cmd === "save" && (args.length === 3 || (args.length === 4 && args[3] === "--force"))) {
     console.log(saveReport(args[0]!, args[1]!, args[2]!, args[3] === "--force"));
   } else if (cmd === "verify-public" && args.length === 1) {

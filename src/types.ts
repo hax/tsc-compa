@@ -34,11 +34,15 @@ export interface RelatedDiagnostic {
  * （tsc CLI 不给），比较时宽度缺失即跳过宽度比较。message 为可选。
  */
 export interface Diagnostic {
-  file: string;
-  line: number;
-  col: number;
+  file?: string;
+  line?: number;
+  col?: number;
+  /** null: the checker confirmed there is no source position; omitted: not available. */
+  location?: null;
   code: number;
-  severity: Severity;
+  /** TypeScript DiagnosticCategory: Warning=0, Error=1, Suggestion=2, Message=3. */
+  category?: number;
+  severity?: Severity;
   /**
    * 主诊断的标记跨度，单位与 col 相同（UTF-16 code unit）。CLI 文本没有范围时
    * 不填；不能用 end - start 之外的字节偏移冒充。
@@ -128,6 +132,10 @@ export interface CaseOutcome {
   id: string;
   status: OutcomeStatus;
   diagnostics: Diagnostic[];
+  /** Whether the checker was invoked, if not implied by its result. */
+  executed?: boolean;
+  /** The checker reported a configuration rejection; compare to the reference before treating it as incompatibility. */
+  disposition?: "configuration-rejected";
   skipReason?: string;
   message?: string;
   optionRejection?: OptionRejection;

@@ -103,7 +103,7 @@ function reportLine(report, candidateName, version, root, indexAvailable) {
   }
   const fullLink = link('全量报告', reportHref(report.reportPath, root));
   fullLink.setAttribute('aria-label', `查看 ${candidateName} ${version} 全量报告`);
-  line.append(fullLink, ` · ${formatCompatibilityCounts(compatibilityCounts(report))}`);
+  line.append('覆盖不完整（官方实例总数尚未核实） · ', fullLink, ` · ${formatCompatibilityCounts(compatibilityCounts(report))}`);
   return line;
 }
 

@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { coverageHeadline, uncoveredStages, uncoveredStageLabels, type CaseCoverage, type CoverageSummary } from "./coverage.ts";
 import type { Metrics } from "./compare.ts";
 import {
   comparisonFields,
@@ -26,6 +27,7 @@ import {
   type FieldStatus,
   type Verdict,
 } from "./comparison.ts";
+import { formatDiagnosticHeader } from "./diagnostic.ts";
 import type { GateReport } from "./gate.ts";
 import type { CompilerOption, Diagnostic, OptionNegotiation, OptionRejection } from "./types.ts";
 import { VERDICT_BASIS_TEXT, type VerdictBasis } from "./verdict.ts";
@@ -125,6 +127,7 @@ export interface CaseDetail {
   id: string;
   status: "ran" | "skip";
   skipReason: string | null;
+  coverage?: CaseCoverage;
   optionRejection?: Pick<OptionRejection, "kind" | "source" | "reason" | "option">;
   className: string[];
   /** 兼容旧 details 的计数；新 details 的 expected/actual 是完整诊断数组。 */
@@ -427,6 +430,7 @@ export interface ReportModel {
   corpusRef: string | null;
   provenance: RunProvenance;
   selectedCases: number | null;
+  caseCoverage?: CoverageSummary;
   ratchet: RatchetInfo | null;
   gate: GateReport | null;
   /** metrics.meta.gate.reported：不参与 passed 判定的简短摘要。 */
@@ -499,6 +503,7 @@ function normalizeDetails(v: unknown, source: string | null): CaseDetail[] {
       id,
       status,
       skipReason: text(item.skipReason),
+      coverage: normalizeCaseCoverage(item.coverage),
       ...(optionRejection !== undefined && { optionRejection }),
       className: strList(item.classes),
       expected: expectedDiagnostics?.length ?? int(item.expected),
@@ -539,9 +544,12 @@ function diagnosticsOf(v: unknown[]): Diagnostic[] {
     const line = num(item.line);
     const col = num(item.col);
     const code = num(item.code);
-    if (file === null || line === null || col === null || code === null) continue;
-    const severity = item.severity === "warning" ? "warning" : "error";
-    diagnostics.push({ ...item, file, line, col, code, severity } as Diagnostic);
+    if (code === null) continue;
+    const { file: _file, line: _line, col: _col, location, severity, category, ...fields } = item;
+    diagnostics.push({ ...fields, code, ...(file !== null && { file }), ...(line !== null && { line }),
+      ...(col !== null && { col }), ...(location === null && { location }),
+      ...(severity === "error" || severity === "warning" ? { severity } : {}),
+      ...(typeof category === "number" && { category }) } as Diagnostic);
   }
   return diagnostics;
 }
@@ -961,6 +969,34 @@ function normalizeOptionCoverage(metrics: Record<string, unknown>): ReportModel[
   return { compared, rejected, byCategory: countPairs(byCategory) };
 }
 
+function normalizeCaseCoverage(value: unknown): CaseCoverage | undefined {
+  const { restored, executed, result, stage, reason } = obj(value);
+  if (typeof restored !== "boolean" || typeof executed !== "boolean") return undefined;
+  if (result === "uncovered" && typeof reason === "string" && uncoveredStages.some((item) => item === stage))
+    return { restored, executed, result, stage: stage as typeof uncoveredStages[number], reason };
+  if (result === "compared" || result === "configuration-rejected" || result === "crash" || result === "timeout")
+    return { restored, executed, result };
+  return undefined;
+}
+
+function caseCoverageRows(model: ReportModel): string[][] {
+  return model.details.flatMap(({ id, coverage, skipReason }) => {
+    if (coverage === undefined || coverage.result === "compared") return [];
+    if (coverage.result === "uncovered") return [[id, uncoveredStageLabels[coverage.stage], coverage.reason]];
+    const result = { "configuration-rejected": "候选配置拒绝", crash: "候选崩溃", timeout: "候选超时" }[coverage.result];
+    return [[id, result, skipReason ?? ""]];
+  });
+}
+
+function normalizeCoverage(value: unknown): CoverageSummary | undefined {
+  const data = obj(value);
+  const keys = ["records", "restored", "executed", "compared", "rejected", "crashed", "timedOut", "uncovered"] as const;
+  const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if (!keys.every((key) => validCount(data[key])) || (data.official !== null && data.official !== data.records) ||
+      !uncoveredStages.every((stage) => validCount(obj(data.byStage)[stage]))) return undefined;
+  return data as unknown as CoverageSummary;
+}
+
 function normalizeModel(data: RunData, options: ReportOptions, previous: ReportModel | null): ReportModel {
   const metrics = obj(data.metrics);
   const meta = obj(metrics.meta);
@@ -994,6 +1030,7 @@ function normalizeModel(data: RunData, options: ReportOptions, previous: ReportM
     corpusRef: text(meta.corpusRef),
     provenance: normalizeProvenance(meta, adapter, options.implName ?? neutralImplName(adapter)),
     selectedCases: num(meta.selectedCases),
+    caseCoverage: normalizeCoverage(meta.coverage),
     ratchet: normalizeRatchet(meta),
     gate: normalizeGate(meta),
     gateReported: normalizeGateReported(meta),
@@ -1855,12 +1892,10 @@ function outputText(value: string | null): string {
 }
 
 function diagnosticSummary(diagnostic: Diagnostic, index: number): string {
-  const location = `${diagnostic.file}:${diagnostic.line + 1}:${diagnostic.col + 1}`;
-  const message = diagnostic.message === undefined ? "" : `：${diagnostic.message}`;
   const related = diagnostic.related === undefined || diagnostic.related.length === 0
     ? ""
     : `（related ${diagnostic.related.length} 条）`;
-  return `[${index}] ${location} ${diagnostic.severity} TS${diagnostic.code}${message}${related}`;
+  return `[${index}] ${formatDiagnosticHeader(diagnostic)}${related}`;
 }
 
 function diagnosticsAt(diagnostics: Diagnostic[] | null, indices: number[], cap = 12): string[] {
@@ -2122,6 +2157,7 @@ export function renderMarkdown(model: ReportModel): string {
   const lines: string[] = [];
   lines.push(`# ${mdText(model.title)}`);
   lines.push("");
+  if (model.caseCoverage) lines.push(`> **${mdText(coverageHeadline(model.caseCoverage))}**`, "");
   lines.push(
     `> ${mdText(gateConclusion(model))}｜覆盖 ${pct(model.totals.coverage)}｜假阳性 ${model.totals.fpCases} 例 / ${model.totals.fpTotal} 条｜漏报 ${model.totals.missTotal}｜错锚 ${model.totals.misanchorTotal}｜跳过 ${model.totals.skipped}`,
   );
@@ -2135,6 +2171,11 @@ export function renderMarkdown(model: ReportModel): string {
     lines.push(...deltaScopeWarning);
   }
   lines.push("");
+  if (model.caseCoverage && caseCoverageRows(model).length > 0) {
+    const rows = caseCoverageRows(model);
+    lines.push("## 未比较的实例", "", "| 实例 | 类型 | 原因 |", "| --- | --- | --- |",
+      ...rows.map(([id, kind, reason]) => `| ${mdCode(id!)} | ${mdText(kind!)} | ${mdText(reason!)} |`), "");
+  }
   lines.push("## 运行信息");
   lines.push("");
   lines.push(...renderHeaderMd(model));
@@ -2742,6 +2783,7 @@ export function renderHtml(model: ReportModel): string {
 
   const sections: string[] = [];
   sections.push(`<h1>${escapeHtml(model.title)}</h1>`);
+  if (model.caseCoverage) sections.push(`<div class="verdict"><strong>${escapeHtml(coverageHeadline(model.caseCoverage))}</strong></div>`);
   sections.push(
     `<div class="verdict${verdictClass}"><strong>${escapeHtml(gateConclusion(model))}</strong>` +
       `<br>覆盖 ${escapeHtml(pct(model.totals.coverage))}｜假阳性 ${model.totals.fpCases} 例 / ${model.totals.fpTotal} 条` +
@@ -2754,6 +2796,10 @@ export function renderHtml(model: ReportModel): string {
     sections.push(
       `<div class="verdict bad"><strong>范围提示</strong>：${escapeHtml(scopeWarningText(model.delta))}</div>`,
     );
+  }
+  if (model.caseCoverage) {
+    const rows = caseCoverageRows(model);
+    if (rows.length) sections.push(`<details><summary>未比较的实例（${rows.length}）</summary>${htmlTable(["实例", "类型", "原因"], rows)}</details>`);
   }
   sections.push(`<h2>运行信息</h2>\n${htmlTable(["项", "值"], headerRows)}`);
   sections.push(`<h2>摘要</h2>\n${htmlCards(model)}`);

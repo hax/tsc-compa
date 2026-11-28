@@ -1,0 +1,28 @@
+import { expect, test } from "bun:test";
+import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
+
+test("reference summaries retain configuration, global, syntax and suggestion diagnostics in order", () => {
+  const input = [
+    "error TS2209: Ambiguous project root.",
+    "tsconfig.json(2,7): error TS5023: Unknown option 'xyz'.",
+    "src\\a.ts(1,4): error TS1005: ';' expected.",
+    "  More context.",
+    "src/a.ts(2,1): suggestion TS80001: An optional refactoring.",
+    "",
+    "!!! error TS2209: Ambiguous project root.",
+    "==== src/a.ts (2 errors) ====",
+  ].join("\r\n");
+  const result = readOfficialDiagnostics(input);
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.diagnostics.map(({ file, code, category, location }) => [file, code, category, location])).toEqual([
+    [undefined, 2209, 1, null], ["tsconfig.json", 5023, 1, undefined], ["src/a.ts", 1005, 1, undefined], ["src/a.ts", 80001, 2, undefined],
+  ]);
+  expect(result.fullText).toContain("src/a.ts(1,4): error TS1005: ';' expected.\n  More context.");
+  expect(result.fullText).not.toContain("!!!");
+});
+
+test("empty, pretty and partly unrecognized reference summaries are not evidence of zero diagnostics", () => {
+  for (const input of ["", "a.ts:1:1 - \x1b[31merror\x1b[0m TS1005: text", "a.ts(1,1): error TS1005: text\nunknown output"])
+    expect(readOfficialDiagnostics(input).status).toBe("unsupported");
+});
