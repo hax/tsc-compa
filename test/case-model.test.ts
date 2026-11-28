@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { restoreOfficialCompilerCase, restoreOfficialCompilerCaseFile, restoreOfficialCompilerInventoryEntry } from "../src/case.ts";
-import { validateProjectInput } from "../src/project-input.ts";
+import { materializeProjectInput, validateProjectInput } from "../src/project-input.ts";
 import { decodeCaseText } from "../src/discover.ts";
 
 // 固定提交 3e9236361fa97a9e6c685f4833ac457ae2d8c50a 的官方 compiler 语料。
@@ -154,4 +155,114 @@ test("inventory entry 直接接 sourceId 与官方配置 Map，不要求自行�
 
   const local = restoreOfficialCompilerCaseFile("/corpus/tests/cases", "compiler/inventory.ts", new Map([["target", "es2020"]]), "target=es2020");
   expect(local.status).toBe("unsupported");
+});
+
+
+function fixtureLibDir(): string {
+  const directory = mkdtempSync(join(tmpdir(), "tsc-lib-fixture-"));
+  writeFileSync(join(directory, "react16.d.ts"), 'declare module "react" { export const value: 1; }\n');
+  return directory;
+}
+
+test("fixed /.lib test library is mounted under .lib and only its triple-slash reference is rebased", () => {
+  const libDir = fixtureLibDir();
+  try {
+    const text = [
+      "// @jsx: react",
+      "/// <reference path=\"/.lib/react16.d.ts\" />",
+      "import React from \"react\";",
+      "export const value = <div />;",
+    ].join("\n");
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/lib.tsx", text, libDir });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.project.files.map((file) => file.path)).toEqual([".src/lib.tsx", ".lib/react16.d.ts"]);
+    const main = result.project.files.find((file) => file.path.endsWith("lib.tsx"));
+    expect(main).toMatchObject({ kind: "file", path: ".src/lib.tsx" });
+    if (main === undefined || main.kind === "symlink") return;
+    expect(main.text).toContain('path="../.lib/react16.d.ts"');
+    expect(main.text).not.toContain('path="/.lib/react16.d.ts"');
+    expect(result.runner.testLib).toMatchObject({ officialRoot: "/.lib", projectRoot: ".lib", fileCount: 1,
+      rewrites: [{ file: ".src/lib.tsx", reference: "/.lib/react16.d.ts", projectReference: "../.lib/react16.d.ts" }] });
+    expect(validateProjectInput(result.project).ok).toBe(true);
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});
+
+test("missing fixed test library marks /.lib inputs uncovered, not a candidate TS6053", () => {
+  const text = [
+    "/// <reference path=\"/.lib/react16.d.ts\" />",
+    "export const value = 1;",
+  ].join("\n");
+  const result = restoreOfficialCompilerCase({ sourceId: "compiler/missing.ts", text });
+  expect(result.status).toBe("unsupported");
+  if (result.status !== "unsupported") return;
+  expect(result.details.join("；")).toContain("未提供固定 testdata/tests/lib");
+});
+
+test("a /.lib name absent from the fixed library is never invented", () => {
+  const libDir = fixtureLibDir();
+  try {
+    const text = [
+      "/// <reference path=\"/.lib/not-in-the-fixed-tree.d.ts\" />",
+      "export const value = 1;",
+    ].join("\n");
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/not-found.ts", text, libDir });
+    expect(result.status).toBe("unsupported");
+    if (result.status !== "unsupported") return;
+    expect(result.details.join("；")).toContain("官方测试库映射缺失：/.lib/not-in-the-fixed-tree.d.ts");
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});
+
+test("the mounted files materialize outside .src cwd and resolve through the rebased reference", () => {
+  const libDir = fixtureLibDir();
+  const root = mkdtempSync(join(tmpdir(), "tsc-lib-project-"));
+  try {
+    const text = [
+      "/// <reference path=\"/.lib/react16.d.ts\" />",
+      "export const value = 1;",
+    ].join("\n");
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/lib.ts", text, libDir });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    const materialized = materializeProjectInput(root, result.project);
+    expect(materialized.cwd).toBe(join(root, ".src"));
+    expect(readFileSync(join(root, ".lib/react16.d.ts"), "utf8")).toContain('declare module "react"');
+    const main = readFileSync(join(root, ".src/lib.ts"), "utf8");
+    expect(main).toContain('path="../.lib/react16.d.ts"');
+  } finally {
+    rmSync(libDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("otherFiles-only /.lib references do not trigger the official mount", () => {
+  const libDir = fixtureLibDir();
+  try {
+    const text = [
+      "// @filename: a.ts",
+      "/// <reference path=\"/.lib/react16.d.ts\" />",
+      "export const a = 1;",
+      "// @filename: b.ts",
+      "export const b = 2;",
+    ].join("\n");
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/other.ts", text, libDir, configurationOptions: { noimplicitreferences: "true" } });
+    expect(result.status).toBe("unsupported");
+    if (result.status !== "unsupported") return;
+    expect(result.details.join("；")).toContain("输入仍有无法重基的官方虚拟根路径 /.lib");
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});
+
+
+test("a quoted /.lib path outside a triple-slash reference stays uncovered", () => {
+  const libDir = fixtureLibDir();
+  try {
+    const text = [
+      "import declaration from \"/.lib/react16.d.ts\";",
+      "export const value = declaration;",
+    ].join("\n");
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/import.ts", text, libDir });
+    expect(result.status).toBe("unsupported");
+    if (result.status !== "unsupported") return;
+    expect(result.details.join("；")).toContain("输入仍有无法重基的官方虚拟根路径 /.lib");
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
 });

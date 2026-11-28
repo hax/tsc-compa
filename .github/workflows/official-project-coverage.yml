@@ -217,6 +217,7 @@ jobs:
           path: reference/corpus
           sparse-checkout: |
             tsc/testdata/tests/cases
+            tsc/testdata/tests/lib
             tsc/testdata/baselines/reference
           persist-credentials: false
       - name: Download inventory

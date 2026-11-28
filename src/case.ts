@@ -12,7 +12,7 @@
 // 这里只做「把官方声明翻译成 tsc 可接受的选项」；哪些指令在 v0 被支持/跳过/
 // 忽略见下方三张表，完整口径与后续对齐计划见 docs/DESIGN.md。
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import type { CaseFile, CompilerOption, CompilerOptions, OptionValue } from "./types.ts";
 import type { OfficialCompilerCaseSource, OfficialCompilerRunnerPlan, OfficialEmbeddedConfig, OfficialOverlayOption, RestoreOfficialCompilerCaseResult } from "./case-model.ts";
@@ -267,6 +267,28 @@ function posixDirname(path: string): string {
   return slash < 0 ? "." : normalized.slice(0, slash);
 }
 
+/** 官方 `testdata/tests/lib` 的固定挂载点；项目根重基为 `.lib`。 */
+const OFFICIAL_TEST_LIB_ROOT = "/.lib";
+const PROJECT_TEST_LIB_ROOT = ".lib";
+
+/**
+ * 官方 harness 的 includeLibDir 只看 inputFiles 内容是否出现 `/.lib/`，
+ * 为真时把整个 `testdata/tests/lib` 树复制进虚拟 FS。这里只读取同一目录，
+ * 不在仓库内保存这些第三方声明文件。
+ */
+function testLibFiles(libDir: string | undefined): Map<string, string> {
+  const files = new Map<string, string>();
+  const walk = (directory: string, prefix: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) walk(join(directory, entry.name), path);
+      else files.set(`${OFFICIAL_TEST_LIB_ROOT}/${path}`, decodeCaseText(readFileSync(join(directory, entry.name))));
+    }
+  };
+  if (libDir !== undefined) walk(libDir, "");
+  return files;
+}
+
 /** 把官方虚拟根路径重基到项目根，同时保留目标的确切相对语义。 */
 function rebaseOfficialPath(raw: string, what: string): { path: string; absolute: boolean; unsupported?: string } {
   const value = raw.trim();
@@ -440,6 +462,23 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   const units = scan.units.map((unit) => ({ ...unit }));
   if (units.length === 1 && units[0]!.path === "") units[0]!.path = basename(sourceId);
 
+  // CompileFilesEx 只在 inputFiles（toBeCompiled）的内容出现 `/.lib/` 时挂载
+  // 整个 testdata/tests/lib。otherFiles 不触发；对应源引用仍会被真实编译器解析。
+  // 这里只处理可核实映射：testdata/tests/lib 中不存在的路径不替代、不猜内容，
+  // 记为未覆盖，避免把测试器缺文件误报成候选 TS6053。
+  const usesTestLib = units.some((unit) => unit.text.includes(OFFICIAL_TEST_LIB_ROOT + "/"));
+  let libTree = new Map<string, string>();
+  if (usesTestLib && source.libDir !== undefined) {
+    try {
+      libTree = testLibFiles(source.libDir);
+    } catch (error) {
+      unsupported.push(`无法读取固定 testdata/tests/lib：${error instanceof Error ? error.message : String(error)}`);
+    }
+  } else if (usesTestLib) {
+    unsupported.push("输入引用官方 /.lib 测试库，但未提供固定 testdata/tests/lib");
+  }
+  const libRewrites: { file: string; reference: string; projectReference: string }[] = [];
+
   // 官方 makeUnitsFromTest 只取第一个 tsconfig/jsconfig 作为嵌入配置；若还有
   // 同名配置单元，当前不能把它同时当普通文件与项目入口，显式不还原。
   const embeddedUnits = units.filter((unit) => isEmbeddedConfig(unit.path));
@@ -492,6 +531,20 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     const relative = path.replace(/^\.\/+/, "");
     return cwd === "." ? relative : posix.normalize(`${cwd}/${relative}`);
   };
+  /** 只重写 triple-slash `reference path="/.lib/..."`；不改 import/require 等源码语义。 */
+  const rebaseTestLibReference = (text: string, file: string): string => text.replace(
+    /(reference\s+path\s*=\s*)(["'])\/\.lib\/([^"']+)\2/g,
+    (_match: string, prefix: string, quote: string, target: string) => {
+      const reference = `${OFFICIAL_TEST_LIB_ROOT}/${target}`;
+      if (!libTree.has(reference)) {
+        unsupported.push(`官方测试库映射缺失：${reference}`);
+        return _match;
+      }
+      const projectReference = relativeSymlinkTarget(file, `${PROJECT_TEST_LIB_ROOT}/${target}`);
+      libRewrites.push({ file, reference, projectReference });
+      return `${prefix}${quote}${projectReference}${quote}`;
+    },
+  );
   const normalizedUnits: { original: string; path: string; text: string; symlinks: string[] }[] = [];
   for (const unit of allUnits) {
     const rebased = rebaseOfficialPath(unit.path, `@filename ${unit.path}`);
@@ -509,16 +562,25 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   }
 
   const projectFiles: ProjectFile[] = [];
+  const projectPathSet = new Set<string>();
+  const addProjectFile = (file: ProjectFile, what: string): void => {
+    if (projectPathSet.has(file.path)) {
+      unsupported.push(`${what}与用例文件路径重名：${file.path}`);
+      return;
+    }
+    projectPathSet.add(file.path);
+    projectFiles.push(file);
+  };
   const embeddedProjectPath = embeddedRebased === null ? null
     : embedded.path.startsWith("/") ? embeddedRebased.path : rootedPath(embeddedRebased.path);
   if (embeddedProjectPath !== null) {
-    projectFiles.push({ path: embeddedProjectPath, text: embedded.text, kind: "file" });
+    addProjectFile({ path: embeddedProjectPath, text: embedded.text, kind: "file" }, "嵌入配置");
     for (const [path] of pathCounts) {
       if (path === embeddedProjectPath) unsupported.push(`嵌入配置路径与源码重名：${path}`);
     }
   }
   for (const unit of normalizedUnits) {
-    projectFiles.push({ path: unit.path, text: unit.text, kind: "file" });
+    addProjectFile({ path: unit.path, text: unit.text, kind: "file" }, `@filename ${unit.original}`);
     for (const rawTarget of unit.symlinks) {
       const targetRebased = rebaseOfficialPath(rawTarget, `@symlink ${rawTarget}`);
       if (targetRebased.unsupported !== undefined) unsupported.push(targetRebased.unsupported);
@@ -533,7 +595,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
       if (rawTarget.startsWith("/") && normalizedUnits.every((item) => item.path !== targetPath)) {
         unsupported.push(`@symlink 目标 ${rawTarget} 重基后没有对应文件：${targetPath}`);
       }
-      projectFiles.push({ kind: "symlink", path: targetPath, target: rel });
+      addProjectFile({ kind: "symlink", path: targetPath, target: rel }, `@symlink ${rawTarget}`);
     }
   }
   for (const link of scan.linkDirectives) {
@@ -547,7 +609,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     }
     const linkPath = rootedPath(to.path);
     const targetPath = rootedPath(from.path);
-    projectFiles.push({ kind: "symlink", path: linkPath, target: relativeSymlinkTarget(linkPath, targetPath) });
+    addProjectFile({ kind: "symlink", path: linkPath, target: relativeSymlinkTarget(linkPath, targetPath) }, `@link ${link.path}`);
   }
 
   // 官方 runner 识别的入口条件：显式 noImplicitReferences 非空，或最后文件
@@ -567,6 +629,39 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   const otherFiles = embedded !== null ? normalizedUnits.map((unit) => unit.path) :
     compileLast ? normalizedUnits.slice(0, -1).map((unit) => unit.path) : normalizedUnits.filter((unit) => !isDirectInput(unit.path)).map((unit) => unit.path);
 
+  // 官方 includeLibDir 只看 CompileFilesEx 的 inputFiles（这里的 rootFiles）。
+  // 从 otherFiles 引用 /.lib 时官方不会挂载测试库，不能替它补文件。此处只
+  // 处理 rootFiles 内可核实的 triple-slash 引用替换。
+  const rootHasLibReference = (path: string): boolean => {
+    const unit = normalizedUnits.find((candidate) => candidate.path === path);
+    return unit !== undefined && unit.text.includes(OFFICIAL_TEST_LIB_ROOT + "/");
+  };
+  const libMounted = rootFiles.some(rootHasLibReference);
+  const mountedLibFiles: ProjectFile[] = [];
+  if (libMounted) {
+    for (const [path, text] of libTree) {
+      mountedLibFiles.push({ path: `${PROJECT_TEST_LIB_ROOT}/${path.slice(OFFICIAL_TEST_LIB_ROOT.length + 1)}`, text, kind: "file" });
+    }
+    for (const file of mountedLibFiles) addProjectFile(file, "官方测试库");
+  }
+  for (const unit of normalizedUnits) {
+    if (!libMounted || !unit.text.includes(OFFICIAL_TEST_LIB_ROOT + "/")) continue;
+    const before = unit.text;
+    unit.text = rebaseTestLibReference(unit.text, unit.path);
+    if (unit.text === before && /["']\/\.lib\//.test(unit.text)) {
+      unsupported.push(`输入中的 /.lib 路径不是可重写的 triple-slash 引用：${unit.path}`);
+    }
+    const projectFile = projectFiles.find((file) => file.kind !== "symlink" && file.path === unit.path);
+    if (projectFile !== undefined && projectFile.kind !== "symlink") projectFile.text = unit.text;
+  }
+  // ProjectInput 不能表达官方虚拟根 `/.lib`。挂载条件未命中，或重写后仍有
+  // 非 triple-slash 的绝对路径时，官方语义无法原样交付，不能留给候选去报
+  // 一个环境相关的 TS6053。
+  for (const unit of normalizedUnits) {
+    if (!/["']\/\.lib\//.test(unit.text)) continue;
+    unsupported.push(`输入仍有无法重基的官方虚拟根路径 /.lib：${unit.path}`);
+  }
+
   const overlayOptions: OfficialOverlayOption[] = [...optionMap.values()].map(({ rawName, value }) => ({ rawName, name: rawName.toLowerCase(), value }));
   const encoded = officialOverlayArgs(Object.fromEntries(overlayOptions.map((option) => [option.rawName, option.value])));
   if (encoded.unrepresentable.length > 0) unsupported.push(...encoded.unrepresentable);
@@ -583,6 +678,12 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     rootFiles,
     otherFiles,
     embeddedConfig,
+    testLib: libMounted ? {
+      officialRoot: OFFICIAL_TEST_LIB_ROOT,
+      projectRoot: PROJECT_TEST_LIB_ROOT,
+      fileCount: mountedLibFiles.length,
+      rewrites: libRewrites,
+    } : null,
     overlayOptions,
     overlayEncoding: encoded.unrepresentable.length > 0 ? "unrepresentable" : encoded.args.length > 0 ? "cli-args" : "none",
     normalizedHarnessOptions: { applyBeforeProgram: true, overridesEmbeddedConfig: false },
@@ -664,19 +765,23 @@ export function restoreOfficialCompilerCaseFile(
   sourceId: string,
   configurationOptions?: import("./case-model.ts").OfficialConfigurationOptions,
   configuration: string | null = null,
+  libDir?: string,
 ): RestoreOfficialCompilerCaseResult {
-  return restoreOfficialCompilerCase({ corpusPath, sourceId, configuration, ...(configurationOptions === undefined ? {} : { configurationOptions }) });
+  return restoreOfficialCompilerCase({ corpusPath, sourceId, configuration, ...(configurationOptions === undefined ? {} : { configurationOptions }),
+    ...(libDir === undefined ? {} : { libDir }) });
 }
 
 export function restoreOfficialCompilerInventoryEntry(
   corpusPath: string,
   entry: import("./case-model.ts").OfficialInventoryEntry,
+  libDir?: string,
 ): RestoreOfficialCompilerCaseResult {
   return restoreOfficialCompilerCase({
     corpusPath,
     sourceId: entry.source,
     configuration: entry.configuration,
     ...(entry.configurationOptions === undefined ? {} : { configurationOptions: entry.configurationOptions }),
+    ...(libDir === undefined ? {} : { libDir }),
   });
 }
 

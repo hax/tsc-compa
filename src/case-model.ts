@@ -64,6 +64,25 @@ export interface OfficialCompilerRunnerPlan {
   otherFiles: readonly string[];
   /** 原始嵌入配置；官方只识别 tsconfig.json / jsconfig.json。 */
   embeddedConfig: OfficialEmbeddedConfig | null;
+  /**
+   * 官方 runner 在发现输入文件含 `/.lib/` 时挂载的固定测试库。
+   * 项目输入不能携带绝对虚拟路径，因此计划显式记录重基到 `.lib` 的结果；
+   * 只有可核实映射到固定 `testdata/tests/lib` 文件时才非 null。
+   */
+  testLib: {
+    /** 官方虚拟路径根。 */
+    officialRoot: "/.lib";
+    /** ProjectInput 中的重基目录。 */
+    projectRoot: ".lib";
+    /** 挂载的声明文件数。 */
+    fileCount: number;
+    /** 逐处重写的 triple-slash 路径引用，供审计。 */
+    rewrites: readonly {
+      file: string;
+      reference: string;
+      projectReference: string;
+    }[];
+  } | null;
   /** 顶层官方测试配置，按出现顺序保留。 */
   overlayOptions: readonly OfficialOverlayOption[];
   /**
@@ -101,6 +120,12 @@ export interface OfficialCompilerCaseSource {
   text?: string;
   /** 可选 corpus 根；用于读取 `sourceId`，绝对路径不会进入 ProjectInput。 */
   corpusPath?: string;
+  /**
+   * 可选固定 `testdata/tests/lib` 目录。输入文件含 `/.lib/` 时，官方 runner
+   * 会挂载该目录；缺省或路径不在固定检出中时，相关实例记为未覆盖，不生成
+   * 看起来像候选缺文件的 TS6053 输入。
+   */
+  libDir?: string;
   /**
    * 官方 inventory 已经选定的 configuration options map。支持普通对象或
    * Map<string,string>。传入时按原样覆盖同名的顶层 `@` 指令；不自行展开多值。

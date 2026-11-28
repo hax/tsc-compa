@@ -26,6 +26,12 @@ bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibra
 保存为 Actions 工件。当前清单只核对 TS 7.1.0-beta 的 `compiler` 和 `conformance` 两类；项目构建和真实 CLI
 等类别仍未纳入。即使分片和 ID 全部齐全，摘要也会单列未比较的实例，不能据此认定已覆盖全部官方测试。
 
+评测检出必须包含 `tsc/testdata/tests/lib`。固定官方运行器在直接入口文件内容出现 `/.lib/` 时，
+会把该目录整体挂到虚拟根 `/.lib`；项目输入不能表达绝对虚拟根，因此测试器只把可核实的
+triple-slash `reference path="/.lib/..."` 重写为项目内 `.lib/...`，并逐案记录挂载与重写。
+固定库缺失、目标不在该目录，或还有其他形式的 `/.lib` 绝对路径时，实例记为未覆盖，
+不把测试器缺文件导致的 TS6053 当成候选缺文件。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 `smoke.yml` 在每次 push / PR 上跑「单元测试 + 门禁式冒烟」（每次提交都要有兼容性结论）。

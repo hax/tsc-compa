@@ -1,6 +1,6 @@
 // Consume the pinned runner's configured inventory, never the local parser's
 // idea of which files or configurations happen to be supported.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
 import { restoreOfficialCompilerCase } from "../src/case.ts";
@@ -38,6 +38,19 @@ function readReference(checkout: string, entry: OfficialInventoryEntry, cwd: str
   return result.status === "ok" ? { status: "ok", outcome: result } : { status: "uncovered", reason: result.reason };
 }
 
+/**
+ * The official compiler harness mounts this exact directory as `/.lib` whenever
+ * a directly compiled input contains that path. The evaluation checkout must
+ * include it; if absent, related instances stay uncovered instead of being
+ * compared against candidate TS6053 errors caused by missing test fixtures.
+ */
+export function officialTestLibDirOf(checkout: string): { path: string } | { reason: string } {
+  const directory = join(checkout, "tsc/testdata/tests/lib");
+  return existsSync(directory) ? { path: directory } : {
+    reason: "固定检出的 tsc/testdata/tests/lib 缺失；输入引用 /.lib 的实例未覆盖，不据此推断候选缺文件",
+  };
+}
+
 export function officialProjectCase(checkout: string, entry: OfficialInventoryEntry): PlannedProjectCase {
   let project: import("../src/project-input.ts").ProjectInput | undefined;
   return { id: entry.id,
@@ -46,9 +59,17 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
       const corpus = join(checkout, "tsc/testdata/tests/cases");
       const raw = decodeCaseText(readFileSync(localPath(corpus, entry.source)));
       if (sha256(raw) !== entry.sourceSha256) return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
+      const lib = officialTestLibDirOf(checkout);
+      const libDir = "path" in lib ? lib.path : undefined;
       const result = restoreOfficialCompilerCase({ sourceId: entry.source, text: raw,
-        configuration: entry.configuration.name || null, configurationOptions: entry.configuration.settings });
-      if (result.status !== "ok") return { status: "uncovered", reason: result.details.length > 0 ? result.details.join("；") : result.reason };
+        configuration: entry.configuration.name || null, configurationOptions: entry.configuration.settings,
+        ...(libDir === undefined ? {} : { libDir }) });
+      if (result.status !== "ok") {
+        if (libDir === undefined && /\/\.lib\//.test(raw)) {
+          return { status: "uncovered", reason: "固定检出的 tsc/testdata/tests/lib 缺失，未交付官方 /.lib 挂载" };
+        }
+        return { status: "uncovered", reason: result.details.length > 0 ? result.details.join("；") : result.reason };
+      }
       // The compiler runner sets these before constructing a program. For direct
       // file inputs the CLI can express them without touching a project config.
       // Opening a raw project has no equivalent override via the snapshot API.
