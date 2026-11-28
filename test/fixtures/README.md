@@ -6,5 +6,14 @@
 [`batch-options-worker.ts`](batch-options-worker.ts) 是批量协议的合成进程，供
 [`batch-options-contract.test.ts`](../batch-options-contract.test.ts) 测试；协商接入时可复用[验收用例](batch-options-acceptance.md)。
 
+[`official-nodeNextPackageSelfNameWithOutDir.txt`](official-nodeNextPackageSelfNameWithOutDir.txt)
+逐字节取自固定提交 `3e9236361fa97a9e6c685f4833ac457ae2d8c50a` 的
+`tsc/testdata/tests/cases/compiler/nodeNextPackageSelfNameWithOutDir.ts`，供
+[`case-model.test.ts`](../case-model.test.ts) 校准官方文件树、cwd 和 files 入口。
+
+[`official-nodeNextPackageSelfNameWithOutDirDeclDirComposite.txt`](official-nodeNextPackageSelfNameWithOutDirDeclDirComposite.ts)
+同样取自该提交的 `compiler/nodeNextPackageSelfNameWithOutDirDeclDirComposite.ts`，
+覆盖原始 `tsconfig.json`、`package.json` 和 `index.ts` 的 project 输入形态。
+
 新增或修改样本时注明读取它的测试及要覆盖的行为，只保留测试所需的内容。
 上游测试集、临时输出和完整运行报告不放在这里。

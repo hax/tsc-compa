@@ -43,6 +43,7 @@ export type ProjectInputIssueCode =
   | "duplicate-path"
   | "file-directory-conflict"
   | "symlink-target-escape"
+  | "symlink-traversal-ambiguous"
   | "invalid-symlink-target"
   | "invalid-invocation";
 
@@ -142,7 +143,8 @@ export function lexicalSymlinkTarget(file: Extract<ProjectFile, { kind: "symlink
 export function validateProjectInput(input: ProjectInput): ProjectInputValidation {
   const issues: ProjectInputIssue[] = [];
   const cwd = normalizeRelativePath(input.cwd, "cwd", true);
-  if ("issue" in cwd) issues.push(cwd.issue);
+  const cwdValid = !("issue" in cwd);
+  if (!cwdValid) issues.push(cwd.issue);
 
   const seen = new Map<string, ProjectFile>();
   // 这些路径必须能当目录使用：每个条目的全部祖先目录，加上 cwd 及其祖先。
@@ -154,7 +156,7 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
       requiredDirectories.add(dir);
     }
   };
-  if (!("issue" in cwd) && cwd.path !== ".") {
+  if (cwdValid && cwd.path !== ".") {
     requiredDirectories.add(cwd.path);
     addAncestors(cwd.path);
   }
@@ -180,6 +182,45 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
   for (const path of seen.keys()) {
     if (requiredDirectories.has(path)) {
       issues.push(pathIssue("file-directory-conflict", `文件或链接路径与目录冲突：${path}`, path));
+    }
+  }
+
+  // `target` 在真实文件系统里按 dirname(path) 解析；`..` 会穿过前面的链接。
+  // 如果 target 的第一个普通路径前缀是项目里的链接，词法 `dirname+target` 会
+  // 悄悄改变深度。这里保守拒绝，而不是猜测一种可能不等价的落盘结果。
+  const symlinkPaths = new Set([...seen].filter(([, file]) => !isFile(file)).map(([path]) => path));
+  const hasSymlinkPrefix = (path: string): boolean => {
+    let current = "";
+    for (const part of path.split("/")) {
+      if (part.length === 0 || part === ".") continue;
+      current = current.length === 0 ? part : `${current}/${part}`;
+      if (symlinkPaths.has(current)) return true;
+    }
+    return false;
+  };
+  for (const [path, file] of seen) {
+    if (isFile(file)) continue;
+    // 词法模拟 target 的遍历，检查每次 '..' 之前已经走过的目录是否含链接。
+    // 这不会声称得到最终真实目标，只识别“真实 depth 可能不同”的情形。
+    let current = posix.dirname(path);
+    if (current === ".") current = "";
+    let ambiguous = false;
+    for (const part of file.target.split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        if (current.length > 0 && hasSymlinkPrefix(current)) {
+          ambiguous = true;
+          break;
+        }
+        current = posix.dirname(current === "" ? "." : current);
+        if (current === ".") current = "";
+      } else {
+        current = current.length === 0 ? part : `${current}/${part}`;
+      }
+    }
+    if (ambiguous) {
+      issues.push(pathIssue("symlink-traversal-ambiguous",
+        `符号链接 ${path} 的 target ${file.target} 在 '..' 前经过项目内链接，不能安全词法解释`, path));
     }
   }
 

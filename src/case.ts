@@ -12,9 +12,13 @@
 // 这里只做「把官方声明翻译成 tsc 可接受的选项」；哪些指令在 v0 被支持/跳过/
 // 忽略见下方三张表，完整口径与后续对齐计划见 docs/DESIGN.md。
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, posix } from "node:path";
 import type { CaseFile, CompilerOption, CompilerOptions, OptionValue } from "./types.ts";
+import type { OfficialCompilerCaseSource, OfficialCompilerRunnerPlan, OfficialEmbeddedConfig, OfficialOverlayOption, RestoreOfficialCompilerCaseResult } from "./case-model.ts";
+import { decodeCaseText } from "./discover.ts";
+import { validateProjectInput, type ProjectFile, type ProjectInput } from "./project-input.ts";
+import { isValidCaseId } from "./discover.ts";
 
 // 官方 TS7 Go runner 的 optionRegex 固定在行首并强制 `@name:`：
 //   `(?m)^\/{2}\s*@(\w+)\s*:\s*([^\r\n]*)`
@@ -234,6 +238,441 @@ export function parseCase(raw: string, id: string): ParsedCase {
     if (!TS_EXT.test(file.path)) result.skip ??= `含非 TS 虚拟文件 ${basename(file.path)}`;
   }
   return result;
+}
+
+const OFFICIAL_FILENAME = /^\/\/\s*@(filename)\s*:\s*([^\r\n]*)$/i;
+const OFFICIAL_OPTION = /^\/\/\s*@(\w+)\s*:\s*([^\r\n]*)$/;
+const OFFICIAL_LINK = /^\/\/\s*@link\s*:\s*([^\r\n]*?)\s*->\s*([^\r\n]*)$/;
+const OFFICIAL_CONFIG_NAME = /^(tsconfig|jsconfig)\.json$/i;
+const OFFICIAL_DEFAULT_CWD = ".src";
+
+interface OfficialUnit {
+  path: string;
+  text: string;
+  /** 文件级 `@symlink` 目标，按官方顺序保存。 */
+  symlinks: string[];
+}
+
+interface OfficialScan {
+  units: OfficialUnit[];
+  /** 全局顶层配置，按出现顺序保存最终值。 */
+  options: Map<string, { rawName: string; value: string }>;
+  linkDirectives: { path: string; target: string }[];
+  unsupported: string[];
+}
+
+function posixDirname(path: string): string {
+  const normalized = path.replace(/^\/+/, "");
+  const slash = normalized.lastIndexOf("/");
+  return slash < 0 ? "." : normalized.slice(0, slash);
+}
+
+/** 把官方虚拟根路径重基到项目根，同时保留目标的确切相对语义。 */
+function rebaseOfficialPath(raw: string, what: string): { path: string; absolute: boolean; unsupported?: string } {
+  const value = raw.trim();
+  if (value.length === 0) return { path: "", absolute: false, unsupported: `${what} 为空` };
+  if (value.includes("\\") || /^[A-Za-z]:/.test(value)) {
+    return { path: value, absolute: true, unsupported: `${what} 含 Windows 路径，当前无法安全重基` };
+  }
+  if (value.startsWith("/")) {
+    const normalized = value.replace(/^\/+/, "");
+    if (normalized.length === 0) return { path: "", absolute: true, unsupported: `${what} 指向虚拟根` };
+    return { path: normalized, absolute: true };
+  }
+  const normalized = value.replace(/^\.\/+/, "");
+  return { path: normalized, absolute: false };
+}
+
+function relativeSymlinkTarget(fromPath: string, toPath: string): string {
+  const from = posixDirname(fromPath).split("/").filter((part) => part.length > 0 && part !== ".");
+  const to = toPath.split("/").filter((part) => part.length > 0 && part !== ".");
+  let common = 0;
+  while (common < from.length && common < to.length && from[common] === to[common]) common++;
+  const up = Array.from({ length: from.length - common }, () => "..");
+  const down = to.slice(common);
+  return [...up, ...down].join("/") || ".";
+}
+
+function officialScan(raw: string): OfficialScan {
+  const lines = raw.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
+  const units: OfficialUnit[] = [];
+  const options = new Map<string, { rawName: string; value: string }>();
+  const linkDirectives: { path: string; target: string }[] = [];
+  const unsupported: string[] = [];
+  let current: OfficialUnit | null = null;
+  let buffer: string[] = [];
+  let seenContent = false;
+  let sawFilename = false;
+
+  const flush = (): void => {
+    if (current !== null) {
+      current.text = buffer.join("\n");
+      units.push(current);
+    }
+    buffer = [];
+    seenContent = false;
+  };
+
+  for (const line of lines) {
+    const link = OFFICIAL_LINK.exec(line);
+    if (link !== null) {
+      const from = link[1]!.trim();
+      const to = link[2]!.trim();
+      // 官方 linkRegex 匹配后，makeUnitsFromTest 的 link 处理实际把右侧当
+      // 链接路径、左侧当目标（symlinks[to] = from）。
+      if (from.length === 0 || to.length === 0) unsupported.push(`@link 解析为空：${line}`);
+      else linkDirectives.push({ path: to, target: from });
+      continue;
+    }
+    const filename = OFFICIAL_FILENAME.exec(line);
+    if (filename !== null) {
+      flush();
+      sawFilename = true;
+      current = { path: filename[2]!.trim(), text: "", symlinks: [] };
+      continue;
+    }
+    const meta = OFFICIAL_OPTION.exec(line);
+    if (meta !== null) {
+      const rawName = meta[1]!;
+      const name = rawName.toLowerCase();
+      // 官方 extractCompilerSettings 对值做 TrimSpace 后再去掉一个行尾 `;`。
+      const value = meta[2]!.trim().replace(/;$/, "");
+      if (name === "symlink") {
+        if (current === null) unsupported.push(`@symlink 出现在第一个 @filename 之前：${value}`);
+        else {
+          for (const part of value.split(",")) {
+            const target = part.trim();
+            if (target.length > 0) current.symlinks.push(target);
+          }
+        }
+      } else {
+        options.set(name, { rawName, value });
+      }
+      continue;
+    }
+    if (current === null) {
+      // 无 @filename 的用例把全部内容当作隐式首文件；有 @filename 时，
+      // 官方 compiler runner 在首个 @filename 前遇到非注释内容会 panic。
+      if (sawFilename && line.trim().length > 0 && !line.trimStart().startsWith("//")) {
+        unsupported.push("首个 @filename 前含非注释内容");
+      }
+      if (!seenContent && line.length === 0) continue;
+      seenContent = true;
+      buffer.push(line);
+      continue;
+    }
+    if (!seenContent && line.length === 0) continue;
+    seenContent = true;
+    buffer.push(line);
+  }
+  // 无 @filename：buffer 是隐式唯一文件的内容，不能再用 flush（current 为 null）。
+  if (!sawFilename) {
+    units.push({ path: "", text: buffer.join("\n"), symlinks: [] });
+  } else {
+    flush();
+  }
+
+  return { units, options, linkDirectives, unsupported };
+}
+
+function overlayValueKind(name: string): "bool" | "string" | "list" {
+  if (["strict", "noemit", "declaration", "allowjs", "checkjs", "noimplicitreferences", "notypesandsymbols"].includes(name)) return "bool";
+  if (["lib", "types", "typeroots"].includes(name)) return "list";
+  return "string";
+}
+
+function officialOverlayArgs(options: Readonly<Record<string, string>>): { args: string[]; unrepresentable: string[] } {
+  const args: string[] = [];
+  const unrepresentable: string[] = [];
+  for (const [rawName, value] of Object.entries(options)) {
+    const name = rawName.toLowerCase();
+    if (name === "filename" || name === "symlink" || name === "link" || name === "currentdirectory" ||
+        name === "noimplicitreferences" || name === "typescriptversion" || name === "baselinefile" ||
+        name === "includebuiltfile" || name === "libfiles" || name === "notypesandsymbols" ||
+        name === "fullemitpaths" || name === "usecasesensitivefilenames" || name === "runexternalcode") continue;
+    if (value.includes(",") || value === "*" || /^\s*[-!]/.test(value)) {
+      unrepresentable.push(`@${rawName}: 配置值 ${value} 需要官方展开语义，不能直接编码`);
+      continue;
+    }
+    if (overlayValueKind(name) === "bool" && !/^(?:true|false)$/i.test(value)) {
+      unrepresentable.push(`@${rawName}: 布尔值 ${value} 无法直接编码`);
+      continue;
+    }
+    args.push(`--${rawName}`, value);
+  }
+  return { args, unrepresentable };
+}
+
+function isEmbeddedConfig(path: string): boolean {
+  return OFFICIAL_CONFIG_NAME.test(basename(path));
+}
+
+/**
+ * 从官方 inventory 的一条 source + configurationOptions 还原项目输入。
+ *
+ * 不枚举、不自行展开配置组合；`configurationOptions` 就是该 inventory 项已选定
+ * 的官方 TestConfiguration 键值映射。`sourceId` 是 corpus 相对路径，`corpusPath`
+ * 仅用于读取源文件。选定的 map 与用例顶层 `@` 指令同名时覆盖指令值。
+ */
+export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource): RestoreOfficialCompilerCaseResult {
+  const { sourceId } = source;
+  if (!isValidCaseId(sourceId)) {
+    return { status: "unsupported", id: sourceId, configuration: null, reason: "非法 source ID", details: [sourceId] };
+  }
+  if (source.text !== undefined && source.corpusPath !== undefined) {
+    return { status: "unsupported", id: sourceId, configuration: null, reason: "text 与 corpusPath 只能二选一", details: [] };
+  }
+  let raw: string;
+  try {
+    if (source.text !== undefined) raw = source.text;
+    else if (source.corpusPath !== undefined) raw = decodeCaseText(readFileSync(join(source.corpusPath, ...sourceId.split("/"))));
+    else throw new Error("缺少 text 或 corpusPath");
+  } catch (error) {
+    return { status: "unsupported", id: sourceId, configuration: null, reason: "无法读取用例源码",
+      details: [error instanceof Error ? error.message : String(error)] };
+  }
+
+  const scan = officialScan(raw);
+  const unsupported = [...scan.unsupported];
+  if (scan.units.length === 0) unsupported.push("没有可还原的官方单元");
+
+  // 官方仅把最后一个 @filename 当默认入口（除非显式 noImplicitReferences 等）。
+  const units = scan.units.map((unit) => ({ ...unit }));
+  if (units.length === 1 && units[0]!.path === "") units[0]!.path = basename(sourceId);
+
+  // 官方 makeUnitsFromTest 只取第一个 tsconfig/jsconfig 作为嵌入配置；若还有
+  // 同名配置单元，当前不能把它同时当普通文件与项目入口，显式不还原。
+  const embeddedUnits = units.filter((unit) => isEmbeddedConfig(unit.path));
+  if (embeddedUnits.length > 1) unsupported.push("用例含多个嵌入 tsconfig/jsconfig，当前不支持");
+  const embedded = embeddedUnits[0] ?? null;
+  const allUnits = embedded === null ? units : units.filter((unit) => unit !== embedded);
+  if (allUnits.length === 0) unsupported.push("用例没有源码单元");
+
+  const optionMap = scan.options;
+  if (source.configurationOptions !== undefined) {
+    const entries = source.configurationOptions instanceof Map
+      ? source.configurationOptions.entries()
+      : Object.entries(source.configurationOptions);
+    for (const [rawName, value] of entries) {
+      if (typeof rawName !== "string" || typeof value !== "string") {
+        unsupported.push(`configurationOptions 含非字符串键值：${String(rawName)}`);
+        continue;
+      }
+      optionMap.set(rawName.toLowerCase(), { rawName, value });
+    }
+  }
+
+  // 官方虚拟根是 `/`，compiler runner 默认 cwd 是 `/.src`。项目根代表官方
+  // `/`，因此默认 cwd 是 `.src`；相对 @filename 会落在 cwd 下，绝对虚拟路径
+  // 相对项目根。显式 @currentDirectory 按官方 ToRootedDirectoryPath 规则重基。
+  // 这是运行器条件，不是编译器默认值；注入方式见 runner.harness。
+  const rawCurrent = optionMap.get("currentdirectory")?.value;
+  let cwd = OFFICIAL_DEFAULT_CWD;
+  if (rawCurrent !== undefined && rawCurrent.length > 0) {
+    if (rawCurrent.includes("\\") || /^[A-Za-z]:/.test(rawCurrent)) unsupported.push(`@currentDirectory 含 Windows 路径：${rawCurrent}`);
+    else if (rawCurrent.startsWith("/")) {
+      const stripped = rawCurrent.replace(/^\/+/, "").replace(/\/+$/, "");
+      cwd = stripped.length === 0 ? "." : stripped;
+    } else {
+      const stripped = rawCurrent.replace(/^\.\/+/, "").replace(/\/+$/, "");
+      const joined = posixDirname(OFFICIAL_DEFAULT_CWD) === "." ? `${OFFICIAL_DEFAULT_CWD}/${stripped}` : `${OFFICIAL_DEFAULT_CWD}/${stripped}`;
+      cwd = posix.normalize(joined);
+      if (cwd === ".src" && stripped === ".") cwd = OFFICIAL_DEFAULT_CWD;
+    }
+  }
+
+  const rootedPath = (path: string): string => {
+    if (path.startsWith("/")) {
+      const stripped = path.replace(/^\/+/, "");
+      return stripped.length === 0 ? "." : stripped;
+    }
+    const relative = path.replace(/^\.\/+/, "");
+    return cwd === "." ? relative : posix.normalize(`${cwd}/${relative}`);
+  };
+  const normalizedUnits: { original: string; path: string; text: string; symlinks: string[] }[] = [];
+  for (const unit of allUnits) {
+    const rebased = rebaseOfficialPath(unit.path, `@filename ${unit.path}`);
+    if (rebased.unsupported !== undefined) unsupported.push(rebased.unsupported);
+    // 绝对虚拟路径以官方 `/` 为根重基；相对路径以 official cwd（默认 .src）为根。
+    const path = unit.path.startsWith("/") ? rebased.path : rootedPath(rebased.path);
+    normalizedUnits.push({ original: unit.path, path, text: unit.text, symlinks: unit.symlinks });
+  }
+  const embeddedRebased = embedded === null ? null : rebaseOfficialPath(embedded.path, `@filename ${embedded.path}`);
+  if (embeddedRebased !== null && embeddedRebased.unsupported !== undefined) unsupported.push(embeddedRebased.unsupported);
+  const pathCounts = new Map<string, number>();
+  for (const unit of normalizedUnits) pathCounts.set(unit.path, (pathCounts.get(unit.path) ?? 0) + 1);
+  for (const [path, count] of pathCounts) {
+    if (count > 1) unsupported.push(`重基后虚拟文件路径重复：${path}`);
+  }
+
+  const projectFiles: ProjectFile[] = [];
+  const embeddedProjectPath = embeddedRebased === null ? null
+    : embedded.path.startsWith("/") ? embeddedRebased.path : rootedPath(embeddedRebased.path);
+  if (embeddedProjectPath !== null) {
+    projectFiles.push({ path: embeddedProjectPath, text: embedded.text, kind: "file" });
+    for (const [path] of pathCounts) {
+      if (path === embeddedProjectPath) unsupported.push(`嵌入配置路径与源码重名：${path}`);
+    }
+  }
+  for (const unit of normalizedUnits) {
+    projectFiles.push({ path: unit.path, text: unit.text, kind: "file" });
+    for (const rawTarget of unit.symlinks) {
+      const targetRebased = rebaseOfficialPath(rawTarget, `@symlink ${rawTarget}`);
+      if (targetRebased.unsupported !== undefined) unsupported.push(targetRebased.unsupported);
+      const targetPath = rootedPath(targetRebased.path);
+      if (targetPath.length === 0) {
+        unsupported.push(`@symlink 目标为空：${rawTarget}`);
+        continue;
+      }
+      const sourcePath = unit.path;
+      const rel = relativeSymlinkTarget(sourcePath, targetPath);
+      // 重基后 target 必须在项目根内；绝对虚拟链接重基只保证末尾路径。
+      if (rawTarget.startsWith("/") && normalizedUnits.every((item) => item.path !== targetPath)) {
+        unsupported.push(`@symlink 目标 ${rawTarget} 重基后没有对应文件：${targetPath}`);
+      }
+      projectFiles.push({ kind: "symlink", path: targetPath, target: rel });
+    }
+  }
+  for (const link of scan.linkDirectives) {
+    const from = rebaseOfficialPath(link.path, `@link ${link.path}`);
+    const to = rebaseOfficialPath(link.target, `@link ${link.target}`);
+    if (from.unsupported !== undefined) unsupported.push(from.unsupported);
+    if (to.unsupported !== undefined) unsupported.push(to.unsupported);
+    if (from.path.length === 0 || to.path.length === 0) {
+      unsupported.push(`@link 重基为空：${link.path} -> ${link.target}`);
+      continue;
+    }
+    const linkPath = rootedPath(to.path);
+    const targetPath = rootedPath(from.path);
+    projectFiles.push({ kind: "symlink", path: linkPath, target: relativeSymlinkTarget(linkPath, targetPath) });
+  }
+
+  // 官方 runner 识别的入口条件：显式 noImplicitReferences 非空，或最后文件
+  // 含 require(/reference path。只在没有嵌入配置时决定 rootFiles。
+  const lastUnit = normalizedUnits[normalizedUnits.length - 1];
+  const noImplicitRaw = optionMap.get("noimplicitreferences")?.value ?? null;
+  const hasNoImplicit = noImplicitRaw !== null && noImplicitRaw !== "";
+  const lastHasRequire = lastUnit !== undefined && lastUnit.text.includes("require(");
+  const lastHasReference = lastUnit !== undefined && /reference\s+path/.test(lastUnit.text);
+  const compileLast = embedded === null && (hasNoImplicit || lastHasRequire || lastHasReference);
+  // 官方 CompileFilesEx 把 JSON / .tsbuildinfo 从直接入口中剔除（它们仍留在
+  // otherFiles 与文件树里）。rootFiles 只列可直接编译的源码文件。
+  const isDirectInput = (path: string): boolean => !/\.json$/i.test(path) && !/\.tsbuildinfo$/i.test(path);
+  const rootFiles = embedded !== null ? [] :
+    compileLast ? normalizedUnits.filter((unit) => unit === lastUnit).map((unit) => unit.path).filter(isDirectInput) :
+    normalizedUnits.map((unit) => unit.path).filter(isDirectInput);
+  const otherFiles = embedded !== null ? normalizedUnits.map((unit) => unit.path) :
+    compileLast ? normalizedUnits.slice(0, -1).map((unit) => unit.path) : normalizedUnits.filter((unit) => !isDirectInput(unit.path)).map((unit) => unit.path);
+
+  const overlayOptions: OfficialOverlayOption[] = [...optionMap.values()].map(({ rawName, value }) => ({ rawName, name: rawName.toLowerCase(), value }));
+  const encoded = officialOverlayArgs(Object.fromEntries(overlayOptions.map((option) => [option.rawName, option.value])));
+  if (encoded.unrepresentable.length > 0) unsupported.push(...encoded.unrepresentable);
+
+  // 嵌入配置以官方根为准：绝对虚拟路径已按项目根重基；相对路径按 runner
+  // cwd 落位。原始文本逐字保留，不解析 extends/include，也不补默认值。
+  const embeddedConfig: OfficialEmbeddedConfig | null = embeddedRebased === null ? null : {
+    path: embedded.path.startsWith("/") ? embeddedRebased.path : rootedPath(embeddedRebased.path),
+    text: embedded.text,
+  };
+
+  const runner: OfficialCompilerRunnerPlan = {
+    cwd,
+    rootFiles,
+    otherFiles,
+    embeddedConfig,
+    overlayOptions,
+    overlayEncoding: encoded.unrepresentable.length > 0 ? "unrepresentable" : encoded.args.length > 0 ? "cli-args" : "none",
+    normalizedHarnessOptions: { applyBeforeProgram: true, overridesEmbeddedConfig: false },
+    overlayVariantCount: 1,
+    harness: {
+      noImplicitReferences: hasNoImplicit,
+      rawNoImplicitReferences: noImplicitRaw,
+      source: hasNoImplicit ? "noImplicitReferences" : lastHasRequire ? "last-file-require" : lastHasReference ? "last-file-reference-path" : null,
+      compileLastFileOnly: compileLast,
+      fixed: { newLine: "crlf", skipDefaultLibCheck: true, noErrorTruncation: true },
+    },
+    symlinks: projectFiles.filter((file): file is Extract<ProjectFile, { kind: "symlink" }> => file.kind === "symlink")
+      .map((file) => ({ path: file.path, target: file.target })),
+    unsupported,
+    unmapped: [],
+    invocationSource: "official-compiler-runner",
+  };
+
+  if (unsupported.length > 0) {
+    return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null, reason: unsupported[0]!, details: unsupported };
+  }
+
+  // 嵌入配置只能原样交给检查器；除 harness 记账项外的任何官方 overlay 都会
+  // 改变有效编译选项。ProjectInput 没有官方进程内覆盖通道，不能用 CLI 参数
+  // 冒充，也不能悄悄丢弃。这里明确记为未还原，不生成看似成功的输入。
+  if (embeddedConfig !== null) {
+    const semanticOverlays = overlayOptions.filter((option) => {
+      const name = option.name;
+      return !["typescriptversion", "baselinefile", "includebuiltfile", "libfiles", "notypesandsymbols",
+        "fullemitpaths", "usecasesensitivefilenames", "runexternalcode", "capturesuggestions",
+        "reportdiagnostics"].includes(name);
+    });
+    if (semanticOverlays.length > 0) {
+      return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null,
+        reason: "嵌入 tsconfig 与官方 overlay 并存，当前 ProjectInput 无法表达官方 runner 的进程内覆盖",
+        details: semanticOverlays.map((option) => `@${option.rawName}: ${option.value}`) };
+    }
+  }
+
+  // files 模式用官方 Program 的 rootFiles 列表，不把文件或目录追加进 args。
+  // args 只承载编译选项；rootFiles 必须是非空、精确的文件路径。
+  const invocation = embeddedConfig !== null
+    ? { kind: "project" as const, configPath: embeddedConfig.path }
+    : { kind: "files" as const, files: rootFiles, args: encoded.args };
+  if (invocation.kind === "files") {
+    if (invocation.files.length === 0) {
+      return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null,
+        reason: "官方直接入口为空（可能只剩 JSON/tsbuildinfo）", details: [] };
+    }
+    if (invocation.files.some((path) => path === "." || path.endsWith("/"))) {
+      return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null,
+        reason: "官方 files 入口不能是目录", details: invocation.files };
+    }
+    if (invocation.args.some((arg) => invocation.files.includes(arg))) {
+      return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null,
+        reason: "files.args 不能重复携带入口文件", details: invocation.args };
+    }
+  }
+  const project: ProjectInput = { files: projectFiles, cwd, invocation };
+  const validation = validateProjectInput(project);
+  if (!validation.ok) {
+    return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null, reason: "项目输入校验失败",
+      details: validation.issues.map((issue) => `${issue.code}: ${issue.message}`) };
+  }
+
+  return {
+    status: "ok",
+    id: sourceId,
+    configuration: source.configuration ?? null,
+    project,
+    runner,
+  };
+}
+
+export function restoreOfficialCompilerCaseFile(
+  corpusPath: string,
+  sourceId: string,
+  configurationOptions?: import("./case-model.ts").OfficialConfigurationOptions,
+  configuration: string | null = null,
+): RestoreOfficialCompilerCaseResult {
+  return restoreOfficialCompilerCase({ corpusPath, sourceId, configuration, ...(configurationOptions === undefined ? {} : { configurationOptions }) });
+}
+
+export function restoreOfficialCompilerInventoryEntry(
+  corpusPath: string,
+  entry: import("./case-model.ts").OfficialInventoryEntry,
+): RestoreOfficialCompilerCaseResult {
+  return restoreOfficialCompilerCase({
+    corpusPath,
+    sourceId: entry.source,
+    configuration: entry.configuration,
+    ...(entry.configurationOptions === undefined ? {} : { configurationOptions: entry.configurationOptions }),
+  });
 }
 
 export interface CaseVariant {
