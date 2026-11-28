@@ -60,7 +60,7 @@ Bun 候选使用固定的 Release 二进制，不用当前运行测试工具的 
 
 ## 回归记录和官方对照
 
-TS7 官方基线入库的兼容回归记录有四份：[官方 CLI](../config/ratchet-ts71-official.tsv)、[tsrs CLI](../config/ratchet/tsrs-7.1.0-beta-official.tsv)、[ts-rust](../config/ratchet/ts-rust-7.1.0-beta-official.tsv)和 [tsc-rs](../config/ratchet/tsc-rs-7.1.0-beta-official.tsv)，各记 28 例。旧记录迁移后可保护兼容档，不能证明严格一致；两个 Bun 和 tsz 没有入库记录。记录与实际启用门禁是两回事，见[回归记录说明](../config/ratchet/README.md)。
+TS7 官方基线入库的兼容回归记录有四份：[官方 CLI](../config/ratchet-ts71-official.tsv)、[tsrs CLI](../config/ratchet/tsrs-7.1.0-beta-official.tsv)、[ts-rust](../config/ratchet/ts-rust-7.1.0-beta-official.tsv)和 [tsc-rs](../config/ratchet/tsc-rs-7.1.0-beta-official.tsv)，各记 28 例。按固定版本逐案实测，每份记录有 28 例兼容通过、4 例严格一致通过、24 例严格一致未确认。两个 Bun 和 tsz 没有入库记录。记录与实际启用门禁是两回事，见[回归记录说明](../config/ratchet/README.md)。
 
 [官方对照 CI 运行 45972207811](https://github.com/hax/tsc-compa/actions/runs/45972207811) 的产物中，TS7 CLI 对照官方结果文件完成 28/28，兼容 28，严格 4 通过、24 无法确认；兼容门禁通过，无回归。独立的 TS7 async API 自比完成 28/28，全部严格通过，未使用回归记录。TS6 的 [191 例官方结果子集回归记录](../config/ratchet/typescript-6.0.3-official.tsv)也单独维护；同一运行中完成 190 例、跳过 1 例，189 例兼容，兼容门禁通过且无回归。这些是对照与回归验证，不是新增公开评测选项。
 
