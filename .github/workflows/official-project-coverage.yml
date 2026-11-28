@@ -1,0 +1,314 @@
+# Official project-runner coverage (draft).
+#
+# Full runs use the pinned TS7 official runner to enumerate compiler/conformance
+# instances, then execute the inventory in shards. This is deliberately not a
+# claim of complete official-suite coverage: transpile, tsbuild, projects, CLI,
+# fourslash, LSP, and category/version combinations remain outside this run.
+#
+# PRs run only the small project-input calibration. A maintainer can add the
+# `official-project-ci` label to run the full pipeline from the PR head workflow.
+# This is a plain pull_request workflow (not pull_request_target) and keeps a
+# read-only token. There is no Pages/static publication step.
+name: official-project-coverage
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: "Number of official-project shards (1-64)"
+        type: number
+        default: 8
+      adapter:
+        description: "Candidate adapter name"
+        type: string
+        default: "tsc-cli:node_modules/typescript-7-1/bin/tsc"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-project-coverage-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TYPESCRIPT_REPOSITORY: microsoft/TypeScript
+  TYPESCRIPT_REF: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+  GO_VERSION: "1.27.4"
+  BUN_VERSION: "1.4.5"
+
+jobs:
+  # Cheap PR default: five checked-in project-input probes, independent of the
+  # official inventory. Its artifact name intentionally does not match the
+  # aggregate's official-project-[0-9]* shard pattern.
+  pr-calibration:
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'official-project-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install deps
+        run: bun install --frozen-lockfile
+      - name: Run project-input calibration
+        env:
+          ADAPTER: "tsc-cli:node_modules/typescript-7-1/bin/tsc"
+        run: >-
+          bun scripts/project-compatibility.ts
+          test/fixtures/project-compatibility/calibration.json
+          "$ADAPTER"
+          .cache/project-calibration
+      - name: Assert calibration was actually compared
+        run: |
+          set -euo pipefail
+          metrics=.cache/project-calibration/metrics.json
+          if ! jq -e '
+                .meta.selectedCases == 5 and
+                .meta.coverage.records == 5 and
+                .meta.coverage.compared == 5 and
+                .comparison.compatibility.pass == 5 and
+                .comparison.compatibility.fail == 0 and
+                .comparison.compatibility.unknown == 0
+              ' "$metrics" >/dev/null; then
+            echo 'Calibration gate failed: expected 5 compared probes and 5 compatibility passes.' >&2
+            jq . "$metrics" >&2 || true
+            exit 1
+          fi
+          echo 'Calibration gate passed: 5/5 compared, 5/5 compatibility pass.'
+      - name: Step summary
+        if: always()
+        run: |
+          {
+            echo '## official-project PR calibration'
+            echo
+            echo 'Small project-input calibration only; no official inventory was enumerated or run.'
+            echo 'Add the `official-project-ci` label to run the full compiler/conformance inventory.'
+            echo
+            if [ -f .cache/project-calibration/metrics.json ]; then
+              echo '```json'
+              jq '{adapter: .meta.adapter, selectedCases: .meta.selectedCases,
+                   coverage: .meta.coverage,
+                   comparison: {compatibility: .comparison.compatibility, strict: .comparison.strict}}' \
+                .cache/project-calibration/metrics.json
+              echo '```'
+            else
+              echo 'No calibration metrics were produced.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload calibration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-calibration-pr
+          path: |
+            .cache/project-calibration/metrics.json
+            .cache/project-calibration/details.json
+            .cache/project-calibration/report.md
+            .cache/project-calibration/report.html
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Full mode: enumerate once from the exact pinned runner, then share the
+  # inventory with every shard and the aggregate job.
+  inventory:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.labels.*.name, 'official-project-ci'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out pinned TypeScript source
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: tsc
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install deps
+        run: bun install --frozen-lockfile
+      - name: Verify pinned source commit
+        run: |
+          actual=$(git -C reference/corpus rev-parse HEAD)
+          test "$actual" = "$TYPESCRIPT_REF" || {
+            echo "TypeScript checkout is $actual, expected $TYPESCRIPT_REF" >&2
+            exit 1
+          }
+      - name: Generate official inventory
+        run: bun scripts/official-inventory.ts generate reference/corpus inventory/official-inventory.json
+      - name: Plan shards
+        id: plan
+        env:
+          REQUESTED_SHARDS: ${{ inputs.shards || '8' }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$REQUESTED_SHARDS" =~ ^[1-9][0-9]*$ ]] || [ "$REQUESTED_SHARDS" -lt 1 ] || [ "$REQUESTED_SHARDS" -gt 64 ]; then
+            echo "shards must be an integer from 1 through 64, got: $REQUESTED_SHARDS" >&2
+            exit 1
+          fi
+          echo "shards=$REQUESTED_SHARDS" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -cn --argjson n "$REQUESTED_SHARDS" '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
+      - name: Step summary
+        env:
+          SHARDS: ${{ steps.plan.outputs.shards }}
+        run: |
+          {
+            echo '## official-project inventory'
+            echo
+            echo "- TypeScript: \`$TYPESCRIPT_REF\`"
+            echo "- Go: \`$GO_VERSION\`; Bun: \`$BUN_VERSION\`; shards: \`$SHARDS\`"
+            echo '- **Scope: compiler/conformance only. This is not all official TypeScript categories.**'
+            echo
+            jq -r '.summary | "- Sources enumerated: \(.enumeratedSources); runner-skipped sources: \(.runnerSkippedSources); enumerated instances: \(.enumeratedInstances); option-gated instances: \(.executionGatedInstances); executable instances: \(.enumeratedInstances - .executionGatedInstances)"' inventory/official-inventory.json
+            jq -r '.authority.categories[] | "- Category `\(.name)`: \(.enumeratedInstances) enumerated instances"' inventory/official-inventory.json
+            jq -r '.authority.unsupportedSuites[] | "- Not in this inventory — `\(.name)`: \(.reason)"' inventory/official-inventory.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-inventory-ts71
+          path: inventory/
+          if-no-files-found: error
+          retention-days: 30
+
+  evaluate:
+    needs: inventory
+    if: needs.inventory.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: ${{ fromJSON(needs.inventory.outputs.matrix) }}
+    name: official-project / shard ${{ matrix.shard }}/${{ needs.inventory.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Check out pinned TypeScript corpus
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: |
+            tsc/testdata/tests/cases
+            tsc/testdata/baselines/reference
+          persist-credentials: false
+      - name: Download inventory
+        uses: actions/download-artifact@v4
+        with:
+          name: official-inventory-ts71
+          path: inventory
+      - name: Install deps
+        run: bun install --frozen-lockfile
+      - name: Run official project shard
+        env:
+          ADAPTER: ${{ inputs.adapter || 'tsc-cli:node_modules/typescript-7-1/bin/tsc' }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.inventory.outputs.shards }}
+        run: bun scripts/official-project-suite.ts inventory/official-inventory.json reference/corpus "$ADAPTER" out "$SHARD/$SHARDS"
+      - name: Step summary
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.inventory.outputs.shards }}
+        run: |
+          {
+            echo "## official-project shard $SHARD/$SHARDS"
+            echo
+            if [ -f out/metrics.json ]; then
+              echo '```json'
+              jq '{adapter: .meta.adapter, mode: .meta.mode, selectedCases: .meta.selectedCases,
+                   coverage: .meta.coverage,
+                   comparison: {compatibility: .comparison.compatibility, strict: .comparison.strict}}' out/metrics.json
+              echo '```'
+            else
+              echo 'No metrics were produced. The aggregate job will report this shard as missing or invalid.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload shard evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-project-${{ matrix.shard }}
+          path: out/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 30
+
+  # Final verification and summary. Missing or failed shards do not suppress the
+  # aggregate: the script accounts for them and exits non-zero. No Pages publish.
+  aggregate:
+    needs: [inventory, evaluate]
+    if: always() && needs.inventory.result == 'success' && needs.evaluate.result != 'skipped' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Download inventory
+        uses: actions/download-artifact@v4
+        with:
+          name: official-inventory-ts71
+          path: inventory
+      - name: Download available shard artifacts
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: official-project-[0-9]*
+          path: shard-artifacts
+      - name: Step summary preamble
+        if: always()
+        env:
+          SHARDS: ${{ needs.inventory.outputs.shards }}
+        run: |
+          {
+            echo '## official-project aggregation'
+            echo
+            echo "Expected shard artifacts: \`$SHARDS\`."
+            echo 'Missing or invalid shards are counted as uncovered and make the aggregate step fail.'
+            echo '**Coverage is verified for compiler/conformance only; it is not all official TypeScript categories.**'
+            echo 'No static Pages publication is connected to this workflow.'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Aggregate and verify shards
+        env:
+          SHARDS: ${{ needs.inventory.outputs.shards }}
+        run: bun scripts/official-project-aggregate.ts inventory/official-inventory.json shard-artifacts official-project-summary "$SHARDS"
+      - name: Upload aggregate summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-project-summary
+          path: official-project-summary/
+          if-no-files-found: warn
+          retention-days: 30
