@@ -79,12 +79,15 @@ function rawProbe(value: unknown): RawProbe {
     }
     const configurations = (rawConfigurations ?? []).map((entry, configIndex) => {
       const config = record(entry, `records[${index}].configurations[${configIndex}]`);
+      if (typeof config.diagnosticCount !== "number" || !Number.isSafeInteger(config.diagnosticCount) || config.diagnosticCount < 0) {
+        throw new Error(`records[${index}].configurations[${configIndex}] is missing the official diagnostic count`);
+      }
       return {
         name: text(config.name, "configuration.name"),
         configuredName: text(config.configuredName, "configuration.configuredName"),
         options: Object.fromEntries(Object.entries(record(config.options, "configuration.options")).map(([k, v]) => [k, text(v, `configuration.options.${k}`)])),
         optionsCanonical: Object.fromEntries(Object.entries(record(config.optionsCanonical, "configuration.optionsCanonical")).map(([k, v]) => [k, text(v, `configuration.optionsCanonical.${k}`)])),
-        diagnosticCount: Number(config.diagnosticCount),
+        diagnosticCount: config.diagnosticCount,
         ...(config.skipStatic === undefined ? {} : { skipStatic: text(config.skipStatic, "configuration.skipStatic") }),
         ...(config.skipStaticCode === undefined ? {} : { skipStaticCode: text(config.skipStaticCode, "configuration.skipStaticCode") }),
       };
@@ -210,12 +213,12 @@ export function runProbe(corpusRoot: string, output = join(tmpdir(), `tsc-offici
 function main(): void {
   const [command = "generate", corpus = DEFAULT_CORPUS, output = DEFAULT_OUTPUT] = process.argv.slice(2);
   if (command !== "generate" && command !== "verify") throw new Error("Usage: official-inventory.ts generate|verify [corpus] [output]");
-  const root = realpathSync(resolve(corpus));
   if (command === "verify") {
     const inventory = verifyOfficialInventory(JSON.parse(readFileSync(resolve(output), "utf8")));
     process.stdout.write(`${JSON.stringify({ verified: inventory.authority.verified, summary: inventory.summary }, null, 2)}\n`);
     return;
   }
+  const root = realpathSync(resolve(corpus));
   const raw = runProbe(root);
   const inventory = generateOfficialInventory(root, raw);
   mkdirSync(dirname(resolve(output)), { recursive: true });

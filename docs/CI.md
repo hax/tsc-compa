@@ -21,6 +21,11 @@ bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibra
 用 TS7 async API 时，把适配器换成 `ts7-api`；它不执行真实命令行覆盖的校准案。
 这些小型探针独立于官方用例清单，不计作官方测试覆盖。
 
+`official-project-coverage` 在 GitHub Actions 先通过固定官方运行器生成清单，再分片执行并逐案核对。
+普通 PR 只跑校准；同仓库 PR 加 `official-project-ci` 标签可跑全部计划分片。该工作流将清单、逐案结果和汇总
+保存为 Actions 工件。当前清单只核对 TS 7.1.0-beta 的 `compiler` 和 `conformance` 两类；项目构建和真实 CLI
+等类别仍未纳入。即使分片和 ID 全部齐全，摘要也会单列未比较的实例，不能据此认定已覆盖全部官方测试。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 `smoke.yml` 在每次 push / PR 上跑「单元测试 + 门禁式冒烟」（每次提交都要有兼容性结论）。
