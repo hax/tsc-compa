@@ -265,3 +265,18 @@ describe("BunCheckAdapter project output without a real binary", () => {
     } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
   });
 });
+
+test("subdirectory CLI coordinates and unpositioned continuation use the project-root evidence", () => {
+  const result = tscProjectParse("/project", "/project/.src", [
+    "file.ts(2,4): error TS2391: Missing implementation.",
+    "error TS5055: Cannot write file.",
+    "  Add a tsconfig.json for more context.",
+    "",
+  ].join("\n"), "", 2);
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.diagnostics).toMatchObject([
+    { file: ".src/file.ts", line: 1, col: 3, code: 2391 }, { location: null, code: 5055 },
+  ]);
+  expect(result.fullText).toBe(".src/file.ts(2,4): error TS2391: Missing implementation.\nerror TS5055: Cannot write file.\n  Add a tsconfig.json for more context.");
+});
