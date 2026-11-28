@@ -390,7 +390,7 @@ function officialOverlayArgs(options: Readonly<Record<string, string>>): { args:
         name === "noimplicitreferences" || name === "typescriptversion" || name === "baselinefile" ||
         name === "includebuiltfile" || name === "libfiles" || name === "notypesandsymbols" ||
         name === "fullemitpaths" || name === "usecasesensitivefilenames" || name === "runexternalcode") continue;
-    if (value.includes(",") || value === "*" || /^\s*[-!]/.test(value)) {
+    if ((value.includes(",") && overlayValueKind(name) !== "list") || value === "*" || /^\s*[-!]/.test(value)) {
       unrepresentable.push(`@${rawName}: 配置值 ${value} 需要官方展开语义，不能直接编码`);
       continue;
     }
@@ -466,6 +466,9 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // `/`，因此默认 cwd 是 `.src`；相对 @filename 会落在 cwd 下，绝对虚拟路径
   // 相对项目根。显式 @currentDirectory 按官方 ToRootedDirectoryPath 规则重基。
   // 这是运行器条件，不是编译器默认值；注入方式见 runner.harness。
+  for (const name of ["libfiles", "includebuiltfile", "usecasesensitivefilenames", "runexternalcode", "capturesuggestions", "reportdiagnostics"]) {
+    if (optionMap.has(name)) unsupported.push(`官方运行器条件 @${name} 尚未还原`);
+  }
   const rawCurrent = optionMap.get("currentdirectory")?.value;
   let cwd = OFFICIAL_DEFAULT_CWD;
   if (rawCurrent !== undefined && rawCurrent.length > 0) {
@@ -475,7 +478,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
       cwd = stripped.length === 0 ? "." : stripped;
     } else {
       const stripped = rawCurrent.replace(/^\.\/+/, "").replace(/\/+$/, "");
-      const joined = posixDirname(OFFICIAL_DEFAULT_CWD) === "." ? `${OFFICIAL_DEFAULT_CWD}/${stripped}` : `${OFFICIAL_DEFAULT_CWD}/${stripped}`;
+      const joined = `${OFFICIAL_DEFAULT_CWD}/${stripped}`;
       cwd = posix.normalize(joined);
       if (cwd === ".src" && stripped === ".") cwd = OFFICIAL_DEFAULT_CWD;
     }
