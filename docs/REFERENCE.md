@@ -209,7 +209,7 @@ compilerIdentity = 参考原生二进制或 wrapper 的 sha256
 ### 4.2 读取官方结果文件
 
 读取 `.errors.txt` 时，只解析第一个以 `====` 开头的行之前的诊断摘要块。
-后面的源码标注不是诊断摘要，不参与 T3 比较。
+后面的源码标注不参与比较。比较诊断摘要时将换行统一为 LF，并移除末尾空白行。
 
 基线查找需适配目录布局，候选顺序为：
 
@@ -287,13 +287,11 @@ compilerIdentity = 参考原生二进制或 wrapper 的 sha256
 | `misanchorCases`、`misanchorTotal` | 至少有一对位置差异的用例数、位置差异配对数 |
 | `passCases` | 兼容档通过的用例数；严格一致见 `comparison.strict` |
 | `fpFreeCases` | 多报错误为零的用例数；仍可能有漏报或位置差异 |
-| `byTier` | 现有实现中每个用例最高分级的分布，不是累计达档数 |
 | `messageMismatch` | 已配对但首行文本不同的诊断条数 |
-| `t3Failures` | 存在官方结果文件正文时，T3 未达原因的分类计数 |
 
 其中 `cases` 和 `skipped` 包含跳过用例，其余诊断统计不包含。
 `byClass` 按标签聚合，`byCode` 给出多报错误／漏报的高频诊断码；
-`skips` 按原因汇总跳过，`samples` 保存文本差异、T3 未达等样例。
+`skips` 按原因汇总跳过，`samples` 保存多报错误、漏报和首行文本差异的样例。
 
 `comparison.compatibility` 和 `comparison.strict` 分别以 `pass`、`fail`、`unknown` 汇总已完成用例。
 `comparison.fields` 按字段汇总 `equal`、`different`、`unavailable`；`byClass` 也分别计数两档。
@@ -304,58 +302,23 @@ compilerIdentity = 参考原生二进制或 wrapper 的 sha256
 报告高覆盖率时，应同时给出 `ran / cases`、跳过原因及样本选择方式。
 崩溃、超时或不支持的用例排除于诊断分母之外，会影响结果的代表性。
 
-## 6. 旧版 T0–T3 分级
+## 6. 报告与历史产物
 
-以下为旧产物与历史实验保留，不是新版结论或门禁。
+`metrics.json` 汇总两档与逐字段结果；`details.json` 保留逐案证据，包括双方诊断、
+输出、实际选项和比较结果。可用 `bun src/report.ts --from <结果目录> --out <报告目录>` 将已有产物
+渲染为 Markdown 或 HTML，不重跑检查器。
 
-### 6.1 等级定义
-
-每个用例只记录达到的最高分级，后一项包含前一项的条件：
-
-| 分级 | 标识 | 比较内容 |
-| --- | --- | --- |
-| 未达 T0 | `none` | 诊断位置与码的多重集不同 |
-| T0 | `location` | `(file, line, col, code)` 多重集相同 |
-| T1 | `category` | T0 条件，加 `severity` 相同 |
-| T2 | `text` | T1 条件，加首行 `message` 相同 |
-| T3 | `full` | T2 条件，加诊断摘要文本相同 |
-
-T0–T2 不比较诊断输出顺序；缺失的 `message` 按空串处理。
-报告中的「至少达到 T1」由 T1、T2、T3 三档相加得到，
-不同于 `byTier.category` 单独记录的「最高只达到 T1」。
-
-### 6.2 T3 的文本范围与换行处理
-
-参考侧取官方结果文件第一个 `====` 之前的摘要块，将换行统一为 LF，
-去除摘要末尾的空白行，保留其他行内及行尾空白。
-比较对象不是整个基线文件的原始字节。
-
-实际侧按以下优先级获得摘要文本：
-
-1. 适配器提供的 `CaseOutcome.fullText`；
-2. 按实际输出顺序拼接 `Diagnostic.fullText`；
-3. 未提供单条完整文本时，渲染文件、位置、严重级别、诊断码和首行文本。
-
-适配器应输出与参考侧摘要格式一致的文本。
-补充说明（elaboration）、相关诊断信息（related information）和输出顺序都影响 T3。
-如果官方摘要只有首行，回退渲染也可能达到 T3；
-如果包含续行，则仅提供首行通常不足以达到 T3。
-
-没有官方结果文件正文时，非空诊断最多评到 T2；两侧诊断为空且实际摘要为空白时，
-按约定记为 T3。这是无错用例的特例，不是对缺失正文做了完整文本验证。
-运行时生成参考诊断的报告将完整文本比较标为不可用，空结果的分级仍按上述约定统计。
-
-T3 未达原因分为 `missing`、`extra`、`diagnostics`、`order`、
-`elaboration`、`related`、`other`，分别描述诊断少报、多报、集合不同、
-顺序不同、说明续行不同、关联信息不同及其他差异。
+读取历史产物时，报告展示共同指标；缺少两档证据时显示「未提供」。只有两份
+产物都包含两档证据且测试范围和比较口径一致时，才给出两档的回归对照。
+已归档的实验数字按当时的比较口径解读，见 [历史实测记录](RESULTS.md)。
 
 ## 7. 回归检查与 CI 通过条件
 
 ### 7.1 ratchet 规则
 
 按「候选检查器 × 参考配置」保存 TSV。更换期望来源或测试范围时，应使用独立记录或审阅并更新。
-每行保存 `<id><TAB><compatibility><TAB><strict><TAB><fields><TAB><legacy>`。
-旧 `location|category|text|full` 只作为兼容历史迁移，不证明严格一致或结构化字段已验证。
+每行保存 `<id><TAB><compatibility><TAB><strict><TAB><fields>`。
+记录由固定版本的逐案运行结果生成；未经验证的状态应保持为 `unknown` 或 `unavailable`。
 已验证用例跳过、被排除或从用例列表移除，均记录为该档不可确认；逐字段亦然。
 
 ### 7.2 初始化与更新

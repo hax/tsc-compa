@@ -31,7 +31,7 @@ typecheck job。每日 cron（`23 19 * * *`，UTC 19:23 / 北京时间 03:23，�
 API 档没有 ratchet 时，严格档要求本次已完成用例全部为 `pass`；`fail` 或 `unknown` 都阻断。
 2026-11-27 用 Bun 1.4.4 复跑，本地报告 `.cache/goal/certified-final-2026-11-27/api-self` 显示严格通过 28/28。
 远端结果以 Actions 产物为准。纯文本 CLI 的严格档 `unknown`
-不计为通过，也不从旧 T3 或 API 自比结果反推。
+不计为通过，也不从另一种期望源的结果反推。
 
 ### 人类可读报告
 

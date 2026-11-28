@@ -13,32 +13,17 @@
 
 ```text
 # 注释行
-<case id>	<compatibility>	<strict>	<fields>	<legacy>
+<case id>	<compatibility>	<strict>	<fields>
 ```
 
 - `compatibility`、`strict`：`pass` / `fail` / `unknown`；
 - `fields`：`,` 分隔的 `字段=equal|different|unavailable`，覆盖全部差异项
   （`code`、`severity`、`location`、`width`、`message`、`messageChain`、
-  `related`、`attributes`、`count`、`order`、`output`）；`-` 表示全部 `unavailable`；
-- `legacy`：新版记录写 `-`。从旧两列 TSV 迁移的条目保留 `legacy=<旧分级>`，
-  便于审阅来源；它不参与 strict 推断。
+  `related`、`attributes`、`count`、`order`、`output`）；`-` 表示全部 `unavailable`。
 
 记录只升不降：非门禁运行发现改善时写回，回落不会降低历史保护；
 门禁运行只读，不初始化、不写回。本次完整结果保存在 `details.json`，不按门禁档
 截断，也不因更新记录而抹去上一次结果。
-
-## 旧 TSV 迁移
-
-旧格式为 `<case id>	<tier>`（T0–T2；`full` 在旧实现中归一为 `text`）。
-读入时：
-
-- 旧 `location|category|text|full` 迁移为 `compatibility=pass`；
-- 旧 `none` 迁移为 `compatibility=unknown`；
-- `strict=unknown`，全部字段 `unavailable`。
-
-旧档位不能证明两档比较下的严格一致或逐字段结果，因此不会生成 strict 证据。
-严格一致档门禁要求记录里至少有一个已验证的 `strict=pass`；只有旧记录的检查器
-需要先做一次非门禁运行，审阅后提交带 strict 证据的新记录。
 
 ## 保护档与门禁
 

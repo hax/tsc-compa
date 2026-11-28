@@ -6,7 +6,7 @@
 //   加字段而崩；数字口径以 metrics 为准（报告与 CLI 摘要同源）；
 // - 确定性：渲染只依赖输入（时间取 metrics.meta.generatedAt，不读当前时间），
 //   同输入同字节，便于 CI 缓存 / 逐字节 diff；
-// - 自包含 HTML：CSS 内联、T0–T3 阶梯用内联 SVG，无外部资源；所有动态文本转义；
+// - 自包含 HTML：内联 CSS，无外部资源；所有动态文本转义；
 // - 报告生成失败直接抛异常（run.ts 里因此非零退出，不吞掉测试/门禁失败）。
 //
 // 用法（CI 的兜底步骤：套件跑挂、metrics.json 没产出时也出一份失败占位报告）：
@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { TIERS, type Metrics, type Tier } from "./compare.ts";
+import type { Metrics } from "./compare.ts";
 import {
   comparisonFields,
   diagnosticFields,
@@ -136,7 +136,6 @@ export interface CaseDetail {
   fp: number;
   missed: number;
   misanchor: number;
-  tier: Tier | null;
   comparison: CaseComparison | null;
   expectedExitCode: number | null;
   actualExitCode: number | null;
@@ -186,8 +185,6 @@ const text = (v: unknown): string | null => (typeof v === "string" && v.length >
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const strList = (v: unknown): string[] => list(v).filter((x): x is string => typeof x === "string");
 
-const isTier = (v: unknown): v is Tier => typeof v === "string" && (TIERS as readonly string[]).includes(v);
-
 /** [名称, 次数] 数组，按次数降序、名称升序排（输入乱序也输出稳定）。 */
 function countPairs(v: unknown): [string, number][] {
   const pairs: [string, number][] = [];
@@ -207,16 +204,6 @@ function countPairs(v: unknown): [string, number][] {
   }
   return pairs.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
-
-export const TIER_LABELS: Record<Tier, string> = {
-  none: "未达 T0",
-  location: "T0 位置",
-  category: "T1 类别",
-  text: "T2 文案",
-  full: "T3 全文",
-};
-
-const TIER_ORDER: readonly Tier[] = ["location", "category", "text", "full"];
 
 const pct = (ratio: number | null): string => (ratio === null ? "n/a" : `${(ratio * 100).toFixed(1)}%`);
 const ratioOrNull = (numerator: number | null, denominator: number | null): number | null => {
@@ -304,10 +291,6 @@ export interface ReportTotals {
   hitTotal: number;
   messageMismatch: number;
   coverage: number | null;
-  /** 每档「恰好落在该档」的用例数；缺数据时全 0 且 byTierKnown=false。 */
-  byTier: Record<Tier, number>;
-  byTierKnown: boolean;
-  t3Failures: [string, number][];
 }
 
 export interface RatchetInfo {
@@ -319,8 +302,7 @@ export interface RatchetInfo {
   wrote: boolean;
   profile: "compatibility" | "strict" | null;
   blockingRegressions: number | null;
-  regressionDetails: RatchetRegressionInfo[];
-  legacy: boolean;
+  regressionDetails: RatchetRegressionInfo[] | null;
 }
 
 export interface RatchetRegressionInfo {
@@ -444,8 +426,6 @@ export interface ReportModel {
   corpus: string | null;
   corpusRef: string | null;
   provenance: RunProvenance;
-  /** T3 全文档是否可比：只有期望源是官方 .errors.txt 基线时才成立（否则有错误的用例最多到 T2）。 */
-  t3Comparable: boolean;
   selectedCases: number | null;
   ratchet: RatchetInfo | null;
   gate: GateReport | null;
@@ -457,8 +437,8 @@ export interface ReportModel {
   skips: [string, number][];
   fpByCode: [string, number][];
   missByCode: [string, number][];
-  samples: { fp: string[]; miss: string[]; textDiff: string[]; messageDiff: string[]; t3: string[] };
-  /** 逐例明细（用于回归找 diff 与失败清单；旧产物缺 tier 时为空）。 */
+  samples: { fp: string[]; miss: string[]; messageDiff: string[] };
+  /** 逐例明细；产物未提供时为空。 */
   details: CaseDetail[];
   detailsSource: string | null;
   delta: ReportDelta | null;
@@ -479,9 +459,9 @@ export interface CaseMovement {
   kind: "regression" | "improvement";
 }
 
-/** `--prev-report` 的范围对照结果。只有 v2 ↔ v2 才计算两档/字段回归。 */
+/** `--prev-report` 的范围对照结果。两侧有两档比较才计算结论及字段回归。 */
 export interface DeltaScope {
-  v2: boolean;
+  comparisonAvailable: boolean;
   comparable: boolean;
   reasons: string[];
 }
@@ -499,9 +479,9 @@ export interface ReportDelta {
   rows: MetricDeltaRow[];
   regressions: CaseMovement[];
   improvements: CaseMovement[];
-  /** 比较范围是否可对照；旧版产物仍走原来的 T0–T3 delta。 */
+  /** 比较范围及两侧是否提供两档比较证据。 */
   scope: DeltaScope;
-  /** v2 字段汇总变化；旧版产物为空。 */
+  /** 两侧都有证据的字段汇总变化。 */
   fields: FieldDeltaRow[];
 }
 
@@ -529,7 +509,6 @@ function normalizeDetails(v: unknown, source: string | null): CaseDetail[] {
       fp: int(Array.isArray(item.fp) ? item.fp.length : item.fp),
       missed: int(Array.isArray(item.missed) ? item.missed.length : item.missed),
       misanchor: int(item.misanchor),
-      tier: isTier(item.tier) ? item.tier : null,
       comparison: normalizeComparison(item.comparison),
       expectedExitCode: num(item.expectedExitCode),
       actualExitCode: num(item.actualExitCode),
@@ -631,28 +610,6 @@ function normalizeComparison(v: unknown): CaseComparison | null {
   };
 }
 
-/** metrics.totals.byTier 缺失时，用逐例 tier 反推分布（旧产物可能没有 tier，则记未知）。 */
-function byTierOf(metrics: Record<string, unknown>, details: CaseDetail[]): { counts: Record<Tier, number>; known: boolean } {
-  const totals = obj(metrics.totals);
-  const raw = obj(totals.byTier);
-  const counts: Record<Tier, number> = { none: 0, location: 0, category: 0, text: 0, full: 0 };
-  let known = false;
-  for (const tier of TIERS) {
-    const n = num(raw[tier]);
-    if (n !== null) {
-      counts[tier] = n;
-      known = true;
-    }
-  }
-  if (known) return { counts, known };
-  for (const detail of details) {
-    if (detail.status !== "ran" || detail.tier === null) continue;
-    counts[detail.tier]++;
-    known = true;
-  }
-  return { counts, known };
-}
-
 /** 适配器标识去掉 `:<bin>` 后缀，得到中性的实现类型名（tsc-cli / checker-batch / ...）。 */
 export function neutralImplName(adapter: string | null): string {
   if (adapter === null) return "实现";
@@ -676,9 +633,8 @@ function implBinFromAdapter(adapter: string | null): string | null {
   }
 }
 
-function normalizeTotals(metrics: Record<string, unknown>, details: CaseDetail[]): ReportTotals {
+function normalizeTotals(metrics: Record<string, unknown>): ReportTotals {
   const totals = obj(metrics.totals);
-  const { counts: byTier, known: byTierKnown } = byTierOf(metrics, details);
   const expectTotal = num(totals.expectTotal) ?? 0;
   const hitTotal = num(totals.hitTotal) ?? 0;
   const coverage = num(totals.coverage) ?? ratioOrNull(hitTotal, expectTotal);
@@ -696,9 +652,6 @@ function normalizeTotals(metrics: Record<string, unknown>, details: CaseDetail[]
     hitTotal,
     messageMismatch: int(totals.messageMismatch),
     coverage,
-    byTier,
-    byTierKnown,
-    t3Failures: countPairs(totals.t3Failures),
   };
 }
 
@@ -738,9 +691,7 @@ function normalizeRatchet(meta: Record<string, unknown>): RatchetInfo | null {
     wrote: ratchet.wrote === true,
     profile,
     blockingRegressions: num(ratchet.blockingRegressions),
-    regressionDetails,
-    // 没有 profile/blockingRegressions/regressionDetails 的是旧 T0–T3 归档。
-    legacy: profile === null && num(ratchet.blockingRegressions) === null && !Array.isArray(ratchet.regressionDetails),
+    regressionDetails: Array.isArray(ratchet.regressionDetails) ? regressionDetails : null,
   };
 }
 
@@ -786,9 +737,7 @@ function normalizeSamples(metrics: Record<string, unknown>): ReportModel["sample
   return {
     fp: strList(samples.fp),
     miss: strList(samples.miss),
-    textDiff: strList(samples.textDiff),
     messageDiff: strList(samples.messageDiff),
-    t3: strList(samples.t3),
   };
 }
 
@@ -943,7 +892,7 @@ function fieldCounts(known: boolean, equal: number, different: number, unavailab
   return known ? { equal, different, unavailable, known } : { equal: null, different: null, unavailable: null, known: false };
 }
 
-/** 读 metrics.comparison；缺该字段的旧报告不按旧 T3 冒充严格一致。 */
+/** 从两档汇总或实际的逐案比较取数；两者都缺时不推断结论。 */
 function normalizeComparisonSummary(metrics: Record<string, unknown>, details: CaseDetail[]): ComparisonSummary {
   const raw = obj(metrics.comparison);
   const compatibility = obj(raw.compatibility);
@@ -1044,12 +993,11 @@ function normalizeModel(data: RunData, options: ReportOptions, previous: ReportM
     corpus: text(meta.corpus),
     corpusRef: text(meta.corpusRef),
     provenance: normalizeProvenance(meta, adapter, options.implName ?? neutralImplName(adapter)),
-    t3Comparable: text(meta.expectationSource) === "official-baseline",
     selectedCases: num(meta.selectedCases),
     ratchet: normalizeRatchet(meta),
     gate: normalizeGate(meta),
     gateReported: normalizeGateReported(meta),
-    totals: normalizeTotals(metrics, details),
+    totals: normalizeTotals(metrics),
     comparison: normalizeComparisonSummary(metrics, details),
     perf: normalizePerf(metrics),
     skips: countPairs(metrics.skips),
@@ -1093,7 +1041,7 @@ function metricRow(
 const formatPctPoints = (n: number): string => `${(n * 100).toFixed(1)}pp`;
 
 function scopeOf(previous: ReportModel, current: ReportModel): DeltaScope {
-  const v2 = previous.comparison.known && current.comparison.known;
+  const comparisonAvailable = previous.comparison.known && current.comparison.known;
   const reasons: string[] = [];
   const compare = (label: string, before: string | null, after: string | null): void => {
     if (before === null && after === null) return;
@@ -1104,7 +1052,7 @@ function scopeOf(previous: ReportModel, current: ReportModel): DeltaScope {
     if (before !== after) reasons.push(`${label}不同`);
   };
   compare("目标配置选择", previous.provenance.selectedTargetsSha, current.provenance.selectedTargetsSha);
-  if (!v2) return { v2, comparable: false, reasons };
+  if (!comparisonAvailable) return { comparisonAvailable, comparable: false, reasons };
   // 用例选择哈希优先：manifest 可能因注释或格式变化而内容哈希改变，但实际选中的
   // 用例不变；两侧都没有选择哈希时才退回 manifest 文件哈希。
   if (previous.provenance.selectedIdsSha !== null && current.provenance.selectedIdsSha !== null) {
@@ -1133,7 +1081,7 @@ function scopeOf(previous: ReportModel, current: ReportModel): DeltaScope {
       : JSON.stringify(model.details.filter((case_) => case_.status === "ran" && case_.comparison !== null).map((case_) => case_.id).sort());
     compare("实际比较配置", comparedIds(previous), comparedIds(current));
   }
-  return { v2: true, comparable: reasons.length === 0, reasons };
+  return { comparisonAvailable, comparable: reasons.length === 0, reasons };
 }
 
 function v2CountRow(
@@ -1252,16 +1200,12 @@ function computeDelta(previous: ReportModel, current: ReportModel): ReportDelta 
   const scope = scopeOf(previous, current);
   let rows: MetricDeltaRow[] = [
     metricRow("覆盖率", previous.totals.coverage, current.totals.coverage, (n) => (n * 100).toFixed(1) + "%", "up"),
-    metricRow("完全通过用例", previous.totals.passCases, current.totals.passCases, String, "up"),
     metricRow("假阳性用例", previous.totals.fpCases, current.totals.fpCases, String, "down"),
     metricRow("假阳性条数", previous.totals.fpTotal, current.totals.fpTotal, String, "down"),
     metricRow("漏报条数", previous.totals.missTotal, current.totals.missTotal, String, "down"),
     metricRow("错锚条数", previous.totals.misanchorTotal, current.totals.misanchorTotal, String, "down"),
     metricRow("跳过用例", previous.totals.skipped, current.totals.skipped, String, "down"),
   ];
-  if (!scope.v2 && previous.totals.byTierKnown && current.totals.byTierKnown) {
-    rows.push(metricRow("T3 全文用例", previous.totals.byTier.full, current.totals.byTier.full, String, "up"));
-  }
   // 覆盖率变化用百分点展示更直观，覆盖掉上面的百分比差值文本。
   if (scope.reasons.length === 0 && previous.totals.coverage !== null && current.totals.coverage !== null) {
     rows[0]!.change = formatPctPoints(current.totals.coverage - previous.totals.coverage);
@@ -1270,7 +1214,7 @@ function computeDelta(previous: ReportModel, current: ReportModel): ReportDelta 
   let regressions: CaseMovement[] = [];
   let improvements: CaseMovement[] = [];
   let fields: FieldDeltaRow[] = [];
-  if (scope.v2) {
+  if (scope.comparisonAvailable) {
     const compatibility = knownVerdicts(previous.comparison.compatibility);
     const currentCompatibility = knownVerdicts(current.comparison.compatibility);
     const strict = knownVerdicts(previous.comparison.strict);
@@ -1294,47 +1238,6 @@ function computeDelta(previous: ReportModel, current: ReportModel): ReportDelta 
       const movements = v2Movements(previous, current);
       regressions = movements.regressions;
       improvements = movements.improvements;
-    }
-  } else if (scope.reasons.length === 0) {
-    const previousById = new Map(previous.details.map((d) => [d.id, d]));
-    const currentById = new Map(current.details.map((d) => [d.id, d]));
-    const tierRank = (tier: Tier | null): number => (tier === null ? -1 : TIERS.indexOf(tier));
-    for (const id of [...previousById.keys()].sort((a, b) => a.localeCompare(b))) {
-      if (!currentById.has(id)) continue;
-      const before = previousById.get(id)!;
-      const after = currentById.get(id)!;
-      if (before.status === "ran" && after.status === "skip") {
-        regressions.push({ id, kind: "regression", detail: `不再运行：${after.skipReason ?? "unknown"}` });
-        continue;
-      }
-      if (before.status === "skip" && after.status === "ran" && tierRank(after.tier) >= 0) {
-        improvements.push({ id, kind: "improvement", detail: `恢复运行（${TIER_LABELS[after.tier!]}）` });
-        continue;
-      }
-      if (before.status !== "ran" || after.status !== "ran") continue;
-      const beforeRank = tierRank(before.tier);
-      const afterRank = tierRank(after.tier);
-      if (beforeRank >= 0 && afterRank >= 0 && afterRank < beforeRank) {
-        regressions.push({
-          id,
-          kind: "regression",
-          detail: `${TIER_LABELS[before.tier!]} → ${TIER_LABELS[after.tier!]}`,
-        });
-      } else if (beforeRank >= 0 && afterRank >= 0 && afterRank > beforeRank) {
-        improvements.push({
-          id,
-          kind: "improvement",
-          detail: `${TIER_LABELS[before.tier!]} → ${TIER_LABELS[after.tier!]}`,
-        });
-      } else if (after.fp > before.fp) {
-        regressions.push({
-          id,
-          kind: "regression",
-          detail: `假阳性 ${before.fp} → ${after.fp} 条`,
-        });
-      } else if (after.fp < before.fp) {
-        improvements.push({ id, kind: "improvement", detail: `假阳性 ${before.fp} → ${after.fp} 条` });
-      }
     }
   }
   // 范围不可比时，所有汇总差异都不能被读成检查器改善/变差；数字保留供复现核对。
@@ -1388,7 +1291,7 @@ function summaryCards(model: ReportModel): SummaryCard[] {
       {
         label: "严格一致档",
         value: strictKnown === null ? "未提供" : verdictCountText(strictKnown),
-        note: "全部诊断信息和输出相同；不等同于旧 T3 全文",
+        note: "全部诊断信息和输出相同",
         tone: strictKnown === null || model.optionCoverage?.compared === 0 ? "neutral" : verdictToneOf(strictKnown),
       },
     );
@@ -1465,37 +1368,6 @@ function gateConclusion(model: ReportModel): string {
     : `门禁：失败（${failed}/${model.gate.checks.length} 项未过）`;
 }
 
-/** T0–T3 累计阶梯：达到「至少该档」的用例数与比例（分母 = 跑完的用例）。 */
-interface LadderRow {
-  tier: Tier;
-  label: string;
-  count: number;
-  ratio: number | null;
-}
-
-function ladder(model: ReportModel): LadderRow[] {
-  const t = model.totals;
-  const cumulative: Record<Exclude<Tier, "none">, number> = {
-    location: t.byTier.location + t.byTier.category + t.byTier.text + t.byTier.full,
-    category: t.byTier.category + t.byTier.text + t.byTier.full,
-    text: t.byTier.text + t.byTier.full,
-    full: t.byTier.full,
-  };
-  return TIER_ORDER.map((tier) => ({
-    tier,
-    label: TIER_LABELS[tier],
-    count: cumulative[tier as Exclude<Tier, "none">],
-    ratio: t.ran === 0 ? null : cumulative[tier as Exclude<Tier, "none">] / t.ran,
-  }));
-}
-
-/** 阶梯条形里用的确定性文本条（Markdown 用；HTML 用内联 SVG）。 */
-function textBar(ratio: number | null, width = 20): string {
-  if (ratio === null) return "";
-  const filled = Math.max(0, Math.min(width, Math.round(ratio * width)));
-  return "█".repeat(filled) + "░".repeat(width - filled);
-}
-
 interface FailureItem {
   id: string;
   detail: string;
@@ -1513,18 +1385,11 @@ function failingCases(model: ReportModel): FailureItem[] {
       items.push({ id: detail.id, detail: parts.join("；") });
       continue;
     }
-    const bad =
-      detail.fp > 0 ||
-      detail.missed > 0 ||
-      detail.tier === "none" ||
-      detail.tier === "location" ||
-      detail.tier === "category";
-    if (!bad) continue;
     const parts: string[] = [];
-    if (detail.tier !== null) parts.push(TIER_LABELS[detail.tier]);
     if (detail.fp > 0) parts.push(`假阳性 ${detail.fp} 条`);
     if (detail.missed > 0) parts.push(`漏报 ${detail.missed} 条`);
-    if (detail.fp === 0 && detail.missed === 0) parts.push("文案/全文差异");
+    if (detail.misanchor > 0) parts.push(`位置差异 ${detail.misanchor} 条`);
+    if (parts.length === 0) continue;
     items.push({ id: detail.id, detail: parts.join("；") });
   }
   return items.sort((a, b) => a.id.localeCompare(b.id));
@@ -1535,7 +1400,7 @@ interface RegressionCallout {
   failing: FailureItem[];
   fpSamples: string[];
   missSamples: string[];
-  t3Samples: string[];
+  messageSamples: string[];
   ratchetRegressions: number;
   deltaRegressions: CaseMovement[];
   /** metrics 级差异计数：没有 details.json 时也要能判断「有没有失败/回归」。 */
@@ -1543,7 +1408,6 @@ interface RegressionCallout {
   missTotal: number;
   misanchorTotal: number;
   messageMismatch: number;
-  hasT3Failures: boolean;
   /** 新契约：所选保护档的阻断回归数；null = 未提供。 */
   blockingRegressions: number | null;
   comparisonFailed: number;
@@ -1557,14 +1421,13 @@ function calloutsOf(model: ReportModel): RegressionCallout {
     failing: failingCases(model),
     fpSamples: model.samples.fp,
     missSamples: model.samples.miss,
-    t3Samples: model.samples.t3,
+    messageSamples: model.samples.messageDiff,
     ratchetRegressions: model.ratchet?.regressions ?? 0,
     deltaRegressions: model.delta?.regressions ?? [],
     fpTotal: model.totals.fpTotal,
     missTotal: model.totals.missTotal,
     misanchorTotal: model.totals.misanchorTotal,
     messageMismatch: model.totals.messageMismatch,
-    hasT3Failures: model.totals.t3Failures.length > 0,
     blockingRegressions: model.ratchet?.blockingRegressions ?? null,
     comparisonFailed: [model.comparison.compatibility.fail, model.comparison.strict.fail]
       .filter((n): n is number => n !== null)
@@ -1587,8 +1450,7 @@ function hasFailures(callouts: RegressionCallout): boolean {
     callouts.messageMismatch > 0 ||
     callouts.fpSamples.length > 0 ||
     callouts.missSamples.length > 0 ||
-    callouts.t3Samples.length > 0 ||
-    callouts.hasT3Failures ||
+    callouts.messageSamples.length > 0 ||
     callouts.comparisonFailed > 0 ||
     (callouts.blockingRegressions !== null && callouts.blockingRegressions > 0)
   );
@@ -1715,9 +1577,6 @@ function renderHeaderMd(model: ReportModel): string[] {
     const profile = model.ratchet.profile === "strict" ? "严格一致" : model.ratchet.profile === "compatibility" ? "兼容" : "未提供";
     const blocking = model.ratchet.blockingRegressions === null ? "未提供" : `${model.ratchet.blockingRegressions} 项`;
     lines.push(`| 回归保护档 | ${profile}（阻断 ${blocking}） |`);
-    if (model.ratchet.legacy) {
-      lines.push("| 回归记录格式 | 旧 T0–T3：没有 strict / 逐字段回归证据 |");
-    }
     lines.push(`| ratchet | ${mdCode(model.ratchet.path)}：${state} |`);
   }
   if (model.provenance.adapter !== null) {
@@ -1765,6 +1624,9 @@ function renderDeltaMd(model: ReportModel): string[] {
     return lines;
   }
   lines.push(`对比基准：${mdCell(delta.previousLabel)}。`);
+  if (!delta.scope.comparisonAvailable) {
+    lines.push("", "至少一份报告未提供两档比较；只列公共指标，不判断兼容、严格一致或字段回归。");
+  }
   const scopeWarning = scopeWarningLines(delta);
   if (scopeWarning.length > 0) {
     lines.push("");
@@ -1829,7 +1691,7 @@ function renderFailuresMd(model: ReportModel, callouts: RegressionCallout): stri
     const blocking = model.ratchet?.blockingRegressions;
     lines.push(
       `**ratchet 回归 ${callouts.ratchetRegressions} 项**` +
-        (blocking === null || blocking === undefined ? "（旧记录未提供阻断信息）" : `（阻断 ${blocking} 项）`) +
+        (blocking === null || blocking === undefined ? "（阻断信息未提供）" : `（阻断 ${blocking} 项）`) +
         `：清单 ${mdCode(model.ratchet!.path)}，逐项原因见“两档比较”下的回归记录。`,
     );
     lines.push("");
@@ -1844,7 +1706,7 @@ function renderFailuresMd(model: ReportModel, callouts: RegressionCallout): stri
     lines.push("");
   }
   if (callouts.failing.length > 0) {
-    lines.push(`**未达 T2（文案）或存在差异的用例（${callouts.failing.length}）**`);
+    lines.push(`**存在差异或结论未确认的用例（${callouts.failing.length}）**`);
     lines.push("");
     for (const item of callouts.failing.slice(0, 20)) {
       lines.push(`- ${mdCode(item.id)}：${mdText(item.detail)}`);
@@ -1866,22 +1728,14 @@ function renderFailuresMd(model: ReportModel, callouts: RegressionCallout): stri
     if (callouts.missSamples.length > 10) lines.push(`- …… 共 ${callouts.missSamples.length} 条样例`);
     lines.push("");
   }
-  if (callouts.t3Samples.length > 0) {
-    lines.push("**T3 未达样例**");
-    lines.push("");
-    for (const sample of callouts.t3Samples.slice(0, 10)) lines.push(`- ${mdCode(sample)}`);
-    if (callouts.t3Samples.length > 10) lines.push(`- …… 共 ${callouts.t3Samples.length} 条样例`);
-    lines.push("");
-  } else if (callouts.hasT3Failures) {
-    lines.push(
-      `**T3 未达 ${model.totals.t3Failures.reduce((sum, [, n]) => sum + n, 0)} 例**：` +
-        model.totals.t3Failures.map(([reason, n]) => `${mdCode(reason)} ×${n}`).join("、") +
-        "（未保留样例）。",
-    );
+  if (callouts.messageMismatch > 0) {
+    lines.push(`**首行文案不同 ${callouts.messageMismatch} 条**：已匹配的诊断首行文字不同。`);
     lines.push("");
   }
-  if (callouts.messageMismatch > 0) {
-    lines.push(`**首行文案不同 ${callouts.messageMismatch} 条**：位置命中、文案不同（T1 与 T2 的差）。`);
+  if (callouts.messageSamples.length > 0) {
+    lines.push("**首行文案差异样例**", "");
+    for (const sample of callouts.messageSamples.slice(0, 10)) lines.push(`- ${mdCode(sample)}`);
+    if (callouts.messageSamples.length > 10) lines.push(`- …… 共 ${callouts.messageSamples.length} 条样例`);
     lines.push("");
   }
   if (hasNewComparison(model)) {
@@ -1896,35 +1750,6 @@ function renderFailuresMd(model: ReportModel, callouts: RegressionCallout): stri
         ? "**门槛结论**：本次没有阻断项；兼容档与严格一致档的未通过项、非阻断回归仅供阅读，不代表门禁失败。"
         : `**门槛结论**：${blockedBy.join("、")}阻断。两档比较的失败项、字段回归与门禁是否失败分开判断；请对照上方门禁结论。`,
     );
-  }
-  return lines;
-}
-
-function renderTierMd(model: ReportModel): string[] {
-  const lines: string[] = [];
-  lines.push("> 下面是旧 metrics.totals 的 T0–T3 阶梯，仅作过渡参考；T3 全文不等于严格一致档。");
-  lines.push("");
-  if (!model.totals.byTierKnown) {
-    lines.push("本次运行的产物里没有 T0–T3 分档数据（旧版 metrics），阶梯不可用。");
-    return lines;
-  }
-  lines.push(`达到「至少该档」的用例数（分母 = 跑完的 ${model.totals.ran} 例）：`);
-  lines.push("");
-  for (const row of ladder(model)) {
-    lines.push(`- ${row.label}：${row.count} 例（${pct(row.ratio)}）　${textBar(row.ratio)}`);
-  }
-  lines.push("");
-  lines.push(
-    `恰好落在各档：${TIER_ORDER.map((tier) => `${TIER_LABELS[tier]} ${model.totals.byTier[tier]}`).join("，")}` +
-      (model.totals.byTier.none > 0 ? `，未达 T0 ${model.totals.byTier.none}` : ""),
-  );
-  if (model.totals.t3Failures.length > 0) {
-    lines.push("");
-    lines.push(`T3 未达原因：${model.totals.t3Failures.map(([reason, n]) => `${mdCode(reason)} ×${n}`).join("、")}`);
-  }
-  if (!model.t3Comparable) {
-    lines.push("");
-    lines.push("> 注：本次期望源不是官方 `.errors.txt` 基线，T3 全文档只对无期望错误的用例成立（有错误的用例最多到 T2）；T0–T2 是门禁口径。");
   }
   return lines;
 }
@@ -1946,10 +1771,7 @@ function comparisonCountText(counts: VerdictCounts): string {
 
 function comparisonLine(model: ReportModel): string {
   const summary = model.comparison;
-  return (
-    `> 兼容档 ${comparisonCountText(summary.compatibility)}｜严格一致档 ${comparisonCountText(summary.strict)}` +
-    "（严格一致不是旧 T3 全文比较）"
-  );
+  return `> 兼容档 ${comparisonCountText(summary.compatibility)}｜严格一致档 ${comparisonCountText(summary.strict)}`;
 }
 
 /** 逐案比较中所有「未提供」/「不同」的字段，用于展开差异。 */
@@ -1995,20 +1817,15 @@ function renderRatchetMd(ratchet: RatchetInfo): string[] {
     ? "严格一致保护档"
     : ratchet.profile === "compatibility"
       ? "兼容保护档"
-      : ratchet.legacy ? "旧 T0–T3 归档" : "保护档未提供";
-  lines.push(
-    `#### 回归记录（${heading}）`,
-  );
-  lines.push("");
-  if (ratchet.legacy) {
-    lines.push(
-      "> 这是旧版 T0–T3 清单：只保留旧分级计数，没有 profile / regressionDetails / blocking 信息；不能用它推断严格一致回归。",
-    );
-    return lines;
-  }
+      : "保护档未提供";
+  lines.push(`#### 回归记录（${heading}）`, "");
   lines.push(
     `- 回归 ${ratchet.regressions} 项；阻断 ${ratchet.blockingRegressions ?? "未提供"} 项；改善 ${ratchet.improvements} 项。`,
   );
+  if (ratchet.regressionDetails === null) {
+    lines.push("- 逐项回归：未提供");
+    return lines;
+  }
   if (ratchet.regressionDetails.length === 0) {
     lines.push("- 逐项回归：无");
     return lines;
@@ -2138,9 +1955,7 @@ function renderComparisonMd(model: ReportModel): string[] {
   const lines: string[] = [];
   const summary = model.comparison;
   if (!summary.known) {
-    lines.push("本次产物没有两档比较结果：旧报告不提供 `metrics.comparison`，逐案也没有 `comparison`。");
-    lines.push("");
-    lines.push("旧版 T0–T3 阶梯仍保留在上一节供对照，但 **T3 全文不能当作严格一致档**。compatibility / strict 的各状态在旧数据里均为「未提供」。");
+    lines.push("两档比较未提供：本次产物没有兼容档或严格一致档的比较结果。");
     return lines;
   }
   lines.push("| 档位 | 通过 | 失败 | 无法确认 |");
@@ -2174,18 +1989,17 @@ function renderComparisonMd(model: ReportModel): string[] {
   if (model.ratchet !== null) {
     lines.push("");
     lines.push(
-      "`meta.ratchet` 由回归模块生成；这里逐项展示它给出的回归，旧 T3 不会被当作严格一致回归。",
+      "`meta.ratchet` 记录本次运行的回归证据与阻断结论。",
     );
   }
   if (model.ratchet !== null) {
     lines.push("");
     lines.push(...renderRatchetMd(model.ratchet));
-    const otherRegressions = model.ratchet.regressionDetails.filter((item) => !item.blocking);
-    if (otherRegressions.length > 0) {
+    if (model.ratchet.regressionDetails?.some((item) => !item.blocking)) {
       lines.push("");
       lines.push("非阻断回归与字段回归只在报告里列出，不改变门禁结论。");
     }
-    if (model.ratchet.profile === null && !model.ratchet.legacy) {
+    if (model.ratchet.profile === null && model.ratchet.regressionDetails !== null) {
       lines.push("");
       lines.push("> 本次没有提供保护档；表中门禁列按各回归自身的 blocking 标记展示，兼容/严格档的失败数不等于阻断数。");
     }
@@ -2332,17 +2146,7 @@ export function renderMarkdown(model: ReportModel): string {
   for (const card of summaryCards(model)) {
     lines.push(`| ${mdCell(card.label)} | ${mdCell(card.value)} | ${mdCell(card.note)} |`);
   }
-  if (hasNewComparison(model)) {
-    lines.push("");
-    lines.push("## 两档比较");
-    lines.push("");
-    lines.push(...renderComparisonMd(model));
-  }
-  lines.push("");
-  lines.push("## T0–T3 阶梯");
-  lines.push("");
-  lines.push(...renderTierMd(model));
-  lines.push("");
+  lines.push("", "## 两档比较", "", ...renderComparisonMd(model), "");
   lines.push("## 门禁结论");
   lines.push("");
   lines.push(...renderGateMd(model));
@@ -2392,10 +2196,6 @@ export function renderMarkdown(model: ReportModel): string {
     lines.push(`| --- | --- |`);
     for (const [reason, n] of model.skips) lines.push(`| ${mdText(reason)} | ${n} |`);
   }
-  if (model.totals.messageMismatch > 0) {
-    lines.push("");
-    lines.push(`另有 ${model.totals.messageMismatch} 条诊断位置命中但首行文案不同（T1 与 T2 的差）。`);
-  }
   if (model.notes.length > 0) {
     lines.push("");
     lines.push("## 说明");
@@ -2411,7 +2211,7 @@ export function renderMarkdown(model: ReportModel): string {
 }
 
 // ---------------------------------------------------------------------------
-// HTML（自包含：内联 CSS + 内联 SVG）
+// HTML（自包含：内联 CSS）
 // ---------------------------------------------------------------------------
 
 export const REPORT_CSS = `
@@ -2452,7 +2252,6 @@ pre code { background: none; padding: 0; }
 ul { margin: 8px 0; padding-left: 22px; }
 li { margin: 3px 0; }
 .note { color: var(--muted); font-size: 13px; }
-svg { display: block; margin: 8px 0; }
 footer { margin-top: 32px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 `.trim();
 
@@ -2488,10 +2287,7 @@ function verdictClass(verdict: Verdict): string {
 function renderComparisonHtml(model: ReportModel): string {
   const summary = model.comparison;
   if (!summary.known) {
-    return (
-      '<p class="note">本次产物没有两档比较结果：旧报告不提供 <code>metrics.comparison</code>，逐案也没有 <code>comparison</code>。' +
-      "旧版 T0–T3 阶梯仍保留在上一节供对照，但 <strong>T3 全文不能当作严格一致档</strong>。</p>"
-    );
+    return '<p class="note">两档比较未提供：本次产物没有兼容档或严格一致档的比较结果。</p>';
   }
   const blocks: string[] = [];
   const verdictRows = [
@@ -2523,13 +2319,13 @@ function renderComparisonHtml(model: ReportModel): string {
   }
   if (model.ratchet !== null) {
     blocks.push(
-      '<p class="note"><code>meta.ratchet</code> 由回归模块生成；这里逐项展示它给出的回归，旧 T3 不会被当作严格一致回归。</p>',
+      '<p class="note"><code>meta.ratchet</code> 记录本次运行的回归证据与阻断结论。</p>',
     );
     blocks.push(renderRatchetHtml(model.ratchet));
-    if (model.ratchet.regressionDetails.some((item) => !item.blocking)) {
+    if (model.ratchet.regressionDetails?.some((item) => !item.blocking)) {
       blocks.push("<p class=\"note\">非阻断回归与字段回归只在报告里列出，不改变门禁结论。</p>");
     }
-    if (model.ratchet.profile === null && !model.ratchet.legacy) {
+    if (model.ratchet.profile === null && model.ratchet.regressionDetails !== null) {
       blocks.push(
         "<p class=\"note\">本次没有提供保护档；门禁列按各回归自身的 blocking 标记展示，兼容/严格档的失败数不等于阻断数。</p>",
       );
@@ -2652,38 +2448,6 @@ function renderComparisonHtml(model: ReportModel): string {
   return blocks.join("\n");
 }
 
-/** T0–T3 阶梯：内联 SVG 横条（宽 = 达到该档的用例比例；右侧标数）。 */
-function tierSvg(model: ReportModel): string {
-  const rows = ladder(model);
-  const barWidth = 420;
-  const barHeight = 18;
-  const rowHeight = 36;
-  const left = 92;
-  const top = 14;
-  const width = left + barWidth + 90;
-  const height = top + rows.length * rowHeight;
-  const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" ` +
-      `role="img" aria-label="T0 到 T3 一致性阶梯">`,
-    `<title>T0–T3 一致性阶梯</title>`,
-  ];
-  parts.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="none"/>`);
-  rows.forEach((row, index) => {
-    const y = top + index * rowHeight;
-    const ratio = row.ratio ?? 0;
-    const filled = Math.round(ratio * barWidth);
-    const color = row.tier === "full" ? "#1a7f37" : row.tier === "text" ? "#0969da" : row.tier === "category" ? "#8250df" : "#9a6700";
-    parts.push(
-      `<text x="0" y="${y + 13}" font-size="12" fill="currentColor">${escapeHtml(row.label)}</text>`,
-      `<rect x="${left}" y="${y}" width="${barWidth}" height="${barHeight}" rx="3" fill="#d1d9e0" opacity="0.45"/>`,
-      `<rect x="${left}" y="${y}" width="${filled}" height="${barHeight}" rx="3" fill="${color}"/>`,
-      `<text x="${left + barWidth + 8}" y="${y + 13}" font-size="12" fill="currentColor">${row.count} 例 · ${pct(row.ratio)}</text>`,
-    );
-  });
-  parts.push("</svg>");
-  return parts.join("\n");
-}
-
 function renderGateHtml(model: ReportModel): string {
   if (model.gate === null) return `<p>${escapeHtml(gateConclusion(model))}。</p>`;
   const rows = model.gate.checks
@@ -2706,17 +2470,15 @@ function renderGateHtml(model: ReportModel): string {
 }
 
 function renderRatchetHtml(ratchet: RatchetInfo): string {
-  const heading = ratchet.profile === "strict" ? "严格一致保护档" : ratchet.profile === "compatibility" ? "兼容保护档" : "旧 T0–T3 归档";
+  const heading = ratchet.profile === "strict" ? "严格一致保护档" : ratchet.profile === "compatibility" ? "兼容保护档" : "保护档未提供";
   const parts: string[] = [`<h3>回归记录（${escapeHtml(heading)}）</h3>`];
-  if (ratchet.legacy) {
-    parts.push(
-      '<p class="note">这是旧版 T0–T3 清单：只保留旧分级计数，没有 profile / regressionDetails / blocking 信息；不能用它推断严格一致回归。</p>',
-    );
-    return parts.join("\n");
-  }
   parts.push(
     `<p>回归 ${ratchet.regressions} 项；阻断 ${ratchet.blockingRegressions ?? "未提供"} 项；改善 ${ratchet.improvements} 项。</p>`,
   );
+  if (ratchet.regressionDetails === null) {
+    parts.push("<p>逐项回归：未提供</p>");
+    return parts.join("\n");
+  }
   if (ratchet.regressionDetails.length === 0) {
     parts.push("<p>逐项回归：无</p>");
     return parts.join("\n");
@@ -2809,6 +2571,7 @@ function renderDeltaHtml(model: ReportModel): string {
   return (
     scopeWarning +
     `<p class="note">对比基准：${escapeHtml(delta.previousLabel)}</p>\n` +
+    (delta.scope.comparisonAvailable ? "" : "<p>至少一份报告未提供两档比较；只列公共指标，不判断兼容、严格一致或字段回归。</p>\n") +
     `<table>\n<thead><tr><th>指标</th><th>上次</th><th>本次</th><th>变化</th></tr></thead>\n` +
     `<tbody>\n${rows}\n</tbody>\n</table>\n` +
     fieldTable +
@@ -2844,7 +2607,7 @@ function renderFailuresHtml(model: ReportModel, callouts: RegressionCallout): st
     const blocking = model.ratchet?.blockingRegressions;
     blocks.push(
       `<p><strong>ratchet 回归 ${callouts.ratchetRegressions} 项</strong>` +
-        (blocking === null || blocking === undefined ? "（旧记录未提供阻断信息）" : `（阻断 ${blocking} 项）`) +
+        (blocking === null || blocking === undefined ? "（阻断信息未提供）" : `（阻断 ${blocking} 项）`) +
         `：清单出现变化，逐项原因见「两档比较」下的回归记录。</p>`,
     );
   }
@@ -2856,7 +2619,7 @@ function renderFailuresHtml(model: ReportModel, callouts: RegressionCallout): st
   }
   if (callouts.failing.length > 0) {
     blocks.push(
-      `<p><strong>未达 T2（文案）或存在差异的用例（${callouts.failing.length}）</strong></p>\n` +
+      `<p><strong>存在差异或结论未确认的用例（${callouts.failing.length}）</strong></p>\n` +
         ul(callouts.failing.map((item) => `<code>${escapeHtml(item.id)}</code>：${escapeHtml(item.detail)}`)),
     );
   }
@@ -2869,19 +2632,12 @@ function renderFailuresHtml(model: ReportModel, callouts: RegressionCallout): st
   };
   sampleBlocks("假阳性样例", callouts.fpSamples, true);
   sampleBlocks("漏报样例", callouts.missSamples, true);
-  sampleBlocks("T3 未达样例", callouts.t3Samples, true);
-  if (callouts.t3Samples.length === 0 && callouts.hasT3Failures) {
-    const total = model.totals.t3Failures.reduce((sum, [, n]) => sum + n, 0);
-    const reasons = model.totals.t3Failures
-      .map(([reason, n]) => `<code>${escapeHtml(reason)}</code> ×${n}`)
-      .join("、");
-    blocks.push(`<p><strong>T3 未达 ${total} 例</strong>：${reasons}（未保留样例）。</p>`);
-  }
   if (callouts.messageMismatch > 0) {
     blocks.push(
-      `<p><strong>首行文案不同 ${callouts.messageMismatch} 条</strong>：位置命中、文案不同（T1 与 T2 的差）。</p>`,
+      `<p><strong>首行文案不同 ${callouts.messageMismatch} 条</strong>：已匹配的诊断首行文字不同。</p>`,
     );
   }
+  sampleBlocks("首行文案差异样例", callouts.messageSamples, true);
   if (hasNewComparison(model)) {
     const blocked =
       callouts.gateFailed.length > 0 ||
@@ -2894,32 +2650,6 @@ function renderFailuresHtml(model: ReportModel, callouts: RegressionCallout): st
     );
   }
   return blocks.join("\n");
-}
-
-function renderTierHtml(model: ReportModel): string {
-  if (!model.totals.byTierKnown) {
-    return '<p class="note">本次运行的产物里没有 T0–T3 分档数据（旧版 metrics），阶梯不可用。</p>';
-  }
-  const exact = TIER_ORDER.map((tier) => `${TIER_LABELS[tier]} ${model.totals.byTier[tier]}`).join("，");
-  const none = model.totals.byTier.none > 0 ? `，未达 T0 ${model.totals.byTier.none}` : "";
-  const t3 =
-    model.totals.t3Failures.length > 0
-      ? `<p>${escapeHtml("T3 未达原因：")}${model.totals.t3Failures
-          .map(([reason, n]) => `<code>${escapeHtml(reason)}</code> ×${n}`)
-          .join("、")}</p>`
-      : "";
-  const t3Note = model.t3Comparable
-    ? ""
-    : `<p class="note">注：本次期望源不是官方 <code>.errors.txt</code> 基线，T3 全文档只对无期望错误的用例成立（有错误的用例最多到 T2）；T0–T2 是门禁口径。</p>\n`;
-  const legacyNote = '<p class="note">旧 metrics.totals 的 T0–T3 阶梯仅作过渡参考；T3 全文不等于严格一致档。</p>\n';
-  return (
-    legacyNote +
-    `<p class="note">达到「至少该档」的用例数（分母 = 跑完的 ${model.totals.ran} 例）。</p>\n` +
-    tierSvg(model) +
-    `\n<p>恰好落在各档：${escapeHtml(exact + none)}</p>\n` +
-    t3 +
-    t3Note
-  );
 }
 
 export function renderHtml(model: ReportModel): string {
@@ -3003,9 +2733,6 @@ export function renderHtml(model: ReportModel): string {
       (model.ratchet.profile === "strict" ? "严格一致" : model.ratchet.profile === "compatibility" ? "兼容" : "未提供") +
         `（阻断 ${model.ratchet.blockingRegressions === null ? "未提供" : `${model.ratchet.blockingRegressions} 项`}）`,
     ]);
-    if (model.ratchet.legacy) {
-      headerRows.push(["回归记录格式", "旧 T0–T3：没有 strict / 逐字段回归证据"]);
-    }
   }
   headerRows.push([
     "用例",
@@ -3030,10 +2757,7 @@ export function renderHtml(model: ReportModel): string {
   }
   sections.push(`<h2>运行信息</h2>\n${htmlTable(["项", "值"], headerRows)}`);
   sections.push(`<h2>摘要</h2>\n${htmlCards(model)}`);
-  if (hasNewComparison(model)) {
-    sections.push(`<h2>两档比较</h2>\n${renderComparisonHtml(model)}`);
-  }
-  sections.push(`<h2>T0–T3 阶梯</h2>\n${renderTierHtml(model)}`);
+  sections.push(`<h2>两档比较</h2>\n${renderComparisonHtml(model)}`);
   sections.push(`<h2>门禁结论</h2>\n${renderGateHtml(model)}`);
   sections.push(`<h2>与上次报告对比</h2>\n${renderDeltaHtml(model)}`);
   sections.push(`<h2>失败与回归</h2>\n${renderFailuresHtml(model, callouts)}`);
@@ -3061,11 +2785,6 @@ export function renderHtml(model: ReportModel): string {
   }
   if (model.skips.length > 0) {
     sections.push(`<h2>跳过分类</h2>\n${htmlTable(["原因", "例数"], model.skips.map(([r, n]) => [r, String(n)]))}`);
-  }
-  if (model.totals.messageMismatch > 0) {
-    sections.push(
-      `<p class="note">另有 ${model.totals.messageMismatch} 条诊断位置命中但首行文案不同（T1 与 T2 的差）。</p>`,
-    );
   }
   if (model.notes.length > 0) {
     sections.push(`<h2>说明</h2>\n<ul>\n${model.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("\n")}\n</ul>`);

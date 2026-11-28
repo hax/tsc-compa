@@ -37,7 +37,6 @@ interface Entry {
   missTotal: number;
   misanchorTotal: number;
   skipped: number;
-  t3Full: number | null;
   /** metrics.comparison 的两档分布；旧报告缺字段时为 null。 */
   compatibility: { pass: number; fail: number; unknown: number } | null;
   strict: { pass: number; fail: number; unknown: number } | null;
@@ -82,7 +81,6 @@ function readEntry(root: string, slug: string): Entry {
       missTotal: 0,
       misanchorTotal: 0,
       skipped: 0,
-      t3Full: null,
       compatibility: null,
       strict: null,
       gatePassed: undefined,
@@ -93,7 +91,6 @@ function readEntry(root: string, slug: string): Entry {
   const metrics = obj(data.metrics);
   const meta = obj(metrics.meta);
   const totals = obj(metrics.totals);
-  const byTier = obj(totals.byTier);
   const gate = obj(meta.gate);
   const adapter = text(meta.adapter);
   const comparison = obj(metrics.comparison);
@@ -122,8 +119,6 @@ function readEntry(root: string, slug: string): Entry {
     missTotal: int(totals.missTotal),
     misanchorTotal: int(totals.misanchorTotal),
     skipped: int(totals.skipped),
-    // T3 全文档只在期望源是官方 .errors.txt 基线时可比；其它口径显示 n/a。
-    t3Full: text(meta.expectationSource) === "official-baseline" ? (num(byTier.full) ?? 0) : null,
     compatibility: verdicts(comparison.compatibility),
     strict: verdicts(comparison.strict),
     gatePassed: meta.gate === undefined || meta.gate === null ? undefined : gate.passed === true,
@@ -143,16 +138,15 @@ function gateLabel(entry: Entry): string {
 
 function summaryTable(entries: Entry[]): string[] {
   const lines = [
-    "| 档位 | 基线 / 模式 | 用例（跑/总） | 兼容（通/败/未知） | 严格（通/败/未知） | 覆盖率 | 假阳性 | 漏报 | 错锚 | 跳过 | 旧 T3（仅参考） | 门禁 |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| 档位 | 基线 / 模式 | 用例（跑/总） | 兼容（通/败/未知） | 严格（通/败/未知） | 覆盖率 | 假阳性 | 漏报 | 错锚 | 跳过 | 门禁 |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   for (const entry of entries) {
     const title = entry.metricsOk ? `${entry.baseline ?? entry.suite ?? "n/a"} / ${entry.mode ?? "n/a"}` : "无 metrics（运行失败）";
-    const t3 = entry.t3Full === null ? "n/a" : String(entry.t3Full);
     lines.push(
       `| ${escapePipe(entry.label)} | ${escapePipe(title)} | ${entry.ran}/${entry.cases} | ` +
         `${verdictText(entry.compatibility)} | ${verdictText(entry.strict)} | ${pct(entry.coverage)} | ` +
-        `${entry.fpCases} 例 / ${entry.fpTotal} 条 | ${entry.missTotal} | ${entry.misanchorTotal} | ${entry.skipped} | ${t3} | ${gateLabel(entry)} |`,
+        `${entry.fpCases} 例 / ${entry.fpTotal} 条 | ${entry.missTotal} | ${entry.misanchorTotal} | ${entry.skipped} | ${gateLabel(entry)} |`,
     );
   }
   return lines;
@@ -194,7 +188,7 @@ function renderMarkdown(entries: Entry[], runUrl: string | null, generatedFrom: 
   }
   lines.push("");
   lines.push(
-    "说明：兼容 ↔ 严格列是 `metrics.comparison` 的（通过/失败/无法确认）用例数；旧报告缺这两列时记「未提供」。T3 全文只是旧 T0–T3 阶梯的最高档，不能当作严格一致；是否阻断以门禁列为准。",
+    "说明：兼容 ↔ 严格列是 `metrics.comparison` 的（通过/失败/无法确认）用例数；旧报告缺这两列时记「未提供」。是否阻断以门禁列为准。",
   );
   return `${lines.join("\n")}\n`;
 }
@@ -242,7 +236,7 @@ function renderHtml(entries: Entry[], runUrl: string | null): string {
     "<main>",
     "<h1>tsc-compa 兼容性报告汇总</h1>",
     runNote,
-    `<p class="note">共 ${entries.length} 档。点每行的「HTML 报告」查看该档完整报告；兼容/严格两列是两档比较的用例数，旧 T3 只作过渡参考。</p>`,
+    `<p class="note">共 ${entries.length} 档。点每行的「HTML 报告」查看该档完整报告；兼容/严格两列是两档比较的用例数；没有比较数据时显示「未提供」。</p>`,
     "<table>",
     "<thead><tr><th>档位</th><th>基线 / 模式</th><th>用例（跑/总）</th><th>兼容（通/败/未知）</th><th>严格（通/败/未知）</th><th>覆盖率</th><th>假阳性</th><th>漏报</th><th>错锚</th><th>跳过</th><th>门禁</th><th>报告</th></tr></thead>",
     `<tbody>\n${rows}\n</tbody>`,

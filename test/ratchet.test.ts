@@ -2,140 +2,20 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import type { CaseRecord, Tier } from "../src/compare.ts";
+import { skipRecord, type CaseRecord } from "../src/compare.ts";
 import {
-  checkRatchet,
   checkRatchetState,
-  legacyRatchetResult,
   protectedCountsOf,
   ratchetPathFor,
-  readRatchet,
   readRatchetState,
-  serializeRatchet,
   serializeRatchetState,
-  writeRatchet,
   writeRatchetState,
   type RatchetState,
   type RatchetStateEntry,
 } from "../src/ratchet.ts";
 import type { DiagnosticComparison } from "../src/comparison.ts";
 
-function record(id: string, tier: Tier, status: "ran" | "skip" = "ran"): CaseRecord {
-  return {
-    id,
-    status,
-    classes: [],
-    expected: [],
-    actual: [],
-    comparison: null,
-    expectedOutput: null,
-    actualOutput: null,
-    expectedExitCode: null,
-    actualExitCode: null,
-    fp: [],
-    missed: [],
-    hits: 0,
-    misanchor: 0,
-    tier: status === "skip" ? "none" : tier,
-  };
-}
-
-describe("checkRatchet", () => {
-  test("改善写回、回落报错；T3 full 归一为 text", () => {
-    const previous = new Map<string, Tier>([
-      ["a.ts", "location"],
-      ["b.ts", "text"],
-    ]);
-    const check = checkRatchet(previous, [record("a.ts", "text"), record("b.ts", "location"), record("c.ts", "full")]);
-    expect(check.improvements.map((i) => `${i.id}:${i.now}`)).toEqual(["a.ts:text", "c.ts:text"]);
-    expect(check.regressions.map((r) => `${r.id}:${r.was}->${r.now}`)).toEqual(["b.ts:text->location"]);
-    expect(check.next.get("a.ts")).toBe("text");
-    expect(check.next.get("b.ts")).toBe("text"); // 只升不降：回落不写回
-    expect(check.changed).toBe(true);
-  });
-
-  test("T3 不参与门禁：full → text 不算回落，text → category 才算", () => {
-    const previous = new Map<string, Tier>([["a.ts", "full"]]);
-    // 实现从 full 掉到 text：T3 是报告档，不判红
-    const dropT3 = checkRatchet(previous, [record("a.ts", "text")]);
-    expect(dropT3.regressions).toEqual([]);
-    expect(dropT3.improvements).toEqual([]);
-    expect(dropT3.next.get("a.ts")).toBe("text"); // 旧 full 归一为 text
-    expect(dropT3.changed).toBe(true); // 旧清单里的 full 需要归一写回（不是回落）
-    // 掉到 category（T1）：属于门禁档回落
-    const dropGate = checkRatchet(previous, [record("a.ts", "category")]);
-    expect(dropGate.regressions.map((r) => `${r.was}->${r.now}`)).toEqual(["text->category"]);
-  });
-
-  test("先前登记的用例本次变成 skip 视为回落（档位按门禁档报告）", () => {
-    const previous = new Map<string, Tier>([["a.ts", "full"]]);
-    const check = checkRatchet(previous, [record("a.ts", "none", "skip")]);
-    expect(check.regressions.length).toBe(1);
-    expect(check.regressions[0]!.was).toBe("text");
-    expect(check.regressions[0]!.now).toBe("none");
-    expect(check.regressions[0]!.reason).toContain("跳过");
-  });
-
-  test("未达 location 的新用例不入清单", () => {
-    const check = checkRatchet(new Map(), [record("a.ts", "none"), record("b.ts", "category")]);
-    expect(check.improvements.map((i) => i.id)).toEqual(["b.ts"]);
-    expect(check.next.has("a.ts")).toBe(false);
-  });
-
-  test("已登记的用例未进入结果时视为回落", () => {
-    const previous = new Map<string, Tier>([["a.ts", "text"], ["b.ts", "category"]]);
-    const check = checkRatchet(previous, [record("b.ts", "category")]);
-    expect(check.regressions).toEqual([
-      { id: "a.ts", was: "text", now: "none", reason: "未进入本次执行范围" },
-    ]);
-    expect(check.next).toEqual(previous);
-  });
-
-  test("清单读写往返（含注释与排序；full 归一为 text）", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tsc-compa-ratchet-"));
-    try {
-      const path = join(dir, "r.tsv");
-      writeRatchet(
-        path,
-        new Map<string, Tier>([
-          ["z.ts", "full"],
-          ["a.ts", "location"],
-        ]),
-      );
-      const read = readRatchet(path);
-      expect([...read.entries()]).toEqual([
-        ["a.ts", "location"],
-        ["z.ts", "text"],
-      ]);
-      expect(serializeRatchet(read)).toContain("z.ts\ttext");
-
-      // 旧口径的 full 清单读入即归一为 text
-      writeFileSync(path, "# 旧清单\na.ts\tfull\n");
-      expect(readRatchet(path).get("a.ts")).toBe("text");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("按实现分账（ratchet per impl）", () => {
-  test("首次接入：空清单只登记当前门禁档位、不产生回落", () => {
-    const check = checkRatchet(new Map(), [record("a.ts", "full"), record("b.ts", "none"), record("c.ts", "none", "skip")]);
-    expect(check.regressions).toEqual([]);
-    expect([...check.next.entries()]).toEqual([["a.ts", "text"]]);
-    expect(check.changed).toBe(true);
-  });
-
-  test("分账隔离：实现 A 的回落不影响实现 B 的清单", () => {
-    const implB = new Map<string, Tier>([["a.ts", "text"]]);
-    const checkA = checkRatchet(new Map<string, Tier>([["a.ts", "full"]]), [record("a.ts", "location")]);
-    const checkB = checkRatchet(implB, [record("a.ts", "full")]);
-    expect(checkA.regressions.length).toBe(1);
-    expect(checkB.regressions).toEqual([]);
-    expect(checkB.next.get("a.ts")).toBe("text");
-    expect(implB.get("a.ts")).toBe("text"); // 输入清单不被就地修改
-  });
-
   test("ratchetPathFor：按实现 × 基线推导路径并做文件名安全化", () => {
     expect(ratchetPathFor("tsrs", "7.1.0-beta-official")).toBe(join("config", "ratchet", "tsrs-7.1.0-beta-official.tsv"));
     expect(ratchetPathFor("impl A/b", "7.1 beta")).toBe(join("config", "ratchet", "impl_A_b-7.1_beta.tsv"));
@@ -143,7 +23,7 @@ describe("按实现分账（ratchet per impl）", () => {
 });
 
 
-describe("v2 两档与逐字段 ratchet", () => {
+describe("两档与逐字段 ratchet", () => {
   const comparison = (patch: Partial<DiagnosticComparison> = {}): DiagnosticComparison => ({
     compatibility: "pass",
     strict: "pass",
@@ -162,7 +42,9 @@ describe("v2 两档与逐字段 ratchet", () => {
     ...patch,
   });
   const compared = (id: string, value: DiagnosticComparison | null): CaseRecord => ({
-    ...record(id, "none"),
+    ...skipRecord(id, "synthetic"),
+    status: "ran",
+    skipReason: undefined,
     comparison: value,
   });
   const entry = (patch: Partial<DiagnosticComparison> = {}) => {
@@ -221,7 +103,7 @@ describe("v2 两档与逐字段 ratchet", () => {
 
   test("跳过、移出范围和比较缺失都按“已证状态变未确认”处理", () => {
     const previous: RatchetState = new Map([["a.ts", entry()]]);
-    const skipped = checkRatchetState(previous, [record("a.ts", "none", "skip")]);
+    const skipped = checkRatchetState(previous, [skipRecord("a.ts", "synthetic")]);
     expect(skipped.regressions).toHaveLength(13);
     expect(skipped.regressions.every((r) => r.reasonKind === "skip")).toBe(true);
     const scope = checkRatchetState(previous, []);
@@ -237,29 +119,25 @@ describe("v2 两档与逐字段 ratchet", () => {
     expect(check.changed).toBe(false);
   });
 
-  test("旧两列 TSV 迁移：compatibility 来自旧分级，strict/字段不虚构", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tsc-compa-ratchet-v2-"));
+  test("拒绝旧两列、带第五列的记录与尾部附加制表符", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tsc-compa-ratchet-"));
     try {
       const path = join(dir, "r.tsv");
-      writeFileSync(path, "# old\na.ts\ttext\nb.ts\tfull\nc.ts\tnone\n");
-      const state = readRatchetState(path);
-      expect(state.get("a.ts")).toEqual({
-        compatibility: "pass", strict: "unknown",
-        fields: {
-          code: "unavailable", severity: "unavailable", location: "unavailable", width: "unavailable",
-          message: "unavailable", messageChain: "unavailable", related: "unavailable", attributes: "unavailable",
-          count: "unavailable", order: "unavailable", output: "unavailable",
-        },
-        legacyTier: "text",
-      });
-      expect(state.get("b.ts")!.legacyTier).toBe("full");
-      expect(state.get("c.ts")!.compatibility).toBe("unknown");
-      writeRatchetState(path, state);
-      expect(readFileSync(path, "utf8")).toContain("a.ts\tpass\tunknown\t");
-      expect(readRatchetState(path)).toEqual(state);
+      for (const row of ["a.ts\ttext", "a.ts\tpass\tunknown\t-\tlegacy=text", "a.ts\tpass\tunknown\t-\t-", "a.ts\tpass\tunknown\t-\t"]) {
+        writeFileSync(path, `# fixture\n${row}\n`);
+        expect(() => readRatchetState(path)).toThrow("必须恰好四列");
+        expect(readFileSync(path, "utf8")).toContain(row);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("空记录初始化保存已比较证据，但不登记跳过或产生回归", () => {
+    const check = checkRatchetState(new Map(), [compared("a.ts", comparison()), skipRecord("b.ts", "synthetic")]);
+    expect(check.regressions).toEqual([]);
+    expect(check.next).toEqual(new Map([["a.ts", entry()]]));
+    expect(check.changed).toBe(true);
   });
 
   test("首次达到 pass 或由 fail 改善时写回", () => {
@@ -275,33 +153,24 @@ describe("v2 两档与逐字段 ratchet", () => {
   test("序列化稳定、字段完整且可回读", () => {
     const state: RatchetState = new Map<string, RatchetStateEntry>([
       ["z.ts", entry({ strict: "fail" })],
-      ["a.ts", { ...entry(), legacyTier: "text" }],
+      ["a.ts", entry()],
     ]);
     const text = serializeRatchetState(state);
     expect(text.indexOf("a.ts\t")).toBeLessThan(text.indexOf("z.ts\t"));
     expect(text).toContain("message=equal");
     expect(text).toContain("a.ts\tpass\tpass\t");
-    expect(text).toContain("\tlegacy=text");
+    expect(text.split("\n").filter((line) => line && !line.startsWith("#")).map((line) => line.split("\t").length)).toEqual([4, 4]);
     const dir = mkdtempSync(join(tmpdir(), "tsc-compa-ratchet-v2-"));
     try {
       const path = join(dir, "r.tsv");
-      writeFileSync(path, text);
+      writeRatchetState(path, state);
+      expect(readFileSync(path, "utf8")).toBe(text);
       expect(readRatchetState(path)).toEqual(state);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-  test("旧 TSV 回落可桥接到 v2 compatibility 维度", () => {
-    const previous = new Map<string, Tier>([["a.ts", "text"]]);
-    const check = checkRatchet(previous, [record("a.ts", "none")]);
-    const bridged = legacyRatchetResult("old.tsv", previous, check);
-    expect(bridged.registered).toBe(1);
-    expect(bridged.stateRegressions).toEqual([
-      expect.objectContaining({ id: "a.ts", kind: "compatibility", was: "pass", now: "unknown" }),
-    ]);
-  });
-
-  test("protected 计数只把已有 pass 历史计入，旧 TSV 不贡献 strict", () => {
+  test("protected 计数只把已有 pass 证据计入", () => {
     const state = new Map<string, RatchetStateEntry>([
       ["a.ts", { compatibility: "pass", strict: "unknown", fields: entry().fields }],
       ["b.ts", { compatibility: "fail", strict: "pass", fields: entry().fields }],
@@ -309,5 +178,4 @@ describe("v2 两档与逐字段 ratchet", () => {
     ]);
     expect(protectedCountsOf(state)).toEqual({ compatibility: 1, strict: 1 });
   });
-
 });
