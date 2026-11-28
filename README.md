@@ -15,6 +15,11 @@
 
 ## 当前状态
 
+**官方测试尚未全覆盖。** TS7.1.0-beta 的 `compiler/` 和 `conformance/` 评测计划有
+14,346 条记录，实际比较 **9,212 条（64.2%）**，**5,134 条未比较**；其中 2,363 条是测试器未能还原输入。
+计划数也不等于官方实际运行的配置总数。见 [CI 分片记录](https://github.com/hax/tsc-compa/actions/runs/45969353606)
+和 [P0：完整覆盖官方测试](https://github.com/hax/tsc-compa/issues/37)。
+
 新版运行器把「是否找到了同一个问题」和「诊断是否完全一致」分开判断：
 
 - **兼容**：同文件同起点找到同码或已登记的等价码，没有漏报或新增 error；严重级别变化、附加 warning 独立展示。
@@ -32,7 +37,7 @@
 
 ## 查阅公开报告
 
-[公开报告目录](https://johnhax.net/tsc-compa/)可以按「候选检查器和版本 → 参考 TypeScript → 测试集」筛选，也可以分享当前选择。固定的 120 例诊断样本与全量报告分开列出；28 例冒烟用于校准运行器和候选适配器，不是公开评估选项。
+[公开报告目录](https://johnhax.net/tsc-compa/)可以按「候选检查器和版本 → 参考 TypeScript → 测试集」筛选，也可以分享当前选择。固定的 120 例诊断样本与大范围评测分开列出；28 例冒烟用于校准运行器和候选适配器，不是公开评估选项。
 
 目录只展示已发布的报告，未见结果不表示检查器不兼容，也不会自动启动 CI。有仓库写权限的维护者可在 [GitHub Actions 评测工作流](https://github.com/hax/tsc-compa/actions/workflows/public-evaluation.yml)点 **Run workflow**。评测和发布是两个操作，参见 [CI 使用说明](docs/CI.md#公开评测与报告目录public-evaluationyml)。
 
