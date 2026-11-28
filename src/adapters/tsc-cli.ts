@@ -33,6 +33,8 @@ export interface ParsedTscOutput {
   outsideHeaders: number;
   /** 没有文件位置的 TS 诊断。 */
   unpositioned: { severity: "error" | "warning"; code: number; message?: string; text: string }[];
+  /** 未能归类的非空输出行。 */
+  unknownLines: string[];
   /** 是否含 TS1xxx / TS17006 / TS17007。 */
   syntaxError: boolean;
 }
@@ -52,6 +54,7 @@ export function parseTscOutputDetailed(tmp: string, text: string): ParsedTscOutp
     headerLines: parsed.headerLines,
     outsideHeaders: parsed.outsideHeaders,
     unpositioned: parsed.unpositioned,
+    unknownLines: parsed.unknownLines,
     syntaxError: parsed.syntaxError,
   };
 }
@@ -61,15 +64,7 @@ export function parseTscOutput(tmp: string, text: string): Diagnostic[] {
   return parseTscOutputDetailed(tmp, text).diagnostics;
 }
 
-/** Normalize syntax/config diagnostics that have no source position. */
-export function projectOutputPath(root: string, cwd: string, file: string): string {
-  const absolute = isAbsolute(file) ? resolve(file) : resolve(cwd, file);
-  const rel = relative(root, absolute);
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return file;
-  return rel.split(sep).join("/");
-}
-
-export function tscProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number, timeoutMs = 30_000): ProjectCliParse {
+export function tscProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
   const text = `${stdout}${stderr}`;
   if (exitCode < 0 || exitCode > 2) {
     return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: text.slice(0, 200) };
@@ -81,29 +76,26 @@ export function tscProjectParse(root: string, cwd: string, stdout: string, stder
   // Positionless TS diagnostics are valid comparison evidence. Keep the
   // original ordered mix of positioned and positionless diagnostics.
   const diagnostics = parsedRoot.projectDiagnostics ?? parsedRoot.diagnostics;
-  const positionless = diagnostics.filter((d) => d.location === null);
-  if (positionless.length > 0) {
-    if (positionless.every(isConfigurationRejection)) {
-      return { status: "ok", diagnostics, disposition: "configuration-rejected", fullText: parsedRoot.rendered };
-    }
-    // A known global diagnostic remains comparable evidence; only an
-    // unrecognized bare line means output could not be classified.
-    if (positionless.every((d) => d.code >= 1000)) {
-      return { status: "ok", diagnostics, fullText: parsedRoot.rendered };
-    }
-    return { status: "skip", diagnostics, reason: "实现输出含无法归类的无文件位置诊断", message: text.slice(0, 500) };
-  }
+
+  // Do not return ok while silently discarding output we could not classify.
+  // These are collection gaps, so the executor records skip + executed:true;
+  // they are never candidate crashes. The diagnostics we did parse stay attached.
   const unsupported = unsupportedCliDiagnostics(exitCode, parsedRoot, text);
-  if (unsupported !== null) {
-    return { status: "skip", diagnostics, reason: unsupported };
+  const gaps: string[] = [];
+  if (parsedRoot.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
+  if (unsupported !== null) gaps.push(unsupported);
+  if (parsedRoot.unknownLines.length > 0) gaps.push(`含 ${parsedRoot.unknownLines.length} 行无法分类的输出`);
+  if (gaps.length > 0) {
+    return { status: "skip", diagnostics, reason: `实现输出未完整解析：${gaps.join("；")}`, message: text.slice(0, 500) };
+  }
+
+  // A trusted configuration rejection is evidence whether the compiler
+  // attached a config-file position (TS5023) or no position at all (TS6046).
+  if (diagnostics.some(isConfigurationRejection)) {
+    return { status: "ok", diagnostics, disposition: "configuration-rejected", fullText: parsedRoot.rendered };
   }
   if (diagnostics.length === 0 && exitCode !== 0) {
     return { status: "skip", diagnostics: [], reason: `实现退出状态 ${exitCode} 且没有可比较诊断`, message: text.slice(0, 500) };
-  }
-  const explained = parsedRoot.headerLines > 0 || parsedRoot.outsideHeaders > 0 ||
-    parsedRoot.unpositioned.length > 0 || containsOnlyKnownAuxiliaryLines(text);
-  if (diagnostics.length === 0 && !explained && text.trim().length > 0) {
-    return { status: "skip", diagnostics: [], reason: "实现输出无法解析为诊断", message: text.slice(0, 500) };
   }
   return { status: "ok", diagnostics, fullText: parsedRoot.rendered, checkMs: parseExtendedDiagnostics(text)?.checkMs };
 }
@@ -168,7 +160,7 @@ export class TscCliAdapter implements Adapter {
         timeoutMs: this.timeoutMs,
         lastNormalExit: 2,
       }),
-      parse: (root, cwd, stdout, stderr, exitCode) => tscProjectParse(root, cwd, stdout, stderr, exitCode, this.timeoutMs),
+      parse: (root, cwd, stdout, stderr, exitCode) => tscProjectParse(root, cwd, stdout, stderr, exitCode),
       // Captured complete diagnostic blocks can still be compared; do not invent
       // a clean result from truncated bytes.
       parsePartial: (root, cwd, stdout, stderr) => tscPartialProjectParse(root, cwd, stdout, stderr),

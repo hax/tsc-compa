@@ -52,6 +52,8 @@ export interface PlainDiagnosticsOptions {
 
 export interface ParsedPlainDiagnostics {
   diagnostics: LocatedDiagnostic[];
+  /** Non-empty lines that were neither diagnostics, continuations, nor known auxiliary output. */
+  unknownLines: string[];
   /** Ordered diagnostics when `preserveProject` is enabled; otherwise absent. */
   projectDiagnostics?: Diagnostic[];
   /** 归一化后的完整诊断摘要流；空串是明确的空结果。 */
@@ -166,6 +168,7 @@ export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOpt
   const project: Diagnostic[] = [];
   const blocks: string[] = [];
   const unpositioned: UnpositionedDiagnostic[] = [];
+  const unknownLines: string[] = [];
   let current: { diagnostic: LocatedDiagnostic; lines: string[] } | null = null;
   let headerLines = 0;
   let outsideHeaders = 0;
@@ -230,11 +233,15 @@ export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOpt
       }
       continue;
     }
-    if (current !== null && CONTINUATION.test(line)) current.lines.push(line);
+    if (current !== null && CONTINUATION.test(line)) {
+      current.lines.push(line);
+      continue;
+    }
+    if (line.trim().length > 0 && !isKnownAuxiliaryLine(line)) unknownLines.push(line);
   }
   flush();
   return {
-    diagnostics, rendered: blocks.join("\n"), headerLines, outsideHeaders, unpositioned, syntaxError,
+    diagnostics, rendered: blocks.join("\n"), headerLines, outsideHeaders, unpositioned, syntaxError, unknownLines,
     ...(options.preserveProject === true && { projectDiagnostics: project }),
   };
 }

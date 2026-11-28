@@ -122,6 +122,29 @@ describe("shared output parsing", () => {
       .toMatchObject({ status: "skip" });
   });
 
+  test("mixed outside/message/suggestion/unknown output is not silently accepted as ok", () => {
+    const outside = tscProjectParse("/tmp/project", "/tmp/project",
+      "/tmp/outside/lib.d.ts(1,1): error TS2314: outside\na.ts(1,7): error TS2322: inside\n", "", 2);
+    expect(outside).toMatchObject({ status: "skip", diagnostics: [{ file: "a.ts", code: 2322 }] });
+    expect(outside.status === "skip" ? outside.reason : "").toContain("项目目录外");
+
+    const suggestion = tscProjectParse("/tmp/project", "/tmp/project",
+      "a.ts(1,7): suggestion TS80001: advisory\n", "", 0);
+    expect(suggestion.status).toBe("skip");
+
+    const unknown = tscProjectParse("/tmp/project", "/tmp/project",
+      "a.ts(1,7): error TS2322: inside\nconsole debug line\n", "", 0);
+    expect(unknown).toMatchObject({ status: "skip", diagnostics: [{ code: 2322 }] });
+    expect(unknown.status === "skip" ? unknown.reason : "").toContain("无法分类");
+  });
+
+  test("positioned configuration rejection TS5023 is tagged as a configuration rejection", () => {
+    const outcome = tscProjectParse("/tmp/project", "/tmp/project",
+      "tsconfig.json(1,1): error TS5023: Unknown compiler option.\n", "", 2);
+    expect(outcome).toMatchObject({ status: "ok", disposition: "configuration-rejected",
+      diagnostics: [{ file: "tsconfig.json", code: 5023 }] });
+  });
+
   test("partial timeout parsing retains complete blocks and ignores a truncated trailing line", () => {
     const partial = tscPartialProjectParse("/tmp/project", "/tmp/project", "error TS2209: ambiguous\na.ts(1,7): error TS2322: bad\n", "");
     expect(partial).toMatchObject({ status: "ok", diagnostics: [{ code: 2209 }, { code: 2322 }] });
