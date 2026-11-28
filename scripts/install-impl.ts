@@ -37,7 +37,7 @@ interface ReleaseAcquisition {
   /**
    * 资产形态：`zip`（缺省，按 zip 解压后找 bin）或 `binary`（原始可执行文件，
    * 直接下载并用 bin 作为本地文件名）。`binary` 用于本身就是单文件可执行体的
-   * Release 资产（例如 zig-checker 登记项）。
+   * Release 资产（例如 ts-checker 登记项）。
    */
   format?: "zip" | "binary";
   /** 可用 {platform} 占位；默认按 install.sh 的目标名映射。 */
