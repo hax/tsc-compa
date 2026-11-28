@@ -16,6 +16,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/repo"
 	"github.com/microsoft/TypeScript/tsc/internal/testutil/harnessutil"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
 )
 
 const probeRunnerCommit = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"
@@ -27,6 +28,7 @@ type probeConfig struct {
 	OptionsCanonical map[string]string `json:"optionsCanonical"`
 	SkipStatic       string            `json:"skipStatic,omitempty"`
 	SkipStaticCode   string            `json:"skipStaticCode,omitempty"`
+	DiagnosticCount  int               `json:"diagnosticCount"`
 }
 
 type probeCase struct {
@@ -152,6 +154,12 @@ func TestOfficialInventoryProbe(t *testing.T) {
 			rel := strings.TrimPrefix(filepath.ToSlash(filename), casesRoot)
 			record := probeCase{Suite: runner.testSuitName, Source: rel, Basename: base, RunnerStatus: "enumerated", Configurations: []probeConfig{}}
 			if slices.Contains(skippedTests, base) {
+				content, ok := osvfs.FS().ReadFile(tspath.RootedFilePathFromNormalized(filename))
+				if !ok {
+					t.Fatalf("read skipped source %s", filename)
+				}
+				sum := sha256.Sum256([]byte(content))
+				record.SourceSha256 = hex.EncodeToString(sum[:])
 				record.RunnerStatus = "skipped-by-runner"
 				record.RunnerSkip = "skippedTests"
 				records = append(records, record)
@@ -175,6 +183,7 @@ func TestOfficialInventoryProbe(t *testing.T) {
 				compilerTest := newCompilerTest(t, base, test.filename, &payload, config)
 				probe.OptionsCanonical = canonicalOptions(compilerTest.options)
 				probe.SkipStatic, probe.SkipStaticCode = staticSkip(compilerTest.options)
+				probe.DiagnosticCount = len(compilerTest.result.Diagnostics)
 				record.Configurations = append(record.Configurations, probe)
 			}
 			sort.Slice(record.Configurations, func(i, j int) bool {

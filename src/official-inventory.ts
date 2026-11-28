@@ -198,6 +198,15 @@ export function verifyOfficialInventory(value: unknown): OfficialInventory {
     if (configuration !== null) {
       if (configuration.name !== "" && !SAFE_CONFIG.test(configuration.name)) fail(`${id} has an unstable configuration name`);
       suffix = configuration.name || "default";
+      const slash = source.lastIndexOf("/");
+      const dot = source.lastIndexOf(".");
+      const extension = dot > slash ? source.slice(dot) : "";
+      const basename = source.slice(slash + 1, dot > slash ? dot : undefined);
+      const expectedConfiguredName = configuration.name === "" ? `${basename}${extension}`
+        : `${basename}(${configuration.name})${extension}`;
+      if (configuration.configuredName !== expectedConfiguredName) {
+        fail(`${id}.configuredName is ${configuration.configuredName}, expected ${expectedConfiguredName}`);
+      }
     }
     if (id !== `${source}#${suffix}`) fail(`${id} does not match ${source}#${suffix}`);
     const counts = bySource.get(source) ?? { enumerated: 0, skipped: 0, instances: 0, gated: 0 };
@@ -214,7 +223,7 @@ export function verifyOfficialInventory(value: unknown): OfficialInventory {
   });
   for (const [source, counts] of bySource) {
     if (Number(counts.enumerated > 0) + counts.skipped !== 1) fail(`${source} must have exactly one source-level status`);
-    if (counts.enumerated > 0 && counts.instances === 0) fail(`${source} has no configurations`);
+    if (counts.enumerated === 1 && counts.instances === 0) fail(`${source} has no configurations`);
     if (counts.enumerated === 0 && counts.instances !== 0) fail(`${source} is skipped but has configurations`);
   }
   const summary = object(root.summary, "summary");

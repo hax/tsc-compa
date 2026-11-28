@@ -7,7 +7,7 @@
 // the stable machine-readable envelope. It never treats a missing .errors.txt
 // as official zero diagnostics.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -16,7 +16,6 @@ import {
   verifyOfficialInventory,
 } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
-import { decodeCaseText, isValidCaseId } from "../src/discover.ts";
 
 export const PROBE_SOURCE = new URL("./fixtures/official-inventory-probe_test.go.txt", import.meta.url).pathname;
 export const DEFAULT_CORPUS = "reference/corpus";
@@ -27,6 +26,7 @@ interface RawConfig {
   configuredName: string;
   options: Record<string, string>;
   optionsCanonical: Record<string, string>;
+  diagnosticCount: number;
   skipStatic?: string;
   skipStaticCode?: string;
 }
@@ -67,15 +67,24 @@ function rawProbe(value: unknown): RawProbe {
     if (!(OFFICIAL_SUITES as readonly string[]).includes(suite)) throw new Error(`records[${index}] has unknown suite`);
     const runnerStatus = text(item.runnerStatus, `records[${index}].runnerStatus`);
     if (runnerStatus !== "enumerated" && runnerStatus !== "skipped-by-runner") throw new Error(`records[${index}] has unknown status`);
-    const inputConfigurations = item.configurations === null && runnerStatus === "skipped-by-runner" ? [] : item.configurations;
-    if (!Array.isArray(inputConfigurations)) throw new Error(`records[${index}].configurations must be an array`);
-    const configurations = inputConfigurations.map((entry, configIndex) => {
+    const rawConfigurations = item.configurations;
+    if (rawConfigurations !== undefined && !Array.isArray(rawConfigurations)) {
+      throw new Error(`records[${index}].configurations must be an array when present`);
+    }
+    if (runnerStatus === "enumerated" && rawConfigurations === undefined) {
+      throw new Error(`records[${index}].configurations must be present for an enumerated source`);
+    }
+    if (runnerStatus === "skipped-by-runner" && rawConfigurations !== undefined && rawConfigurations.length !== 0) {
+      throw new Error(`records[${index}] is runner-skipped but declares configurations`);
+    }
+    const configurations = (rawConfigurations ?? []).map((entry, configIndex) => {
       const config = record(entry, `records[${index}].configurations[${configIndex}]`);
       return {
         name: text(config.name, "configuration.name"),
         configuredName: text(config.configuredName, "configuration.configuredName"),
         options: Object.fromEntries(Object.entries(record(config.options, "configuration.options")).map(([k, v]) => [k, text(v, `configuration.options.${k}`)])),
         optionsCanonical: Object.fromEntries(Object.entries(record(config.optionsCanonical, "configuration.optionsCanonical")).map(([k, v]) => [k, text(v, `configuration.optionsCanonical.${k}`)])),
+        diagnosticCount: Number(config.diagnosticCount),
         ...(config.skipStatic === undefined ? {} : { skipStatic: text(config.skipStatic, "configuration.skipStatic") }),
         ...(config.skipStaticCode === undefined ? {} : { skipStaticCode: text(config.skipStaticCode, "configuration.skipStaticCode") }),
       };
@@ -93,17 +102,20 @@ function rawProbe(value: unknown): RawProbe {
 
 function referenceFor(corpusRoot: string, entry: RawCase, config: RawConfig): ReferenceEvidence {
   const referenceRoot = join(corpusRoot, OFFICIAL_REFERENCE_ROOT);
-  const stem = config.configuredName.slice(0, -basename(config.configuredName).length + basename(config.configuredName).lastIndexOf("."));
-  const errorsName = basename(config.configuredName).replace(/\.[^.]+$/, ".errors.txt");
+  const basename = config.configuredName.slice(config.configuredName.lastIndexOf("/") + 1);
+  const errorsName = basename.replace(/\.[^.]+$/, ".errors.txt");
+  const stem = basename.replace(/\.[^.]+$/, "");
   const relative = `${entry.suite}/${errorsName}`;
   const full = join(referenceRoot, relative);
   if (existsSync(full)) {
     return { status: "baseline-file", path: relative, sha256: sha256(readFileSync(full)), reason: null };
   }
+  if (config.diagnosticCount === 0 && config.skipStatic === undefined) {
+    return { status: "official-run-zero", path: null, sha256: null, reason: "official runner executed this configuration and produced no diagnostics" };
+  }
   const artifact = [".types", ".symbols", ".js", ".d.ts"].some((suffix) => existsSync(join(referenceRoot, entry.suite, `${stem}${suffix}`)));
-  if (artifact) return { status: "inferred-zero", path: null, sha256: null, reason: "same-config emitted artifact exists; zero diagnostics still requires official execution evidence" };
-  if (config.name !== "") return { status: "inferred-unsupported", path: null, sha256: null, reason: "named configuration has no official baseline artifact" };
-  return { status: "missing", path: null, sha256: null, reason: "no .errors.txt and no same-config emitted artifact" };
+  if (artifact) return { status: "inferred-zero", path: null, sha256: null, reason: "same-config emitted artifact exists; zero diagnostics is not established" };
+  return { status: "inferred-unsupported", path: null, sha256: null, reason: "no .errors.txt for this exact configuration" };
 }
 
 function configurationOf(config: RawConfig): OfficialConfiguration {
@@ -120,10 +132,8 @@ export function generateOfficialInventory(corpusRoot: string, raw: RawProbe): Of
   const entries: OfficialInventoryEntry[] = [];
   for (const item of raw.records) {
     if (item.runnerStatus === "skipped-by-runner") {
-      if (!isValidCaseId(item.source)) throw new Error("Invalid skipped source path");
-      const sourceSha256 = item.sourceSha256 || sha256(decodeCaseText(readFileSync(join(corpusRoot, "tsc/testdata/tests/cases", item.source))));
       entries.push({
-        id: `${item.source}#runner-skip`, suite: item.suite, source: item.source, sourceSha256,
+        id: `${item.source}#runner-skip`, suite: item.suite, source: item.source, sourceSha256: item.sourceSha256,
         status: "skipped-by-runner", runnerSkipReason: item.runnerSkip ?? "skippedTests", configuration: null,
         reference: { status: "inferred-unsupported", path: null, sha256: null, reason: "official runner excludes this source" },
       });
@@ -180,11 +190,13 @@ export function checkoutCommit(corpusRoot: string): string {
 export function runProbe(corpusRoot: string, output = join(tmpdir(), `tsc-official-inventory-${process.pid}.json`), goBinary = process.env.GO_BIN ?? "go"): RawProbe {
   const head = checkoutCommit(corpusRoot);
   if (head !== OFFICIAL_RUNNER_COMMIT) throw new Error(`corpus checkout HEAD ${head} is not pinned ${OFFICIAL_RUNNER_COMMIT}`);
-  const probe = join(corpusRoot, "tsc/internal/testrunner/__official_inventory_probe_test.go");
+  const probe = join(corpusRoot, "tsc/internal/testrunner/official_inventory_probe_test.go");
   const overlayPath = join(mkdtempSync(join(tmpdir(), "tsc-inventory-overlay-")), "overlay.json");
   const env = { ...process.env, GOTOOLCHAIN: "local", GOWORK: "off", GOCACHE: process.env.GOCACHE ?? join(tmpdir(), "tsc-compa-go-build"), GOPATH: process.env.GOPATH ?? join(tmpdir(), "tsc-compa-go-path"), TS_TEST_PROGRAM_SINGLE_THREADED: "true", TSC_INVENTORY_PROBE_OUT: output };
   try {
-    writeFileSync(overlayPath, JSON.stringify({ Replace: { [probe]: resolve(PROBE_SOURCE) } }));
+    const probeSource = join(dirname(overlayPath), "official_inventory_probe_test.go");
+    writeFileSync(probeSource, readFileSync(PROBE_SOURCE));
+    writeFileSync(overlayPath, JSON.stringify({ Replace: { [probe]: probeSource } }));
     const run = spawnSync(goBinary, ["test", `-overlay=${overlayPath}`, "./internal/testrunner", "-run", "^TestOfficialInventoryProbe$", "-count=1", "-timeout=30m"], {
       cwd: join(corpusRoot, "tsc"), encoding: "utf8", env, timeout: 35 * 60_000,
     });
@@ -198,7 +210,7 @@ export function runProbe(corpusRoot: string, output = join(tmpdir(), `tsc-offici
 function main(): void {
   const [command = "generate", corpus = DEFAULT_CORPUS, output = DEFAULT_OUTPUT] = process.argv.slice(2);
   if (command !== "generate" && command !== "verify") throw new Error("Usage: official-inventory.ts generate|verify [corpus] [output]");
-  const root = resolve(corpus);
+  const root = realpathSync(resolve(corpus));
   if (command === "verify") {
     const inventory = verifyOfficialInventory(JSON.parse(readFileSync(resolve(output), "utf8")));
     process.stdout.write(`${JSON.stringify({ verified: inventory.authority.verified, summary: inventory.summary }, null, 2)}\n`);
