@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "referenceVersion": "7.1.0-beta",
+  "corpus": "TypeScript 7.1.0-beta 独立项目校准（非官方用例清单）",
+  "cases": [
+    {
+      "id": "calibration/strict-omitted.ts",
+      "input": {
+        "files": [
+          {
+            "path": "tsconfig.json",
+            "text": "{\"compilerOptions\": {\"noEmit\": true}, \"include\": [\"src/**/*.ts\"]}\n"
+          },
+          {
+            "path": "src/main.ts",
+            "text": "export const value: string = JSON.parse(\"null\") as null;\n"
+          },
+          {
+            "path": "outside.ts",
+            "text": "export const ignored: never = 1;\n"
+          }
+        ],
+        "cwd": ".",
+        "invocation": {
+          "kind": "project",
+          "configPath": "tsconfig.json"
+        }
+      },
+      "reference": {
+        "kind": "baseline",
+        "text": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'."
+      }
+    },
+    {
+      "id": "calibration/strict-false.ts",
+      "input": {
+        "files": [
+          {
+            "path": "tsconfig.json",
+            "text": "{\"compilerOptions\": {\"noEmit\": true, \"strict\": false}, \"include\": [\"src/**/*.ts\"]}\n"
+          },
+          {
+            "path": "src/main.ts",
+            "text": "export const value: string = JSON.parse(\"null\") as null;\n"
+          },
+          {
+            "path": "outside.ts",
+            "text": "export const ignored: never = 1;\n"
+          }
+        ],
+        "cwd": ".",
+        "invocation": {
+          "kind": "project",
+          "configPath": "tsconfig.json"
+        }
+      },
+      "reference": {
+        "kind": "zero",
+        "evidence": "已核实固定 TypeScript 7.1.0-beta 对此项目返回零诊断。"
+      }
+    },
+    {
+      "id": "calibration/unknown-option.ts",
+      "input": {
+        "files": [
+          {
+            "path": "tsconfig.json",
+            "text": "{\n  \"compilerOptions\": {\n    \"noEmit\": true,\n    \"unknownOption\": true\n  },\n  \"include\": [\"src/**/*.ts\"]\n}\n"
+          },
+          {
+            "path": "src/main.ts",
+            "text": "export const value: string = 1;\n"
+          }
+        ],
+        "cwd": ".",
+        "invocation": {
+          "kind": "project",
+          "configPath": "tsconfig.json"
+        }
+      },
+      "reference": {
+        "kind": "baseline",
+        "text": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\ntsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'."
+      }
+    },
+    {
+      "id": "calibration/real-cli-override.ts",
+      "input": {
+        "files": [
+          {
+            "path": "project/tsconfig.json",
+            "text": "{\"compilerOptions\": {\"noEmit\": true, \"strict\": true}, \"include\": [\"src/**/*.ts\"]}\n"
+          },
+          {
+            "path": "project/src/main.ts",
+            "text": "export const value: string = JSON.parse(\"null\") as null;\n"
+          }
+        ],
+        "cwd": "project",
+        "invocation": {
+          "kind": "cli",
+          "args": [
+            "--strict",
+            "false"
+          ]
+        }
+      },
+      "reference": {
+        "kind": "zero",
+        "evidence": "已核实固定 TypeScript 7.1.0-beta 对此项目返回零诊断。"
+      }
+    },
+    {
+      "id": "calibration/extends-include-symlink-package.ts",
+      "input": {
+        "files": [
+          {
+            "path": "project/tsconfig.json",
+            "text": "{\"extends\":\"./base.json\",\"include\":[\"src/**/*.ts\"]}\n"
+          },
+          {
+            "path": "project/base.json",
+            "text": "{\"compilerOptions\":{\"noEmit\":true,\"strict\":true,\"module\":\"nodenext\"}}\n"
+          },
+          {
+            "path": "project/package.json",
+            "text": "{\"type\":\"module\"}\n"
+          },
+          {
+            "path": "project/src/main.ts",
+            "text": "import { value } from \"dep\";\nexport const x: number = value;\n"
+          },
+          {
+            "path": "project/lib/package.json",
+            "text": "{\"name\":\"dep\",\"type\":\"module\",\"exports\":\"./index.d.ts\"}\n"
+          },
+          {
+            "path": "project/lib/index.d.ts",
+            "text": "export declare const value: number;\n"
+          },
+          {
+            "path": "project/outside/bad.ts",
+            "text": "export const bad: never = 1;\n"
+          },
+          {
+            "path": "project/node_modules/dep",
+            "kind": "symlink",
+            "target": "../lib"
+          }
+        ],
+        "cwd": "project",
+        "invocation": {
+          "kind": "project",
+          "configPath": "project/tsconfig.json"
+        }
+      },
+      "reference": {
+        "kind": "zero",
+        "evidence": "已核实固定 TypeScript 7.1.0-beta 对此项目返回零诊断。"
+      }
+    }
+  ]
+}
