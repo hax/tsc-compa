@@ -34,7 +34,7 @@
 由检查器决定。如果测试器先筛成一组文件再调用，就没有测到配置解析和入口选择。
 
 项目文件和调用参数都是用例的原始输入。TypeScript 的[官方命令行测试][ts-cli-tests]有一例在
-`tsconfig.json` 写 `"composite": true`，再从项目目录运行 `tsc --composite false`。测试器保留文件、
+`tsconfig.json` 写 `"composite": true`，再从项目目录运行 `tsgo --composite false`。测试器保留文件、
 工作目录和参数，由检查器读取配置并应用覆盖。官方用例里的 `@` 指令则按官方测试运行器的规则还原，
 不把它们一律当成命令行参数。
 
@@ -47,7 +47,7 @@
 
 CLI 调用配置只处理入口差异，不改写项目设置。例如对配置项目分别用 `tsc -p` 和 `bun check -p`。
 如果用例指定了源文件或要构建项目引用，则保留那个操作。不能把目录里的所有文件自动追加到项目命令：
-`tsc -p` 不接受额外源文件，`bun check -p` 则会按指定文件检查，改变了原项目的入口选择。
+例如，固定版 `tsc` 7.1.0-beta 会拒绝 `-p` 与源文件同传；Bun 1.4.4／1.4.5 则会按指定文件检查，改变入口选择。
 
 **测命令行行为就走 CLI。** TypeScript 7.1 beta 的 `openProjects` 只接收配置路径；
 [`parseCommandLine`][ts-parse-argv] 可以解析参数，但不会加载 `-p` 项目并执行 CLI 的完整规则。
