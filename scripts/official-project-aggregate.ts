@@ -24,6 +24,7 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   const rows = new Map<string, CaseCoverage>();
   const errors: string[] = [];
   let candidate: string | undefined;
+  const verdicts = { pass: 0, fail: 0 };
   for (let index = 1; index <= shards; index++) {
     const expected = cases.filter((_, i) => i % shards === index - 1).map(({ id }) => id);
     const dir = join(root, `official-project-${index}`);
@@ -46,13 +47,17 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
       const shardRows = details.map((row, i) => {
         if (!isObject(row) || row.id !== expected[i]) throw new Error("Missing, duplicate or reordered instance ID");
         const coverage = rowCoverage(row.coverage);
-        if (coverage.result === "compared" && (!isObject(row.comparison) || !["pass", "fail"].includes(String(row.comparison.compatibility))))
-          throw new Error("Compared case lacks a compatibility verdict");
-        return [expected[i]!, coverage] as const;
+        const comparison = isObject(row.comparison) ? row.comparison.compatibility : null;
+        if (coverage.result === "compared" && comparison !== "pass" && comparison !== "fail") throw new Error("Compared case lacks a compatibility verdict");
+        const verdict = coverage.result === "compared" ? comparison as "pass" | "fail" : coverage.result === "uncovered" ? null : "fail";
+        return [expected[i]!, coverage, verdict] as const;
       });
       countCoverage(shardRows.map(([, row]) => row), null);
       candidate = key;
-      for (const [id, row] of shardRows) rows.set(id, row);
+      for (const [id, row, verdict] of shardRows) {
+        rows.set(id, row);
+        if (verdict !== null) verdicts[verdict]++;
+      }
     } catch (error) {
       errors.push(`分片 ${index}：${error instanceof Error ? error.message : String(error)}`);
     }
@@ -63,7 +68,7 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   // Even a flawless compiler/conformance run is not the complete TS type-check suite.
   const coverage = countCoverage(records.map((row) => row.coverage), null);
   coverage.enumeratedCategories = inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances }));
-  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, errors, records };
+  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors, records };
 }
 
 function main(args: string[]) {
@@ -74,6 +79,7 @@ function main(args: string[]) {
   const { coverage, errors } = summary;
   const lines = ["# TypeScript 官方项目评测", "", `**${coverageHeadline(coverage)}**`, "",
     `按官方清单核对 ${summary.matchedIds}/${coverage.records} 个可执行实例；官方预先排除 ${summary.summary.runnerSkippedSources} 个源用例，另有 ${summary.summary.executionGatedInstances} 个配置由运行器选项限制排除。`, "",
+    `兼容通过 ${summary.verdicts.pass}，失败 ${summary.verdicts.fail}（含候选崩溃、超时和配置拒绝）。`, "",
     ...Object.entries(coverage.byStage).map(([stage, n]) => `- ${uncoveredStageLabels[stage as keyof typeof uncoveredStageLabels]}：${n}`),
     ...(errors.length ? ["", "## 分片问题", ...errors.map((e) => `- ${e.replaceAll("\n", " ")}`)] : []), ""];
   const markdown = lines.join("\n");
