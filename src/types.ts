@@ -3,6 +3,8 @@
 // 设计约束：本仓库不绑定任何实现。适配器可以把实现包成进程内的 API、
 // 每案起一次的 CLI，或者下面协议定义的批量进程（推荐）。
 
+import type { ProjectInput } from "./project-input.ts";
+
 export type Severity = "error" | "warning";
 
 export interface DiagnosticPosition { line: number; col: number }
@@ -201,5 +203,6 @@ export interface Adapter {
   readonly fixedOptions?: CompilerOptions;
   init?(): Promise<void>;
   check(input: CaseInput): Promise<CaseOutcome>;
+  checkProject?(id: string, input: ProjectInput): Promise<CaseOutcome>;
   close?(): Promise<void>;
 }

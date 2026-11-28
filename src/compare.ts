@@ -375,10 +375,10 @@ export function formatSummary(m: Metrics): string {
   const t = m.totals;
   const pct = (x: number | null): string => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
   const lines = [
-    `tsc-compa ${m.meta.suite} — 用例 ${t.cases}：完成 ${t.ran}，跳过 ${t.skipped}`,
+    `tsc-compa ${m.meta.suite} — ${t.cases} 条记录：已比较 ${t.ran}，未比较 ${t.skipped}`,
     `兼容：${m.comparison.compatibility.pass} 通过 / ${m.comparison.compatibility.fail} 失败 / ${m.comparison.compatibility.unknown} 无法确认；` +
       `严格一致：${m.comparison.strict.pass} 通过 / ${m.comparison.strict.fail} 失败 / ${m.comparison.strict.unknown} 无法确认`,
-    `假阳性 ${t.fpCases} 用例 / ${t.fpTotal} 条；覆盖 ${t.hitTotal}/${t.expectTotal} = ${pct(t.coverage)}；漏报 ${t.missTotal}；错锚 ${t.misanchorCases} 用例 / ${t.misanchorTotal} 条（不计入 fp/miss）`,
+    `假阳性 ${t.fpCases} 用例 / ${t.fpTotal} 条；诊断命中 ${t.hitTotal}/${t.expectTotal} = ${pct(t.coverage)}；漏报 ${t.missTotal}；错锚 ${t.misanchorCases} 用例 / ${t.misanchorTotal} 条（不计入 fp/miss）`,
   ];
   if (m.meta.coverage !== undefined) lines.unshift(coverageHeadline(m.meta.coverage));
   if (m.byCode.fp.length > 0) lines.push(`top fp：${m.byCode.fp.map(([c, n]) => `${c}×${n}`).join(" ")}`);
@@ -390,7 +390,7 @@ export function formatSummary(m: Metrics): string {
       `分类 ${tag}：跑 ${cls.ran}，假阳性 ${cls.fpCases} 例 / ${cls.fpTotal} 条，覆盖 ${pct(cls.coverage)}，错锚 ${cls.misanchorTotal} 条`,
     );
   }
-  if (m.skips.length > 0) lines.push(`skip：${m.skips.map(([r, n]) => `${r}×${n}`).join("、")}`);
+  if (m.skips.length > 0) lines.push(`未比较原因：${m.skips.map(([r, n]) => `${r}×${n}`).join("、")}`);
   if (m.optionCoverage !== undefined) {
     const { compared, rejected, byCategory } = m.optionCoverage;
     lines.push(`选项口径：实际比较 ${compared} 项；选项拒绝 ${rejected} 项（属于跳过，不进入比较分母）` +
