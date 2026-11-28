@@ -621,6 +621,8 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
 
   // files 模式用官方 Program 的 rootFiles 列表，不把文件或目录追加进 args。
   // args 只承载编译选项；rootFiles 必须是非空、精确的文件路径。
+  // project 调用只带原始 configPath；官方 overlay 已在上方按语义/记账分开，
+  // 不能借 args 传给 config 检查器，否则改变了原始调用优先级。
   const invocation = embeddedConfig !== null
     ? { kind: "project" as const, configPath: embeddedConfig.path }
     : { kind: "files" as const, files: rootFiles, args: encoded.args };

@@ -75,6 +75,24 @@ test("嵌入 tsconfig 单独保留时走 project 调用，不注入默认编译�
   expect(result.runner.normalizedHarnessOptions.applyBeforeProgram).toBe(true);
 });
 
+test("嵌入 tsconfig 与纯 harness 记账项保留 project 调用，不伪造成 CLI 参数", () => {
+  const text = [
+    "// @baselineFile: baseline.txt",
+    "// @noTypesAndSymbols: true",
+    "// @filename: tsconfig.json",
+    "{\"compilerOptions\":{\"strict\":true}}",
+    "// @filename: index.ts",
+    "export const value = 1;",
+  ].join("\n");
+  const result = restoreOfficialCompilerCase({ sourceId: "compiler/bookkeeping.ts", text });
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.project.invocation).toEqual({ kind: "project", configPath: ".src/tsconfig.json" });
+  expect(result.runner.overlayEncoding).toBe("none");
+  expect(result.runner.normalizedHarnessOptions.overridesEmbeddedConfig).toBe(false);
+  expect(result.runner.overlayOptions.map((option) => option.name)).toContain("baselinefile");
+});
+
 test("JSON 辅助文件保留在 files 中，但不出现在直接 rootFiles", () => {
   const text = [
     "// @filename: package.json",
