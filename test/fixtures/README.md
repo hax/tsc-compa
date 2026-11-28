@@ -15,5 +15,11 @@
 同样取自该提交的 `compiler/nodeNextPackageSelfNameWithOutDirDeclDirComposite.ts`，
 覆盖原始 `tsconfig.json`、`package.json` 和 `index.ts` 的 project 输入形态。
 
+[`official-cli-composite.json`](official-cli-composite.json) 是固定提交
+`tsc/internal/execute/tsctests/tsc_test.go::TestTscComposite` 中「when setting composite false on
+command line」一例的显式转录，供 [`official-cli-fixture.test.ts`](../official-cli-fixture.test.ts)
+校准真实 CLI 调用。它记录原始用例字段、`cwd`、argv、官方基线的单条诊断与摘要；它是单例校准，
+不是官方 CLI 全套清单，也不代表尚不存在的运行器枚举接口。
+
 新增或修改样本时注明读取它的测试及要覆盖的行为，只保留测试所需的内容。
 上游测试集、临时输出和完整运行报告不放在这里。
