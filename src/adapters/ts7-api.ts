@@ -20,7 +20,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
+import type { ProjectInput } from "../project-input.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, RelatedDiagnostic } from "../types.ts";
+import { isProjectApi, ProjectAsyncAdapter } from "./project-async.ts";
 
 export interface ApiDiagnosticPosition {
   line: number;
@@ -351,6 +353,7 @@ export class Ts7ApiAdapter implements Adapter {
   private closed = false;
   private closePromise: Promise<void> | null = null;
   private ownedApi = false;
+  private projectAdapter: ProjectAsyncAdapter | null = null;
 
   constructor(options: Ts7ApiAdapterOptions = {}) {
     this.name = options.name ?? "ts7-api";
@@ -405,6 +408,31 @@ export class Ts7ApiAdapter implements Adapter {
     } finally {
       this.initPromise = null;
     }
+  }
+
+  /**
+   * Project-input entry used by the official harness runner. It shares this
+   * adapter's API session but creates and disposes a fresh snapshot per case.
+   * TSRS inherits the same method through its Ts7ApiAdapter instance.
+   */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    if (this.projectAdapter === null) {
+      this.projectAdapter = new ProjectAsyncAdapter({
+        name: this.name,
+        apiFactory: async () => {
+          const api = await this.ensureApi();
+          if (!isProjectApi(api)) throw new Error("TS7 API 客户端没有 createSnapshot；请使用 pinned async API");
+          return api;
+        },
+        // The shared adapter owns and closes the API session.
+        manageApi: false,
+        ownApi: false,
+        formatter: (diagnostics, host) => (this.formatter ?? fallbackFormatDiagnostics)(diagnostics, host),
+        timeoutMs: this.timeoutMs,
+        tempPrefix: this.name === "tsrs-async" ? "tsc-compa-tsrs-project-" : "tsc-compa-ts7-project-",
+      });
+    }
+    return this.projectAdapter.checkProject(id, input);
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {
@@ -588,6 +616,9 @@ export class Ts7ApiAdapter implements Adapter {
 
   private async closeWorker(): Promise<void> {
     this.closed = true;
+    if (this.projectAdapter !== null) {
+      try { await this.projectAdapter.close(); } catch { /* preserve shared-session close */ }
+    }
     const api = this.api;
     if (api === null) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
