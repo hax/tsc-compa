@@ -48,7 +48,12 @@ const sharedOptions: CompilerOptions = [
 // Sort a copy so diagnostic order and wording do not matter, but repetitions do.
 const canonical = (points: Point[]): string => JSON.stringify(points.map((p) => JSON.stringify(p)).sort());
 export function fingerprint(diagnostics: Diagnostic[]): Point[] {
-  return diagnostics.map((d): Point => [d.file, d.line + 1, d.col + 1, d.severity, d.code]);
+  return diagnostics.map((d): Point => {
+    if (d.file === undefined || d.line === undefined || d.col === undefined || d.severity === undefined) {
+      throw new Error(`TS${d.code} has no positioned error/warning fingerprint`);
+    }
+    return [d.file, d.line + 1, d.col + 1, d.severity, d.code];
+  });
 }
 
 type Unavailable = { status: "unsupported" | "execution-error"; reason: string };
@@ -72,7 +77,7 @@ export function probeEvidence(outcome: CaseOutcome, files: string[], adapter: Pr
   if (lines.some((line) => UNPOSITIONED_DIAGNOSTIC.test(line))) {
     return { ...base, status: "execution-error", reason: "适配器未处理无文件位置的诊断" };
   }
-  if (outcome.diagnostics.some((d) => !files.includes(d.file)) || lines.some((line) => {
+  if (outcome.diagnostics.some((d) => d.file === undefined || d.line === undefined || d.col === undefined || d.severity === undefined || !files.includes(d.file)) || lines.some((line) => {
     const file = PLAIN_DIAGNOSTIC.exec(line)?.[1]?.replaceAll("\\", "/");
     return file !== undefined && !files.some((path) => file === path || file.endsWith(`/${path}`));
   })) {

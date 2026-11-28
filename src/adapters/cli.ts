@@ -3,6 +3,7 @@
 // v0 用它驱动输出 JSON 诊断数组的检查器 CLI（固定参数 `--json`）。这种方式每案
 // 付一次进程启动成本，只适合做冒烟与协议验证；正式批量口径见 adapters/batch.ts。
 
+import { formatDiagnosticHeader } from "../diagnostic.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,7 @@ import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic } fro
 
 /** 已解析诊断的摘要流；空数组给出明确空串。 */
 export function renderDiagnostics(diagnostics: Diagnostic[]): string {
-  return diagnostics.map((d) => d.fullText ?? `${d.file}(${d.line + 1},${d.col + 1}): ${d.severity} TS${d.code}: ${d.message ?? ""}`).join("\n");
+  return diagnostics.map((d) => d.fullText ?? formatDiagnosticHeader(d)).join("\n");
 }
 
 /** `--json` 诊断数组里单条诊断的形状。 */

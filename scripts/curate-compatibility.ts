@@ -45,7 +45,7 @@ export function lockedArtifacts(root: string, lock: ArtifactLock) {
 type Artifacts = ReturnType<typeof lockedArtifacts>;
 
 export type CaseKey = { source: string; configuration: string | null };
-type Point = [file: string, line: number, column: number, severity: string, code: number];
+type Point = [file: string | null, line: number | null, column: number | null, severity: string | null, code: number];
 export type Observation = {
   status: "pass" | "mismatch" | "unknown";
   reference: Point[];
@@ -76,7 +76,7 @@ type Request = { candidate: string; candidateVersion: string; suite: string; sou
 type Totals = { ran: number; skipped: number; hits: number; expected: number; fp: number; missed: number; misanchor: number;
   compatibility: { pass: number; fail: number; unknown: number } };
 
-const points = (ds: Diagnostic[]): Point[] => ds.map((d): Point => [d.file, d.line + 1, d.col + 1, d.severity, d.code])
+const points = (ds: Diagnostic[]): Point[] => ds.map((d): Point => [d.file ?? null, d.line === undefined ? null : d.line + 1, d.col === undefined ? null : d.col + 1, d.severity ?? (d.category === 2 ? "suggestion" : d.category === 3 ? "message" : null), d.code])
   .sort((a, b) => order(json(a), json(b)));
 const codes = (ns: number[]): number[] => [...new Set(ns)].sort((a, b) => a - b);
 const keyOf = (k: CaseKey) => json([k.source, k.configuration]);

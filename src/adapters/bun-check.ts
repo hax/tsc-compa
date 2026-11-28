@@ -13,6 +13,7 @@
 // 该适配器只接受显式二进制（`bun-check:<bin>` 或 `BUN_CHECK_BIN`），避免把
 // 当前 runner 的 Bun 版本误当成被评估的候选。
 
+import { formatDiagnosticHeader } from "../diagnostic.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -183,7 +184,7 @@ export function planBunCheck(input: CaseInput, extraArgs: string[] = []): BunChe
 }
 
 function renderedOf(diagnostics: Diagnostic[]): string {
-  return diagnostics.map((d) => d.fullText ?? `${d.file}(${d.line + 1},${d.col + 1}): ${d.severity} TS${d.code}: ${d.message ?? ""}`).join("\n");
+  return diagnostics.map((d) => d.fullText ?? formatDiagnosticHeader(d)).join("\n");
 }
 
 function checkMsOf(text: string): number | undefined {
@@ -273,7 +274,7 @@ export class BunCheckAdapter implements Adapter {
       // 同一个流内的重复诊断是真实重复，保留；只有跨流重复按多重集抵消。
       const merged = mergeDiagnostics(tmp, stdout, stderr);
       const known = new Set(input.files.map((f) => f.path));
-      const diagnostics = merged.filter((d) => known.has(d.file));
+      const diagnostics = merged.filter((d) => d.file !== undefined && known.has(d.file));
 
       // 只有「可证明的选项/配置不受支持」才 skip。
       const config = CONFIG_ERROR.exec(text);

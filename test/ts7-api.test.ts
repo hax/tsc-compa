@@ -734,7 +734,7 @@ describe("Ts7ApiAdapter（真实 TS7 async API）", () => {
           "both.ts(1,14): error TS4094: Property 'bar' of exported anonymous class type may not be private or protected.",
         ].join("\n"),
       );
-      expect([...both.diagnostics].sort((a, b) => a.line - b.line || a.col - b.col).map((d) => d.code))
+      expect([...both.diagnostics].sort((a, b) => a.line! - b.line! || a.col! - b.col!).map((d) => d.code))
         .toEqual([4094, 2322]);
 
       const noEmit = await adapter.check(input([
