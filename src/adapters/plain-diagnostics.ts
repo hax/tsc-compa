@@ -163,13 +163,13 @@ export function caseRelativePath(root: string, file: string): string | undefined
 export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOptions: string | PlainDiagnosticsOptions = {}, maybeOptions: PlainDiagnosticsOptions = {}): ParsedPlainDiagnostics {
   const text = typeof textOrOptions === "string" ? textOrOptions : cwdOrText;
   const options = typeof textOrOptions === "string" ? maybeOptions : textOrOptions;
-  const cwd = options.cwd ?? root;
+  const cwd = typeof textOrOptions === "string" ? cwdOrText : options.cwd ?? root;
   const diagnostics: LocatedDiagnostic[] = [];
   const project: Diagnostic[] = [];
   const blocks: string[] = [];
   const unpositioned: UnpositionedDiagnostic[] = [];
   const unknownLines: string[] = [];
-  let current: { diagnostic: LocatedDiagnostic; lines: string[] } | null = null;
+  let current: { diagnostic: Diagnostic; lines: string[]; positioned: boolean } | null = null;
   let headerLines = 0;
   let outsideHeaders = 0;
   let syntaxError = false;
@@ -178,7 +178,7 @@ export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOpt
     if (current === null) return;
     const fullText = current.lines.join("\n");
     current.diagnostic.fullText = fullText;
-    diagnostics.push(current.diagnostic);
+    if (current.positioned) diagnostics.push(current.diagnostic as LocatedDiagnostic);
     project.push(current.diagnostic);
     blocks.push(fullText);
     current = null;
@@ -211,7 +211,7 @@ export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOpt
         raw: { line, file: match[1], lineNumber, colNumber, code, severity: match[4], text: message },
       };
       const firstLine = `${rel}(${lineNumber},${colNumber}): ${match[4]} TS${match[5]}:${message === undefined ? "" : ` ${message}`}`;
-      current = { diagnostic, lines: [firstLine] };
+      current = { diagnostic, lines: [firstLine], positioned: true };
       continue;
     }
     const bare = UNPOSITIONED_DIAGNOSTIC.exec(line);
@@ -229,7 +229,7 @@ export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOpt
           ...(message !== undefined && { message }),
           raw: { line, code, severity, text: message },
         };
-        project.push(diagnostic);
+        current = { diagnostic, lines: [line], positioned: false };
       }
       continue;
     }
