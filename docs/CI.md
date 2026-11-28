@@ -31,8 +31,8 @@ bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibra
 triple-slash `reference path="/.lib/..."` 重写为项目内 `.lib/...`，并逐案记录挂载与重写。
 固定库缺失、目标不在该目录，或还有其他形式的 `/.lib` 绝对路径时，实例记为未覆盖，
 不把测试器缺文件导致的 TS6053 当成候选缺文件。
-以 CI 工件 `/tmp/tsc-harness-ci-fixed-details.SUDgQk` 的 184 个 `/.lib` 实例复核，本实现可在
-固定 `testdata/tests/lib` 存在时全部还原；按原配置抽查 20 例执行后均不再出现 TS6053
+以 2026-11-29 的首批固定 CI 工件中 184 个含 `/.lib` 的实例复核，本实现可在固定
+`testdata/tests/lib` 存在时全部还原；按原配置抽查 20 例执行后均不再出现 TS6053
 （10 例无诊断，10 例保留其他源码诊断）。这不代表其余差异已消失，也不替代远端重跑，
 仍以 Actions 产物为准。
 
