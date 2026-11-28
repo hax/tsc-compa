@@ -81,7 +81,10 @@ CLI 参数按以下顺序构造，支持的用例选项追加在最后：
 
 适配器还可以在调用实现时添加自己的默认参数或输出格式参数。
 同一选项重复出现时，应遵循目标 CLI 的解析规则；用例选项追加在最后，
-可能覆盖先追加的同名参数，包括 `--base-arg`。
+可能覆盖先追加的同名参数，包括 `--base-arg`。`aligned` 下用例选项也会追加到
+`CaseInput.args` 末尾，因此按 last-wins 解析后的最终 `args` 对用例选项的取值
+应与 `CaseInput.options` 一致；`CaseInput.options` 是同一请求的结构化视图，
+不是与 `args` 并列的另一层覆盖。
 
 `CaseInput.options` 是结构化选项列表；`CaseInput.args` 是供 CLI 使用的参数列表。
 前者不包含所有基础参数，后者也不包含待写入的源文件路径。
@@ -454,7 +457,19 @@ npm 发布的平台原生程序。该目录的 `bun.lock` 固定 SDK 和各平�
 重复声明须与会话一致。没有声明则保持旧协议行为。请求沿用 `options` 数组和
 `args` 字符串数组；检查器要让这些设置仅影响本次请求。`args` 使用 `--name value`
 形式；布尔选项可单独传 `--name`，也可显式传 `true` 或 `false`。接收方应按参数顺序
-应用覆盖，并拒绝 `options` 与最终 `args` 对同一选项给出不同值的请求。
+应用覆盖。`aligned` 下客户端已把用例选项追加到 `args` 末尾，按 last-wins
+解析得到的最终 `args` 应与 `options` 对同一选项一致；检查器应拒绝两者不一致的
+请求（例如外部客户端没有追加用例选项），只对同一层内自相矛盾的值（如 `options`
+数组里同名异值，或 `args` 中无法解释的参数）按无效请求处理。
+
+例如 `aligned` 请求中，基础参数先给 `target=es2026`，用例选项最后追加 `target=es2015`：
+
+```jsonl
+{"protocol":1,"type":"check","id":"case-1","files":[{"path":"a.ts","text":"var x = 1;\n"}],"options":[{"name":"target","value":"es2015"}],"args":["--noEmit","--target","es2026","--target","es2015"]}
+```
+
+按 last-wins，最终 `target` 是 `es2015`，与 `options` 一致；基础参数中出现过
+`es2026` 本身不构成冲突，检查器不应因此拒绝该请求。
 
 不支持的选项或值用 `skip` 或 `error` 返回，并给出拒绝原因。不支持选项的错误码为
 `unsupportedOption` 或 `unsupported-option`；不支持取值的错误码为 `unsupportedValue`、
