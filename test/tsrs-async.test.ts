@@ -5,9 +5,45 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { REPO_ROOT } from "../src/baselines.ts";
 import { sha256 } from "../src/provenance.ts";
+import { createTsrsAsyncAdapter } from "../src/adapters/tsrs-async.ts";
+import type { ProjectInput } from "../src/project-input.ts";
 
 // 在候选冒烟任务中显式安装固定 SDK；常规单元测试不下载候选。
-test.skipIf(process.env.TSC_COMPA_TEST_TSRS_ASYNC !== "1")("tsrs-async：独立后端、结构化诊断与报告来源", () => {
+const installed = process.env.TSC_COMPA_TEST_TSRS_ASYNC === "1";
+
+const calibrationProject = (): ProjectInput => ({
+  cwd: ".",
+  invocation: { kind: "project", configPath: "tsconfig.json" },
+  files: [
+    { path: "tsconfig.json", text: JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src/**/*.ts"] }) },
+    { path: "src/main.ts", text: "export const value: string = JSON.parse(\"null\") as null;\n" },
+  ],
+});
+
+test.skipIf(!installed)("tsrs-async：项目 VFS 使用固定 SDK 自带声明库，而非参考 TS7 安装", async () => {
+  const adapter = await createTsrsAsyncAdapter();
+  try {
+    const backend = adapter.toolIdentity!.path;
+    const sdkLibraryDir = realpathSync(backend.slice(0, backend.lastIndexOf(sep)));
+    expect(backend).toMatch(/[/\\]@tsrs[/\\]/);
+    expect(sdkLibraryDir).toMatch(/[/\\]@tsrs[/\\]/);
+    expect(readFileSync(join(sdkLibraryDir, "lib.es5.d.ts"), "utf8")).toContain("interface Array<T>");
+
+    const outcome = await adapter.checkProject!("calibration/strict-omitted.ts", calibrationProject());
+    expect(outcome).toMatchObject({
+      status: "ok",
+      executed: true,
+      diagnostics: [{ file: "src/main.ts", line: 0, col: 13, code: 2322, width: 5 }],
+      fullText: "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'.",
+    });
+    expect(outcome.diagnostics.map(({ code }) => code)).not.toContain(2318);
+    expect(outcome.diagnostics.map(({ code }) => code)).not.toContain(2304);
+  } finally {
+    await adapter.close?.();
+  }
+}, 30_000);
+
+test.skipIf(!installed)("tsrs-async：独立后端、结构化诊断与报告来源", () => {
   const root = mkdtempSync(join(tmpdir(), "tsc-compa-tsrs-async-test-"));
   try {
     const corpus = join(root, "cases");
