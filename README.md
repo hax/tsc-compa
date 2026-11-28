@@ -29,7 +29,8 @@
 - 2026-11-27 用 Bun 1.4.4 复跑的[本地 TS7 API 自比](docs/STATUS.md#41-内置适配器)严格通过 28/28。纯文本 CLI 缺少必要字段时仍是「无法确认」。
 
 设计思路与报告解读见 [docs/DESIGN.md](docs/DESIGN.md)；
-参数、字段和适配器协议见 [docs/REFERENCE.md](docs/REFERENCE.md)；
+用例还原、检查器调用与全量验收见 [测试器设计](docs/HARNESS.md)；
+当前参数、字段和适配器协议见 [docs/REFERENCE.md](docs/REFERENCE.md)；
 能力、已知限制与待办见 [docs/STATUS.md](docs/STATUS.md)；
 历史演进与认识修正见 [docs/HISTORY.md](docs/HISTORY.md)；
 自比与跨版本结果（包括不同 tsc 版本的默认选项漂移）见 [docs/RESULTS.md](docs/RESULTS.md)；
