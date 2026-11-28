@@ -111,6 +111,7 @@ describe("official compileFilesWithHost diagnostic collection", () => {
       extendedCompilerOptions: { lines: [287, 307] },
     });
     expect(OFFICIAL_HARNESS_ADAPTER_ADVICE).toEqual({
+      minimumWiring: "assessOfficialCompilerConditions before ProjectInput; uncovered on unsupported",
       directProgramOptionsField: "programOptions",
       cliProjectionOfProgramOptions: "forbidden",
       diagnosticPolicy: "official-program",

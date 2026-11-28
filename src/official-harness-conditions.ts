@@ -255,7 +255,11 @@ export function officialDiagnosticCollectionPlan(options: {
 }
 
 /**
- * 建议主代理显式接线的入口，不在本模块中改动现有适配器：
+ * 当前最小接线：official-project-suite 在生成 ProjectInput 前按默认
+ * files-cli destination 评估；不可送达时直接返回 ProjectRestoration.status =
+ * "uncovered"。direct-program 和 successor 的接线只换 destination，判定语义不变。
+ *
+ * 后续完整接入点（不在本切片改动）：
  * 1. ProjectInput 增加 direct-program compilerOptions/programOptions 字段；
  *    files 调用的 API 路径把它传给 createSnapshot.createPrograms.compilerOptions。
  *    CLI 路径绝不把该字段编码成 argv。
@@ -265,6 +269,7 @@ export function officialDiagnosticCollectionPlan(options: {
  *    必须记为输入未还原，不能执行候选并记配置拒绝。
  */
 export const OFFICIAL_HARNESS_ADAPTER_ADVICE = {
+  minimumWiring: "assessOfficialCompilerConditions before ProjectInput; uncovered on unsupported",
   directProgramOptionsField: "programOptions",
   cliProjectionOfProgramOptions: "forbidden",
   diagnosticPolicy: "official-program",

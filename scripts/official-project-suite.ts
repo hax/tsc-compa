@@ -8,6 +8,7 @@ import type { RunMeta } from "../src/compare.ts";
 import { decodeCaseText } from "../src/discover.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
+import { assessOfficialCompilerConditions } from "../src/official-harness-conditions.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyTool, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
@@ -59,6 +60,12 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
       const corpus = join(checkout, "tsc/testdata/tests/cases");
       const raw = decodeCaseText(readFileSync(localPath(corpus, entry.source)));
       if (sha256(raw) !== entry.sourceSha256) return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
+      // The compiler runner applies TestConfiguration in-process after its fixed
+      // defaults. Options such as suppressOutputPathCheck have no equivalent
+      // real-CLI argv; encoding them as argv makes the fixed tsc reject the
+      // input with TS5023 and misclassifies the harness as a candidate failure.
+      const conditions = assessOfficialCompilerConditions(entry.configuration.settings);
+      if (conditions.status !== "ok") return { status: "uncovered", reason: conditions.reason! };
       const lib = officialTestLibDirOf(checkout);
       const libDir = "path" in lib ? lib.path : undefined;
       const result = restoreOfficialCompilerCase({ sourceId: entry.source, text: raw,
