@@ -1,0 +1,81 @@
+import { compareCase, skipRecord, type CaseRecord } from "./compare.ts";
+import type { CaseCoverage, UncoveredStage } from "./coverage.ts";
+import { sha256 } from "./provenance.ts";
+import type { ProjectInput } from "./project-input.ts";
+import { isConfigurationRejection } from "./configuration-diagnostics.ts";
+import type { CaseOutcome } from "./types.ts";
+
+export type ProjectRestoration = { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string };
+export type ProjectReference = Pick<CaseOutcome, "diagnostics" | "fullText" | "exitCode" | "rawOutput" | "disposition">;
+export type ReferenceEvidence = { status: "ok"; outcome: ProjectReference } | { status: "uncovered"; reason: string };
+export type ProjectChecker = (id: string, input: ProjectInput) => Promise<CaseOutcome>;
+
+export interface ProjectCaseRecord extends CaseRecord {
+  coverage: CaseCoverage;
+  processFailure?: CaseOutcome["processFailure"];
+  inputEvidence?: {
+    sha256: string;
+    cwd: string;
+    invocation: ProjectInput["invocation"];
+    files: readonly ({ path: string; sha256: string } | { path: string; target: string })[];
+  };
+}
+
+function uncovered(id: string, stage: UncoveredStage, reason: string, restored = false, executed = false): ProjectCaseRecord {
+  return { ...skipRecord(id, reason), coverage: { result: "uncovered", stage, reason, restored, executed } };
+}
+
+/** Run a restored case even when its reference is missing, and keep both kinds of evidence. */
+export async function runProjectCase(
+  id: string,
+  restoration: ProjectRestoration,
+  reference: ReferenceEvidence,
+  check: ProjectChecker | undefined,
+  equivalentCodes?: readonly (readonly number[])[],
+): Promise<ProjectCaseRecord> {
+  if (restoration.status !== "ok") return uncovered(id, "input", restoration.reason);
+  const { input } = restoration;
+  const inputEvidence = { sha256: sha256(JSON.stringify(input)), cwd: input.cwd, invocation: input.invocation,
+    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }) };
+  if (check === undefined) return { ...uncovered(id, "invocation", "该适配器没有能保留此项目调用的入口", true), inputEvidence };
+  let outcome: CaseOutcome;
+  try {
+    outcome = await check(id, restoration.input);
+  } catch (error) {
+    return { ...uncovered(id, "invocation", `适配器未返回可核实的结果：${error instanceof Error ? error.message : String(error)}`, true), inputEvidence };
+  }
+  if (outcome.id !== id) return { ...uncovered(id, "diagnostics", `适配器返回了其他用例：${outcome.id}`, true, outcome.executed === true), inputEvidence };
+  const expected = reference.status === "ok" ? reference.outcome : undefined;
+  const executed = outcome.executed ?? outcome.status !== "skip";
+  const evidence = {
+    inputEvidence,
+    expected: expected?.diagnostics ?? [], actual: outcome.diagnostics,
+    expectedOutput: expected?.fullText ?? null, actualOutput: outcome.fullText ?? null,
+    expectedExitCode: expected?.exitCode ?? null, actualExitCode: outcome.exitCode ?? null,
+    expectedRawOutput: expected?.rawOutput, actualRawOutput: outcome.rawOutput,
+    processFailure: outcome.processFailure,
+  };
+  const unavailable = (stage: UncoveredStage, reason: string): ProjectCaseRecord =>
+    ({ ...uncovered(id, stage, reason, true, executed), ...evidence });
+  const candidateResult = (result: "crash" | "timeout" | "configuration-rejected", reason: string): ProjectCaseRecord =>
+    ({ ...skipRecord(id, reason), ...evidence, coverage: { result, restored: true, executed: true } });
+  const reason = [outcome.skipReason, outcome.message].filter(Boolean).join("：") ||
+    (outcome.status === "crash" ? "检查器崩溃" : outcome.status === "timeout" ? "检查器超时" : "检查器未给出可核实的结果");
+  if (!executed) return unavailable("invocation", reason);
+  if (outcome.status === "crash" || outcome.status === "timeout") {
+    return candidateResult(outcome.status, reason);
+  }
+  if (outcome.status !== "ok") return unavailable("diagnostics", reason);
+  if (reference.status !== "ok") return unavailable("reference", reference.reason);
+  if (outcome.disposition === "configuration-rejected" && outcome.diagnostics.length > 0 &&
+      reference.outcome.disposition !== "configuration-rejected" &&
+      !reference.outcome.diagnostics.some(isConfigurationRejection)) {
+    return candidateResult("configuration-rejected", `${outcome.skipReason ?? "检查器拒绝了配置"}${outcome.message ? `：${outcome.message}` : ""}`);
+  }
+  const record = compareCase(id, reference.outcome.diagnostics, outcome.diagnostics, [], {
+    equivalentCodes, expectedOutput: reference.outcome.fullText, actualOutput: outcome.fullText,
+    expectedExitCode: reference.outcome.exitCode, actualExitCode: outcome.exitCode,
+  });
+  if (record.comparison?.compatibility === "unknown") return unavailable("diagnostics", "诊断缺少判定兼容性所需的字段");
+  return { ...record, ...evidence, coverage: { result: "compared", restored: true, executed: true } };
+}
