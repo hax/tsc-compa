@@ -1,0 +1,211 @@
+package testrunner
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/repo"
+	"github.com/microsoft/TypeScript/tsc/internal/testutil/harnessutil"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+)
+
+const probeRunnerCommit = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"
+
+type probeConfig struct {
+	Name             string            `json:"name"`
+	ConfiguredName   string            `json:"configuredName"`
+	Options          map[string]string `json:"options"`
+	OptionsCanonical map[string]string `json:"optionsCanonical"`
+	SkipStatic       string            `json:"skipStatic,omitempty"`
+	SkipStaticCode   string            `json:"skipStaticCode,omitempty"`
+}
+
+type probeCase struct {
+	Suite          string        `json:"suite"`
+	Source         string        `json:"source"`
+	Basename       string        `json:"basename"`
+	SourceSha256   string        `json:"sourceSha256"`
+	RunnerStatus   string        `json:"runnerStatus"`
+	RunnerSkip     string        `json:"runnerSkip,omitempty"`
+	Configurations []probeConfig `json:"configurations"`
+}
+
+type probeResult struct {
+	RunnerCommit string         `json:"runnerCommit"`
+	Suites       []string       `json:"suites"`
+	CompilerGlob string         `json:"compilerGlob"`
+	Records      []probeCase    `json:"records"`
+	Counts       map[string]int `json:"counts"`
+}
+
+func configuredNameOf(basename string, config *harnessutil.NamedTestConfiguration) string {
+	name := basename
+	if config != nil && config.Name != "" {
+		extname := tspath.GetAnyExtensionFromPath(basename, nil, tspath.CaseSensitive)
+		stem := basename[:len(basename)-len(extname)]
+		name = fmt.Sprintf("%s(%s)%s", stem, config.Name, extname)
+	}
+	return name
+}
+
+func copySettings(settings map[string]string) map[string]string {
+	out := make(map[string]string, len(settings))
+	for key, value := range settings {
+		out[key] = value
+	}
+	return out
+}
+
+func triString(value int) string {
+	if value == 0 {
+		return ""
+	}
+	return fmt.Sprint(value)
+}
+
+func moduleString(value core.ModuleKind) string {
+	if value == 0 {
+		return ""
+	}
+	return value.String()
+}
+
+func moduleResolutionString(value core.ModuleResolutionKind) string {
+	if value == 0 {
+		return ""
+	}
+	return value.String()
+}
+
+func canonicalOptions(options *core.CompilerOptions) map[string]string {
+	if options == nil {
+		return map[string]string{}
+	}
+	out := map[string]string{
+		"target":                       triString(int(options.Target)),
+		"module":                       moduleString(options.Module),
+		"moduleResolution":             moduleResolutionString(options.ModuleResolution),
+		"esModuleInterop":              options.ESModuleInterop.String(),
+		"allowSyntheticDefaultImports": options.AllowSyntheticDefaultImports.String(),
+		"alwaysStrict":                 options.AlwaysStrict.String(),
+	}
+	if options.BaseUrl != "" {
+		out["baseUrl"] = options.BaseUrl.AsString()
+	}
+	return out
+}
+
+func staticSkip(options *core.CompilerOptions) (string, string) {
+	switch options.Module {
+	case core.ModuleKindAMD:
+		return "fatal-unsupported-option", "module=amd"
+	case core.ModuleKindUMD:
+		return "skip-unsupported-option", "module=umd"
+	case core.ModuleKindSystem:
+		return "skip-unsupported-option", "module=system"
+	}
+	if options.OutFile != "" {
+		return "fatal-unsupported-option", "outFile"
+	}
+	switch options.ModuleResolution {
+	case core.ModuleResolutionKindNode10, core.ModuleResolutionKindClassic:
+		return "skip-unsupported-option", "moduleResolution=node10|classic"
+	}
+	if options.ESModuleInterop.IsFalse() {
+		return "skip-unsupported-option", "esModuleInterop=false"
+	}
+	if options.AllowSyntheticDefaultImports.IsFalse() {
+		return "skip-unsupported-option", "allowSyntheticDefaultImports=false"
+	}
+	if options.BaseUrl != "" {
+		return "skip-unsupported-option", "baseUrl"
+	}
+	if options.Target == core.ScriptTargetES5 {
+		return "skip-unsupported-option", "target=es5"
+	}
+	if options.AlwaysStrict.IsFalse() {
+		return "skip-unsupported-option", "alwaysStrict=false"
+	}
+	return "", ""
+}
+
+func TestOfficialInventoryProbe(t *testing.T) {
+	root := filepath.ToSlash(repo.TestDataPath())
+	casesRoot := root + "/tests/cases/"
+	runners := []*CompilerBaselineRunner{
+		NewCompilerBaselineRunner(TestTypeRegression),
+		NewCompilerBaselineRunner(TestTypeConformance),
+	}
+	var records []probeCase
+	for _, runner := range runners {
+		for _, filename := range runner.EnumerateTestFiles() {
+			base := tspath.GetBaseFileName(filename)
+			rel := strings.TrimPrefix(filepath.ToSlash(filename), casesRoot)
+			record := probeCase{Suite: runner.testSuitName, Source: rel, Basename: base, RunnerStatus: "enumerated", Configurations: []probeConfig{}}
+			if slices.Contains(skippedTests, base) {
+				record.RunnerStatus = "skipped-by-runner"
+				record.RunnerSkip = "skippedTests"
+				records = append(records, record)
+				continue
+			}
+			test := getCompilerFileBasedTest(t, filename)
+			sum := sha256.Sum256([]byte(test.content))
+			record.SourceSha256 = hex.EncodeToString(sum[:])
+			configs := test.configurations
+			if len(configs) == 0 {
+				configs = []*harnessutil.NamedTestConfiguration{nil}
+			}
+			payload := makeUnitsFromTest(test.content, test.filename)
+			for _, config := range configs {
+				probe := probeConfig{ConfiguredName: configuredNameOf(base, config), Options: map[string]string{}}
+				if config != nil {
+					probe.Name = config.Name
+					probe.Options = copySettings(config.Config)
+				}
+				// Build the exact compilerTest to reuse official option parsing, defaults, and file units.
+				compilerTest := newCompilerTest(t, base, test.filename, &payload, config)
+				probe.OptionsCanonical = canonicalOptions(compilerTest.options)
+				probe.SkipStatic, probe.SkipStaticCode = staticSkip(compilerTest.options)
+				record.Configurations = append(record.Configurations, probe)
+			}
+			sort.Slice(record.Configurations, func(i, j int) bool {
+				a, b := record.Configurations[i], record.Configurations[j]
+				if a.Name != b.Name {
+					return a.Name < b.Name
+				}
+				return a.ConfiguredName < b.ConfiguredName
+			})
+			records = append(records, record)
+		}
+	}
+	sort.Slice(records, func(i, j int) bool {
+		if records[i].Suite != records[j].Suite {
+			return records[i].Suite < records[j].Suite
+		}
+		return records[i].Source < records[j].Source
+	})
+	out := probeResult{RunnerCommit: probeRunnerCommit, Suites: []string{"compiler", "conformance"}, CompilerGlob: compilerBaselineRegex.String(), Records: records, Counts: map[string]int{}}
+	for _, record := range records {
+		out.Counts[record.RunnerStatus]++
+	}
+	path := os.Getenv("TSC_INVENTORY_PROBE_OUT")
+	if path == "" {
+		t.Fatal("TSC_INVENTORY_PROBE_OUT is required")
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

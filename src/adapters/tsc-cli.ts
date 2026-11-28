@@ -139,6 +139,7 @@ export class TscCliAdapter implements Adapter {
   readonly supportsOptions = true;
   private readonly bin: string;
   private readonly extraArgs: string[];
+  private readonly projectProcessArgs: string[];
   private readonly timeoutMs: number;
 
   constructor(options: TscCliAdapterOptions) {
@@ -148,7 +149,8 @@ export class TscCliAdapter implements Adapter {
     // 因此这里自带解析输出所必需的两个参数：不 emit、pretty false。
     // --extendedDiagnostics 让参考实现自报 Parse/Bind/Check 相位；诊断解析会忽略
     // 这些统计行，性能附录则用它拿 Check 时间（缺失时退 wall 口径）。
-    this.extraArgs = ["--noEmit", "--pretty", "false", "--extendedDiagnostics", ...(options.extraArgs ?? [])];
+    this.projectProcessArgs = [...(options.extraArgs ?? [])];
+    this.extraArgs = ["--noEmit", "--pretty", "false", "--extendedDiagnostics", ...this.projectProcessArgs];
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
@@ -156,7 +158,8 @@ export class TscCliAdapter implements Adapter {
   async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
     return runProjectCli(id, input, {
       invocation: (materialized, input) => ({
-        args: [this.bin, ...this.extraArgs, ...projectInvocationArgv(materialized), ...(input.invocation.kind === "cli" ? [] : ["--pretty", "false"])],
+        args: input.invocation.kind === "cli" ? [this.bin, ...projectInvocationArgv(materialized)]
+          : [this.bin, ...this.projectProcessArgs, ...projectInvocationArgv(materialized), "--pretty", "false"],
         timeoutMs: this.timeoutMs,
         lastNormalExit: 2,
       }),

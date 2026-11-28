@@ -439,7 +439,9 @@ test("retains historical HTML and IDs while accepting the exact legacy catalog",
 }));
 
 test("source Markdown does not affect request identity, but harness code does", () => fixture(({ root }) => {
-  for (const path of ["scripts", "config", ".github", "src"]) cpSync(path, join(root, path), { recursive: true });
+  for (const path of ["scripts", "config", ".github", "src"]) cpSync(path, join(root, path), {
+    recursive: true, filter: (from) => !from.split(/[/\\]/).includes("node_modules"),
+  });
   for (const path of ["package.json", "bun.lock", ".npmrc"]) cpSync(path, join(root, path));
   const original = semanticFingerprint(root);
   for (const path of ["src/README.md", "src/adapters/README.md", "src/adapters/design.MARKDOWN"]) {

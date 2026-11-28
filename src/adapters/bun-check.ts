@@ -289,7 +289,7 @@ export class BunCheckAdapter implements Adapter {
     delete env.FORCE_COLOR;
     return runProjectCli(id, input, {
       invocation: (materialized) => ({
-        args: [this.bin, "check", "--no-script", "--no-pretty", "--all", "--timing", ...projectInvocationArgv(materialized)],
+        args: [this.bin, "check", "--no-script", "--no-pretty", "--all", "--timing", ...this.extraArgs, ...projectInvocationArgv(materialized)],
         env,
         timeoutMs: this.timeoutMs,
         lastNormalExit: 1,

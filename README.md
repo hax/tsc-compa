@@ -15,10 +15,12 @@
 
 ## 当前状态
 
-**官方测试尚未全覆盖。** TS7.1.0-beta 的 `compiler/` 和 `conformance/` 评测计划有
+**官方测试尚未全覆盖。** 先前 TS7.1.0-beta 的 `compiler/` 和 `conformance/` 评测计划有
 14,346 条记录，实际比较 **9,212 条（64.2%）**，**5,134 条未比较**；其中 2,363 条是测试器未能还原输入。
 计划数也不等于官方实际运行的配置总数。见 [CI 分片记录](https://github.com/hax/tsc-compa/actions/runs/45969353606)
 和 [P0：完整覆盖官方测试](https://github.com/hax/tsc-compa/issues/37)。
+新项目入口以官方运行器枚举清单为起点；先覆盖 TS7 的 `compiler` / `conformance`，
+其他官方类别和版本的总数尚未核实。复现命令见[项目级评测](docs/CI.md#项目级评测)。
 
 新版运行器把「是否找到了同一个问题」和「诊断是否完全一致」分开判断：
 

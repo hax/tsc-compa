@@ -16,6 +16,7 @@ export interface ProjectSuite {
   cases: readonly PlannedProjectCase[];
   /** Present only for the official runner's verified, exhaustive instance set. */
   verifiedOfficialIds?: readonly string[];
+  enumeratedCategories?: readonly { name: string; instances: number }[];
 }
 
 async function recover<T>(read: () => T | Promise<T>, label: string): Promise<T | { status: "uncovered"; reason: string }> {
@@ -43,6 +44,7 @@ export async function runProjectSuite(suite: ProjectSuite, check: ProjectChecker
     records.push(await runProjectCase(entry.id, restoration, reference, check, equivalentCodes));
   }
   meta.coverage = countCoverage(records.map(({ coverage }) => coverage), official?.length ?? null);
+  if (suite.enumeratedCategories !== undefined) meta.coverage.enumeratedCategories = suite.enumeratedCategories;
   meta.executionFailures = records.flatMap((record) => record.coverage.result === "crash" || record.coverage.result === "timeout"
     ? [{ id: record.id, side: "candidate", status: record.coverage.result, reason: record.skipReason ?? record.coverage.result }] : []);
   const metrics = summarize(records, meta);

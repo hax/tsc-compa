@@ -5,6 +5,22 @@
 [接入自有检查器](NATIVE-CHECKERS.md)；该入口不参与公开报告部署。
 设计与术语见 [DESIGN.md](DESIGN.md)，参数和比较规则见 [REFERENCE.md](REFERENCE.md)。
 
+## 项目级评测
+
+项目级评测把文件树、工作目录和原调用交给检查器。普通项目保留原始 `tsconfig.json`；
+真实命令行用例走 CLI。报告首屏分列已还原、已执行和已比较的实例，逐案标明候选失败和测试器未覆盖。
+
+在 Bun 1.4.5 下复现固定 TypeScript 的项目校准：
+
+```bash
+bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibration.json \
+  tsc-cli:node_modules/typescript-7-1/bin/tsc .cache/project-calibration
+```
+
+项目工件有 `metrics.json`、`details.json`、`report.md` 和 `report.html`。
+用 TS7 async API 时，把适配器换成 `ts7-api`；它不执行真实命令行覆盖的校准案。
+这些小型探针独立于官方用例清单，不计作官方测试覆盖。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 `smoke.yml` 在每次 push / PR 上跑「单元测试 + 门禁式冒烟」（每次提交都要有兼容性结论）。
