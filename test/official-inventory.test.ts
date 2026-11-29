@@ -29,6 +29,7 @@ describe("official inventory envelope", () => {
     expect(generated.authority.verified).toBe(true);
     expect(inventoryCoverageGaps(generated).map((gap) => gap.name)).toContain("cli");
     expect(entry.reference.status).toBe("official-run-zero");
+    expect(entry.reference.runnerDiagnosticCount).toBe(0);
     const copy = inventoryConfigurationOf(entry)!;
     expect(copy.settings).toEqual({ target: "es2015" });
     expect(copy.settings).not.toBe(entry.configuration?.settings);
@@ -65,6 +66,7 @@ describe("official inventory envelope", () => {
     expect(() => verifyOfficialInventory(alter((value) => { value.entries[0].configuration.configuredName = "A"; }))).toThrow("configuredName");
     expect(() => verifyOfficialInventory(alter((value) => { value.entries[1].id = value.entries[0].id; }))).toThrow("duplicate ID");
     expect(() => verifyOfficialInventory(alter((value) => { value.entries[0].sourceSha256 = ""; }))).toThrow("sourceSha256");
+    expect(() => verifyOfficialInventory(alter((value) => { value.entries[0].reference.runnerDiagnosticCount = 1; }))).toThrow("contradicts official-run-zero");
     expect(() => verifyOfficialInventory(alter((value) => { value.authority.categories[0].enumeratedInstances++; }))).toThrow("does not match categories");
   });
 

@@ -112,15 +112,16 @@ function referenceFor(corpusRoot: string, entry: RawCase, config: RawConfig): Re
   const stem = basename.replace(/\.[^.]+$/, "");
   const relative = `${entry.suite}/${errorsName}`;
   const full = join(referenceRoot, relative);
+  const runnerDiagnosticCount = config.diagnosticCount;
   if (existsSync(full)) {
-    return { status: "baseline-file", path: relative, sha256: sha256(readFileSync(full)), reason: null };
+    return { status: "baseline-file", path: relative, sha256: sha256(readFileSync(full)), reason: null, runnerDiagnosticCount };
   }
   if (config.diagnosticCount === 0 && config.skipStatic === undefined) {
-    return { status: "official-run-zero", path: null, sha256: null, reason: "official runner executed this configuration and produced no diagnostics" };
+    return { status: "official-run-zero", path: null, sha256: null, reason: "official runner executed this configuration and produced no diagnostics", runnerDiagnosticCount };
   }
   const artifact = [".types", ".symbols", ".js", ".d.ts"].some((suffix) => existsSync(join(referenceRoot, entry.suite, `${stem}${suffix}`)));
-  if (artifact) return { status: "inferred-zero", path: null, sha256: null, reason: "same-config emitted artifact exists; zero diagnostics is not established" };
-  return { status: "inferred-unsupported", path: null, sha256: null, reason: "no .errors.txt for this exact configuration" };
+  if (artifact) return { status: "inferred-zero", path: null, sha256: null, reason: "same-config emitted artifact exists; zero diagnostics is not established", runnerDiagnosticCount };
+  return { status: "inferred-unsupported", path: null, sha256: null, reason: "no .errors.txt for this exact configuration", runnerDiagnosticCount };
 }
 
 function configurationOf(config: RawConfig): OfficialConfiguration {

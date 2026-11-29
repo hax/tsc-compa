@@ -37,6 +37,9 @@ function readReference(checkout: string, entry: OfficialInventoryEntry, cwd: str
     const fromCwd = `${cwd}/${path}`;
     return filePaths.has(fromCwd) ? fromCwd : path;
   });
+  if (result.status === "ok" && ref.runnerDiagnosticCount !== undefined && result.diagnostics.length !== ref.runnerDiagnosticCount) {
+    return { status: "uncovered", reason: `基线解析得到 ${result.diagnostics.length} 条诊断；固定运行器实际返回 ${ref.runnerDiagnosticCount} 条` };
+  }
   return result.status === "ok" ? { status: "ok", outcome: result } : { status: "uncovered", reason: result.reason };
 }
 

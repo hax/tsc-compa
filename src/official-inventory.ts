@@ -50,6 +50,8 @@ export interface ReferenceEvidence {
   path: string | null;
   sha256: string | null;
   reason: string | null;
+  /** The official Program's actual count before text serialization. */
+  runnerDiagnosticCount?: number;
 }
 
 export interface OfficialInventoryEntry {
@@ -174,7 +176,13 @@ function parseReference(value: unknown, field: string): ReferenceEvidence {
   if (status === "baseline-file" && (path === null || sha256 === null)) fail(`${field} requires path and sha256`);
   if (status === "official-run-zero" && path !== null) fail(`${field} official-run-zero must not claim a baseline path`);
   if (status === "inferred-unsupported" && reason === null) fail(`${field}.reason is required`);
-  return { status: status as ReferenceEvidenceStatus, path, sha256, reason };
+  const runnerDiagnosticCount = reference.runnerDiagnosticCount === undefined ? undefined
+    : count(reference.runnerDiagnosticCount, `${field}.runnerDiagnosticCount`);
+  if (status === "official-run-zero" && runnerDiagnosticCount !== undefined && runnerDiagnosticCount !== 0) {
+    fail(`${field}.runnerDiagnosticCount contradicts official-run-zero`);
+  }
+  return { status: status as ReferenceEvidenceStatus, path, sha256, reason,
+    ...(runnerDiagnosticCount === undefined ? {} : { runnerDiagnosticCount }) };
 }
 
 /** Validate a machine-readable inventory and reject duplicate or unstable IDs. */
