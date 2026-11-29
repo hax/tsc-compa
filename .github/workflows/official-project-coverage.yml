@@ -1,7 +1,7 @@
 # Official runner inventory, calibration and partial coverage.
 #
-# Full runs use the pinned TS7 official runner to enumerate compiler/conformance
-# Program instances, then execute the inventory via the official async API in shards. This is deliberately not a
+# Full runs reuse the pinned compiler/conformance Program inventory, then
+# execute it via the release async API in shards. This is deliberately not a
 # claim of complete official-suite coverage: transpile, tsbuild, projects, CLI,
 # fourslash, LSP, and category/version combinations remain outside this run.
 #
@@ -39,7 +39,6 @@ concurrency:
 env:
   TYPESCRIPT_REPOSITORY: microsoft/TypeScript
   TYPESCRIPT_REF: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
-  GO_VERSION: "1.27.4"
   BUN_VERSION: "1.4.5"
 
 jobs:
@@ -67,32 +66,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check out pinned TypeScript source
-        uses: actions/checkout@v4
-        with:
-          repository: microsoft/TypeScript
-          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
-          path: reference/corpus
-          sparse-checkout: tsc
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.4"
-          cache: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
       - name: Install deps
         run: bun install --frozen-lockfile
-      - name: Verify pinned source commit
-        run: |
-          actual=$(git -C reference/corpus rev-parse HEAD)
-          test "$actual" = "$TYPESCRIPT_REF" || {
-            echo "TypeScript checkout is $actual, expected $TYPESCRIPT_REF" >&2
-            exit 1
-          }
-      - name: Generate official inventory
-        run: bun scripts/official-inventory.ts generate reference/corpus inventory/official-inventory.json
+      - name: Reuse pinned official inventory
+        run: bun scripts/reuse-official-ts71-reference.ts program inventory/official-inventory.json
       - name: Step summary
         env:
           SHARDS: ${{ steps.plan.outputs.shards }}
@@ -101,7 +81,7 @@ jobs:
             echo '## official-project inventory'
             echo
             echo "- TypeScript: \`$TYPESCRIPT_REF\`"
-            echo "- Go: \`$GO_VERSION\`; Bun: \`$BUN_VERSION\`; shards: \`$SHARDS\`"
+            echo "- Bun: \`$BUN_VERSION\`; shards: \`$SHARDS\`"
             echo '- **Scope: compiler/conformance only. This is not all official TypeScript categories.**'
             echo
             jq -r '.summary | "- Sources enumerated: \(.enumeratedSources); runner-skipped sources: \(.runnerSkippedSources); enumerated instances: \(.enumeratedInstances); option-gated instances: \(.executionGatedInstances); executable instances: \(.enumeratedInstances - .executionGatedInstances)"' inventory/official-inventory.json

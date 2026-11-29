@@ -4,8 +4,10 @@
 
 | 工作流 | 什么时候用 |
 | --- | --- |
-| [`official-ts71-cli`](official-ts71-cli.yml) | 从固定 TS 7.1 beta 官方运行器逐条枚举真实 check、build、watch 调用；运行可核实的单次检查，逐案记录缺口。 |
-| [`official-project-coverage`](official-project-coverage.yml) | 从固定 TS 7.1 beta 官方运行器取得 Program 清单，分片按原输入检查 `compiler`／`conformance` 并核对逐案证据。 |
+| [`official-ts71-cli`](official-ts71-cli.yml) | 复用固定 TS 7.1 beta 官方调用清单，用发布版程序重放可核实的单次检查，逐案记录缺口。 |
+| [`official-project-coverage`](official-project-coverage.yml) | 读取固定 TS 7.1 beta 官方 Program 清单，分片按原输入检查 `compiler`／`conformance` 并核对逐案证据。 |
+| [`official-ts71-build`](official-ts71-build.yml) | 用发布版原生程序重放已有官方单次构建输入，单列诊断、文件效果和缺口。 |
+| [`official-ts71-transpile`](official-ts71-transpile.yml) | 校验已留存的官方转译基线证据，不重跑官方测试或候选。 |
 | [`official-js-reference`](official-js-reference.yml) | 从固定 TS 5.9.3／6.0.3 官方运行器取得 `compiler`、`conformance` 和 ProjectRunner 清单，执行并核对官方诊断；不运行候选。 |
 | [`Collect official coverage evidence`](official-coverage-evidence.yml) | 默认分支手动收集同一次运行中的官方参考和校准工件。 |
 | [`Publish official coverage evidence`](publish-official-coverage.yml) | 核实生产来源后保存逐案覆盖证据并发布到 Pages。 |

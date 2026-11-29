@@ -24,10 +24,6 @@ jobs:
           path: reference/corpus
           sparse-checkout: tsc
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.4"
-          cache: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -42,10 +38,10 @@ jobs:
           bun scripts/official-cli-fixture-libs.ts \
             --corpus reference/corpus \
             --out official-cli/fixture-libs
-      - name: Enumerate and execute supported genuine CLI calls
+      - name: Replay supported calls from the pinned reference
         run: |
           set -euo pipefail
-          bun scripts/official-cli-inventory.ts generate reference/corpus official-cli/inventory.json
+          bun scripts/reuse-official-ts71-reference.ts cli official-cli/inventory.json
           TSC_PINNED_CORPUS=reference/corpus bun scripts/official-cli-suite.ts \
             official-cli/inventory.json \
             tsc-cli:node_modules/typescript-7-1/bin/tsc official-cli/report \

@@ -1,0 +1,34 @@
+{
+  "repository": "hax/tsc-compa",
+  "typescriptCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+  "program": {
+    "run": 46297314706,
+    "artifact": 15324412681,
+    "member": "official-inventory.json",
+    "zipSha256": "0e19a0aa70a459c69eea3531ce5c868fdcf216c176dd0a0d7e239355ec85f6de",
+    "inventorySha256": "a5a92aba69211b78f12ed61257d75e7635132a5cfabd0b67f7a1e9f88413ddc3"
+  },
+  "cli": {
+    "run": 46297314706,
+    "artifact": 15324214746,
+    "member": "inventory.json",
+    "zipSha256": "ec727a94a4681fb3a27d4f4fa5e51405091ee727db0eebe9d10ade577a15d55f",
+    "inventorySha256": "99a15517ab2f9c1141d918fd74a29cfd54e27b1aaa3b4297db71710a1ac9c3f4"
+  },
+  "build": {
+    "run": 46300821029,
+    "artifact": 15326270884,
+    "member": "inventory.json",
+    "zipSha256": "a7c4c60b9108bfd31ef18873b07f4c062750fd5151899e73040d194a327b975b",
+    "inventorySha256": "3b26c615fdedc54dc670fcd167c15c4ca7bd2304764b2f7cdbb4b76f0bce4a6d",
+    "projectedSha256": "fd7d09713be00c681a5fe77a05ea065efd9574dc0e2fb22727fb0e2eae8a6ea4",
+    "probeSha256": "38249e358808e71c315d115ea41750fbf4cab0b8aaf97354b87ed1f65fe95a18"
+  },
+  "transpile": {
+    "run": 46288892782,
+    "artifact": 15321232046,
+    "member": "transpile-inventory.json",
+    "zipSha256": "b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f",
+    "inventorySha256": "42444b2808002aa14a0fce6a67e561494b1a73191de1da87d0b23d325584bc57"
+  }
+}

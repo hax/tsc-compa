@@ -22,6 +22,7 @@ import { looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSumma
 import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { materializeProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
 import { processFailure } from "../src/adapters/process-failure.ts";
+import referenceLock from "../config/official-ts71-reference.json" with { type: "json" };
 import { loadFixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { identifyTool } from "../src/provenance.ts";
 import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
@@ -31,7 +32,7 @@ const defaultLibPrefix = "/home/src/tslibs/TS/Lib/";
 const observerSources = ["tsctests/runner.go", "tsctests/testmain_test.go", "tsc.go", "build/buildtask.go"]
   .map((file) => `tsc/internal/execute/${file}`);
 
-function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: string): void {
+export function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: string, inventoryBytes: Uint8Array): void {
   const git = (args: string[]) => {
     const result = spawnSync("git", ["-C", corpus, ...args], { timeout: 10_000 });
     if (result.status !== 0) throw new Error(`Cannot verify pinned official source: ${args.join(" ")}`);
@@ -42,7 +43,9 @@ function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: string): 
   }
   const sources = new Map(inventory.sources?.map(({ path, sha256 }) => [path, sha256]));
   const probeKey = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
-  if (sources.get(probeKey) !== sha256(readFileSync(PROBE_SOURCE)) || sources.size !== observerSources.length + 1) {
+  const probeSha256 = sha256(inventoryBytes) === referenceLock.build.projectedSha256
+    ? referenceLock.build.probeSha256 : sha256(readFileSync(PROBE_SOURCE));
+  if (sources.get(probeKey) !== probeSha256 || sources.size !== observerSources.length + 1) {
     throw new Error("Build inventory does not identify the exact capture probe");
   }
   for (const path of observerSources) {
@@ -369,7 +372,7 @@ async function main(args: string[]): Promise<void> {
   const [path, manifest, corpus, out] = args as [string, string, string, string];
   const inventoryBytes = readFileSync(path);
   const inventory: CliInventoryEvidence = verifyCliInventory(JSON.parse(inventoryBytes.toString("utf8")));
-  verifyBuildAuthority(inventory, resolve(corpus));
+  verifyBuildAuthority(inventory, resolve(corpus), inventoryBytes);
   const fixture = loadFixtureLibDelivery(manifest, corpus);
   const identity = identifyTool(fixture.bin);
   if (identity?.sha256 !== fixture.manifest.native.copiedSha256) throw new Error("Runtime binary identity disagrees with verified delivery");
