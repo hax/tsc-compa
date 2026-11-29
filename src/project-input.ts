@@ -17,8 +17,8 @@
 // - `target` 不得是绝对路径。官方用例里的绝对虚拟链接在还原阶段重基；
 //   只有重基后目标仍在项目根内、语义不变时才作为可交付输入。
 
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { posix, resolve, sep } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, posix, resolve, sep } from "node:path";
 
 export type ProjectFile =
   | { path: string; text: string; kind?: "file" }
@@ -43,6 +43,7 @@ export type ProjectInputIssueCode =
   | "duplicate-path"
   | "file-directory-conflict"
   | "symlink-target-escape"
+  | "symlink-traversal-ambiguous"
   | "invalid-symlink-target"
   | "invalid-invocation";
 
@@ -142,7 +143,8 @@ export function lexicalSymlinkTarget(file: Extract<ProjectFile, { kind: "symlink
 export function validateProjectInput(input: ProjectInput): ProjectInputValidation {
   const issues: ProjectInputIssue[] = [];
   const cwd = normalizeRelativePath(input.cwd, "cwd", true);
-  if ("issue" in cwd) issues.push(cwd.issue);
+  const cwdValid = !("issue" in cwd);
+  if (!cwdValid) issues.push(cwd.issue);
 
   const seen = new Map<string, ProjectFile>();
   // 这些路径必须能当目录使用：每个条目的全部祖先目录，加上 cwd 及其祖先。
@@ -154,7 +156,7 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
       requiredDirectories.add(dir);
     }
   };
-  if (!("issue" in cwd) && cwd.path !== ".") {
+  if (cwdValid && cwd.path !== ".") {
     requiredDirectories.add(cwd.path);
     addAncestors(cwd.path);
   }
@@ -180,6 +182,45 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
   for (const path of seen.keys()) {
     if (requiredDirectories.has(path)) {
       issues.push(pathIssue("file-directory-conflict", `文件或链接路径与目录冲突：${path}`, path));
+    }
+  }
+
+  // `target` 在真实文件系统里按 dirname(path) 解析；`..` 会穿过前面的链接。
+  // 如果 target 的第一个普通路径前缀是项目里的链接，词法 `dirname+target` 会
+  // 悄悄改变深度。这里保守拒绝，而不是猜测一种可能不等价的落盘结果。
+  const symlinkPaths = new Set([...seen].filter(([, file]) => !isFile(file)).map(([path]) => path));
+  const hasSymlinkPrefix = (path: string): boolean => {
+    let current = "";
+    for (const part of path.split("/")) {
+      if (part.length === 0 || part === ".") continue;
+      current = current.length === 0 ? part : `${current}/${part}`;
+      if (symlinkPaths.has(current)) return true;
+    }
+    return false;
+  };
+  for (const [path, file] of seen) {
+    if (isFile(file)) continue;
+    // 词法模拟 target 的遍历，检查每次 '..' 之前已经走过的目录是否含链接。
+    // 这不会声称得到最终真实目标，只识别“真实 depth 可能不同”的情形。
+    let current = posix.dirname(path);
+    if (current === ".") current = "";
+    let ambiguous = false;
+    for (const part of file.target.split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        if (current.length > 0 && hasSymlinkPrefix(current)) {
+          ambiguous = true;
+          break;
+        }
+        current = posix.dirname(current === "" ? "." : current);
+        if (current === ".") current = "";
+      } else {
+        current = current.length === 0 ? part : `${current}/${part}`;
+      }
+    }
+    if (ambiguous) {
+      issues.push(pathIssue("symlink-traversal-ambiguous",
+        `符号链接 ${path} 的 target ${file.target} 在 '..' 前经过项目内链接，不能安全词法解释`, path));
     }
   }
 
@@ -221,14 +262,37 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
   };
 
   const cwd = absolute(input.cwd === "." ? "" : input.cwd);
-  mkdirSync(cwd, { recursive: true });
+  mkdirSync(root, { recursive: true });
+  // A real volume can alias two different virtual paths (e.g. D.ts/d.ts
+  // or src/Src), even though the shared input is valid in a case-sensitive
+  // VFS. Fail before running rather than overwrite a file or merge folders.
+  const directories = new Set([root]);
+  const makeDirectory = (path: string) => {
+    if (directories.has(path)) return;
+    makeDirectory(dirname(path));
+    try {
+      mkdirSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!readdirSync(dirname(path)).includes(basename(path)) || !lstatSync(path).isDirectory()) {
+        throw new Error(`宿主文件系统不能独立创建目录：${path.slice(rootPrefix.length)}`);
+      }
+    }
+    directories.add(path);
+  };
+  makeDirectory(cwd);
 
   const filePaths: string[] = [];
   for (const file of input.files) {
     if (!isFile(file)) continue;
     const full = absolute(file.path);
-    mkdirSync(posix.dirname(full), { recursive: true });
-    writeFileSync(full, file.text);
+    makeDirectory(dirname(full));
+    try {
+      writeFileSync(full, file.text, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`宿主文件系统不能独立创建文件：${file.path}`);
+      throw error;
+    }
     filePaths.push(full);
   }
 
@@ -236,8 +300,8 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
   for (const file of input.files) {
     if (isFile(file)) continue;
     const full = absolute(file.path);
-    mkdirSync(posix.dirname(full), { recursive: true });
-    if (existsSync(full)) throw new Error(`符号链接路径已存在：${file.path}`);
+    makeDirectory(dirname(full));
+    if (lstatSync(full, { throwIfNoEntry: false }) !== undefined) throw new Error(`符号链接路径已存在：${file.path}`);
     try {
       // 关键：原始 relative target 原样交给文件系统；不先 resolve 再改写，
       // 因为 target 中的 `..` 可能穿过 target 内部的链接。
