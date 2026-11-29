@@ -3,9 +3,10 @@ import { reconcileFourSlash } from "../scripts/official-ts71-fourslash.ts";
 
 const registered = "TestExample\nTestSkipped\n";
 const lines = (...items: unknown[]) => items.map((x) => JSON.stringify(x)).join("\n");
-const event = (test: string, action: string, output?: string) => ({ Test: test, Action: action, Output: output });
+const pkg = "github.com/microsoft/TypeScript/tsc/internal/fourslash/tests";
+const event = (test: string | undefined, action: string, output?: string) => ({ Package: pkg, Test: test, Action: action, Output: output });
 const events = [event("TestExample", "run"), event("TestExample/change", "run"), event("TestExample/change", "pass"),
-  event("TestExample", "pass"), event("TestSkipped", "run"), event("TestSkipped", "output", "    a_test.go:9: upstream skip\n"), event("TestSkipped", "skip")];
+  event("TestExample", "pass"), event("TestSkipped", "run"), event("TestSkipped", "output", "    a_test.go:9: upstream skip\n"), event("TestSkipped", "skip"), event(undefined, "pass")];
 const method = "textDocument/diagnostic";
 const call = { test: "TestExample/change", method, request: { id: 2, method, params: { textDocument: { uri: "file:///case.ts" } } },
   response: { id: 2, result: { kind: "full", items: [{ code: 2322 }] } }, answered: true };
@@ -26,6 +27,8 @@ test("fails closed on missing registrations, terminal events and uncorrelated ca
     success: false, totals: { notObserved: 1, registered: 2 },
   });
   expect(reconcileFourSlash(registered, lines(...events), "", 1).success).toBeFalse();
+  expect(reconcileFourSlash(registered, lines(...events.slice(0, -1)), lines(call), 0).success).toBeFalse();
+  expect(() => reconcileFourSlash(registered, lines(...events), lines({ ...call, response: { id: 2, result: {} } }), 0)).toThrow("unrecognized diagnostic response");
   expect(() => reconcileFourSlash(registered, lines(...events, events[2]), lines(call), 0)).toThrow("duplicate terminal");
   expect(() => reconcileFourSlash(registered, lines(...events), lines({ ...call, test: "TestGhost" }), 0)).toThrow("unexpected diagnostic call");
   expect(() => reconcileFourSlash(registered, lines(...events), lines({ ...call, response: { id: 23 } }), 0)).toThrow("response ID mismatch");

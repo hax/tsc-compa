@@ -9,6 +9,7 @@ import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 import { sha256 } from "../src/provenance.ts";
 
 const suite = "./internal/fourslash/tests";
+const packageImport = "github.com/microsoft/TypeScript/tsc/internal/fourslash/tests";
 const clientFile = "tsc/internal/testutil/lsptestutil/lspclient.go";
 const baselineFile = "tsc/internal/testutil/baseline/baseline.go";
 const method = "textDocument/diagnostic";
@@ -48,12 +49,21 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
   const started = new Set<string>();
   const results = new Map<string, Terminal>();
   const output = new Map<string, string[]>();
+  let packageTerminal: Terminal | undefined;
   for (const value of lines(execution)) {
     const row = object(value);
     const { Test: id, Action: action } = row;
-    if (id === undefined) continue;
+    if (row.Package !== packageImport) return fail("unexpected Go package");
+    if (id === undefined) {
+      if (action === "pass" || action === "skip" || action === "fail") {
+        if (packageTerminal !== undefined) return fail("duplicate Go package result");
+        packageTerminal = action;
+      }
+      continue;
+    }
     if (typeof id !== "string" || !registeredNames.has(id.split("/", 1)[0]!)) return fail(`unregistered Go test ${String(id)}`);
     if (action === "run") {
+      if (id.includes("/") && !started.has(id.slice(0, id.lastIndexOf("/")))) return fail(`subtest without parent: ${id}`);
       if (started.has(id)) return fail(`duplicate start for ${id}`);
       started.add(id);
     }
@@ -77,7 +87,12 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
       return fail(`unexpected diagnostic call for ${String(test)}`);
     }
     const response = row.answered ? object(row.response) : null;
-    if (response !== null && request.id !== response.id) return fail(`diagnostic response ID mismatch for ${test}`);
+    if (typeof request.id !== "number" || !Number.isSafeInteger(request.id) ||
+        (response !== null && request.id !== response.id)) return fail(`diagnostic response ID mismatch for ${test}`);
+    if (response !== null && response.error === undefined) {
+      const result = object(response.result);
+      if (result.kind !== "full" || !Array.isArray(result.items)) return fail(`unrecognized diagnostic response for ${test}`);
+    }
     const list = requests.get(test) ?? [];
     list.push(row);
     requests.set(test, list);
@@ -106,7 +121,7 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
   };
   return { schema: "tsc-compa-official-ts71-fourslash", version: 1,
     runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, scope: "internal/fourslash/tests and its textDocument/diagnostic calls",
-    coverageComplete: false, success: goExit === 0 && totals.failed === 0 && totals.notObserved === 0 && totals.diagnosticRequests > 0,
+    coverageComplete: false, success: goExit === 0 && packageTerminal === "pass" && totals.failed === 0 && totals.notObserved === 0 && totals.diagnosticRequests > 0,
     totals, records };
 }
 
@@ -122,13 +137,13 @@ async function main(args: string[]) {
     const client = source(clientFile);
     const baseline = source(baselineFile);
     const probe = instrumentFourSlashClient(client);
-    const map = [[clientFile, probe], [baselineFile, replace(baseline,
+    const map: Array<[string, string]> = [[clientFile, probe], [baselineFile, replace(baseline,
       'localRoot     = filepath.Join(repo.TestDataPath(), "baselines", "local")', 'localRoot = os.Getenv("TSC_FOURSLASH_LOCAL_BASELINES")')]];
     const overlay = join(tmp, "overlay.json");
     writeFileSync(overlay, JSON.stringify({ Replace: Object.fromEntries(map.map(([file, data]) => {
-      const path = join(tmp, file!.split("/").at(-1)!);
-      writeFileSync(path, data!);
-      return [join(checkout, file!), path];
+      const path = join(tmp, file.split("/").at(-1)!);
+      writeFileSync(path, data);
+      return [join(checkout, file), path];
     })) }));
     const capture = join(tmp, "requests.jsonl");
     writeFileSync(capture, "", { mode: 0o600 });
@@ -139,6 +154,7 @@ async function main(args: string[]) {
     const executable = process.env.GO_BIN ?? "go";
     const cwd = join(checkout, "tsc");
     const toolVersion = execFileSync(executable, ["version"], { env, cwd, encoding: "utf8" }).trim();
+    if (!/^go version go1\.27\.4 /.test(toolVersion)) return fail(`expected Go 1.27.4, got ${toolVersion}`);
     const list = execFileSync(executable, ["test", suite, "-list", "^Test"], { env, cwd, encoding: "utf8", timeout: 120_000 });
     const log = join(tmp, "execution.jsonl");
     const proc = spawn(executable, ["test", "-json", `-overlay=${overlay}`, suite, "-count=1", "-parallel=6", "-timeout=10m"],
