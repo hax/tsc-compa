@@ -15,6 +15,10 @@
 同样取自该提交的 `compiler/nodeNextPackageSelfNameWithOutDirDeclDirComposite.ts`，
 覆盖原始 `tsconfig.json`、`package.json` 和 `index.ts` 的 project 输入形态。
 
+[`official-missingArgument1.txt`](official-missingArgument1.txt) 和
+[`official-interfaceNaming1.txt`](official-interfaceNaming1.txt) 取自同一固定提交的两个 compiler 用例，
+供 [`project-async.test.ts`](../project-async.test.ts) 核对真实 SDK 的 Program 两遍收集：有语法错误时仍保留语义诊断。
+
 [`official-cli-composite.json`](official-cli-composite.json) 是固定提交
 `tsc/internal/execute/tsctests/tsc_test.go::TestTscComposite` 中「when setting composite false on
 command line」一例的显式转录，供 [`official-cli-fixture.test.ts`](../official-cli-fixture.test.ts)

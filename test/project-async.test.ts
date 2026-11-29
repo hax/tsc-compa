@@ -486,7 +486,7 @@ describe("ProjectAsyncAdapter (real TS7 async API)", () => {
     const fs = await import("node:fs");
     const adapter = new ProjectAsyncAdapter({ apiCwd: join(cwd, ".src"), programRoot: cwd });
     try {
-      const text = fs.readFileSync("/tmp/ts-pinned/tsc/testdata/tests/cases/compiler/missingArgument1.ts", "utf8");
+      const text = fs.readFileSync(new URL("./fixtures/official-missingArgument1.txt", import.meta.url), "utf8");
       const input: ProjectInput = {
         files: [{ path: ".src/a.ts", text }], cwd: ".src",
         invocation: { kind: "files", files: [".src/a.ts"], args: [] },
@@ -511,7 +511,7 @@ describe("ProjectAsyncAdapter (real TS7 async API)", () => {
     const fs = await import("node:fs");
     const adapter = new ProjectAsyncAdapter({ apiCwd: join(cwd, ".src"), programRoot: cwd });
     try {
-      const text = fs.readFileSync("/tmp/ts-pinned/tsc/testdata/tests/cases/compiler/interfaceNaming1.ts", "utf8");
+      const text = fs.readFileSync(new URL("./fixtures/official-interfaceNaming1.txt", import.meta.url), "utf8");
       const input: ProjectInput = {
         files: [{ path: ".src/a.ts", text }], cwd: ".src",
         invocation: { kind: "files", files: [".src/a.ts"], args: [] },
