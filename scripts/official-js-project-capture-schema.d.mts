@@ -4,11 +4,11 @@ export function bytesOf(bytes: Buffer): { base64: string; sha256: string };
 export function expectedIds(root: string, count: number): Set<string>;
 export function builtTreeHash(root: string): string;
 export function assertCleanWorkingTree(root: string): void;
-export function projectLocation(root: string, projectRoot: string): { hostRoot: string; cwd: string };
-export function projectTree(root: string, hostRoot: string, cwd: string): Array<{
+export function projectLocation(root: string, projectRoot: string): { hostRoot: string | null; cwd: string };
+export function projectTree(root: string, hostRoot: string | null, cwd: string): Array<{
   path: string;
   kind: 'file' | 'directory';
-  hostMode: number;
+  hostMode: number | null;
   hostLink: string | null;
   vfsMode: number;
   hostSha256?: string;
