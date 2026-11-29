@@ -533,7 +533,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   };
   /** 只重写 triple-slash `reference path="/.lib/..."`；不改 import/require 等源码语义。 */
   const rebaseTestLibReference = (text: string, file: string): string => text.replace(
-    /(reference\s+path\s*=\s*)(["'])\/\.lib\/([^"']+)\2/g,
+    /^([\t ]*\/\/\/[\t ]*<reference[\t ]+path[\t ]*=[\t ]*)(["'])\/\.lib\/([^"'\r\n]+)\2(?=[\t ]*\/>[\t ]*\r?$)/gm,
     (_match: string, prefix: string, quote: string, target: string) => {
       const reference = `${OFFICIAL_TEST_LIB_ROOT}/${target}`;
       if (!libTree.has(reference)) {

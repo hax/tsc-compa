@@ -266,3 +266,17 @@ test("a quoted /.lib path outside a triple-slash reference stays uncovered", () 
     expect(result.details.join("；")).toContain("输入仍有无法重基的官方虚拟根路径 /.lib");
   } finally { rmSync(libDir, { recursive: true, force: true }); }
 });
+
+test("does not rewrite a reference-like string next to a real triple-slash directive", () => {
+  const libDir = fixtureLibDir();
+  try {
+    const text = [
+      '/// <reference path="/.lib/react16.d.ts" />',
+      'export const value = `reference path="/.lib/react16.d.ts"`;',
+    ].join("\n");
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/reference-like-string.ts", text, libDir });
+    expect(result.status).toBe("unsupported");
+    if (result.status !== "unsupported") return;
+    expect(result.details.join("；")).toContain("输入仍有无法重基的官方虚拟根路径 /.lib");
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});
