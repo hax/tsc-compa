@@ -33,5 +33,12 @@ command line」一例的显式转录，供 [`official-cli-fixture.test.ts`](../o
 [`official-cli-batch1.test.ts`](../official-cli-batch1.test.ts) 验证可复用输入。它不是官方 CLI 全套清单；
 其余 123 个捕获候选仍按策略标为未覆盖。
 
+[`official-cli-diagnostics.json`](official-cli-diagnostics.json) 是固定 TS7 官方 runner 捕获的 6 条纯文本诊断
+one-shot 用例，覆盖配置解析和项目引用；每条都保存执行前文件树、原 argv、实际 stdout 与结构化诊断。
+供 [`official-cli-diagnostics.test.ts`](../official-cli-diagnostics.test.ts) 用真实 CLI 逐字复现并走项目比较。
+ANSI/pretty、help、build/watch、编辑回放和捕获缺失的用例不在此文件中，仍逐案列为未覆盖。
+`TSC_OFFICIAL_CLI_CAPTURE` 指向未提交的 capture 时，[`official-cli-dispositions.test.ts`](../official-cli-dispositions.test.ts)
+会核对全部 550 条 invocation 的逐案去向；否则该环境依赖测试跳过。
+
 新增或修改样本时注明读取它的测试及要覆盖的行为，只保留测试所需的内容。
 上游测试集、临时输出和完整运行报告不放在这里。
