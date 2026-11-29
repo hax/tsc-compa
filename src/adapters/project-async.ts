@@ -18,7 +18,7 @@ import type {
   ApiFormatHost,
   ApiProgramLike,
 } from "./ts7-api.ts";
-import { isVirtualDrivePath, validateProjectInput, type ProjectInput } from "../project-input.ts";
+import { isVirtualDrivePath, projectUsesVirtualDrive, validateProjectInput, type ProjectInput } from "../project-input.ts";
 import { sha256 } from "../provenance.ts";
 import { programReceiptHash, programWireOptions, programOwnedSourceLookup, virtualProgramPath } from "../program-receipt.ts";
 import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, ProgramPassReceipt, RelatedDiagnostic } from "../types.ts";
@@ -521,6 +521,9 @@ export async function executeOfficialProgramInput(
       skipReason: "official Program 需要固定虚拟根与匹配的 API --cwd；当前适配器未配置 programRoot" };
   }
   const root = resolve(options.programRoot);
+  if (!exactVirtualRoot(root) && projectUsesVirtualDrive(input)) {
+    return { id, status: "skip", diagnostics: [], executed: false, skipReason: "盘符路径需要完整的官方虚拟根" };
+  }
   const cwdRoot = exactVirtualRoot(root)
     ? (input.cwd === "." ? "/" : resolve("/", input.cwd))
     : rootedPath(root, input.cwd);

@@ -143,6 +143,24 @@ export function isVirtualDrivePath(path: string): boolean {
 }
 
 const PROGRAM_PATH_OPTIONS = new Set(["outdir", "outfile", "rootdir", "declarationdir", "tsbuildinfofile", "baseurl"]);
+const PROGRAM_PATH_LIST_OPTIONS = new Set(["rootdirs", "typeroots"]);
+
+export function programOptionsUseVirtualDrive(options: Readonly<Record<string, unknown>>): boolean {
+  const drive = (value: unknown) => typeof value === "string" && isVirtualDrivePath(value);
+  return Object.entries(options).some(([name, value]) => {
+    const key = name.toLowerCase();
+    return (PROGRAM_PATH_OPTIONS.has(key) && drive(value)) ||
+      (PROGRAM_PATH_LIST_OPTIONS.has(key) && Array.isArray(value) && value.some(drive));
+  });
+}
+
+export function projectUsesVirtualDrive(input: ProjectInput): boolean {
+  return input.files.some(({ path }) => isVirtualDrivePath(path)) ||
+    (input.invocation.kind === "files" && input.invocation.files.some(isVirtualDrivePath)) ||
+    (input.program !== undefined && (programOptionsUseVirtualDrive(input.program.compilerOptions) ||
+      programOptionsUseVirtualDrive(input.program.preCompilerOptions)));
+}
+
 
 function isFile(file: ProjectFile): file is { path: string; text: string; kind?: "file" } {
   return file.kind !== "symlink";
@@ -359,8 +377,7 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
     throw new Error(`项目输入无效：${details}`);
   }
 
-  if (input.files.some(({ path }) => isVirtualDrivePath(path)) ||
-      (input.invocation.kind === "files" && input.invocation.files.some(isVirtualDrivePath))) {
+  if (projectUsesVirtualDrive(input)) {
     throw new Error("带盘符的官方虚拟文件只允许通过完整 API VFS 交付，不能落盘");
   }
   const root = resolve(dir);

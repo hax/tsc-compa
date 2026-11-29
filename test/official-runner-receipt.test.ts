@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { OfficialRunnerInput } from "../src/official-inventory.ts";
 import { applyOfficialRunnerReceipt } from "../src/official-runner-receipt.ts";
 import type { ProjectInput } from "../src/project-input.ts";
+import { sha256 } from "../src/provenance.ts";
 
 const input = { cwd: ".src", files: [{ path: ".src/a.ts", text: "export {};" }],
   invocation: { kind: "files", files: [".src/a.ts"], args: ["--target", "ES5"] } } as const satisfies ProjectInput;
@@ -50,9 +51,22 @@ test("the official suggestion-collection condition is preserved independently of
 test("preserves distinct virtual drive roots, ordered files, and the output drive", () => {
   const project: ProjectInput = { cwd: ".src", files: [{ path: "A:/foo/a.ts", text: "" }, { path: "a:/foo/b.ts", text: "" }],
     invocation: { kind: "files", files: ["A:/foo/a.ts", "a:/foo/b.ts"], args: [] } };
-  const restored = applyOfficialRunnerReceipt(project, { ...receipt, rootFiles: ["A:/foo/a.ts", "a:/foo/b.ts"],
-    compilerOptions: { outDir: "A:/", typeRoots: ["a:/types", "/.src/types"] } });
+  const fixture = { fixtureFiles: { "A:/foo/a.ts": sha256(""), "a:/foo/b.ts": sha256("") }, fixtureLinks: {} };
+  const official = { ...receipt, rootFiles: ["A:/foo/a.ts", "a:/foo/b.ts"], ...fixture,
+    compilerOptions: { outDir: "A:/", typeRoots: ["a:/types", "/.src/types", "/.src/A:/posix"] } };
+  const restored = applyOfficialRunnerReceipt(project, official, fixture);
   expect(restored).toMatchObject({ status: "ok", input: { invocation: project.invocation,
-    program: { compilerOptions: { outDir: "A:/", typeRoots: ["a:/types", "types"] } } } });
-  expect(applyOfficialRunnerReceipt(project, { ...receipt, rootFiles: ["A:/foo/a.ts", "A:/foo/b.ts"] }).status).toBe("uncovered");
+    program: { compilerOptions: { outDir: "A:/", typeRoots: ["a:/types", "types", "./A:/posix"] } } } });
+  for (const roots of [["A:/foo/a.ts", "A:/foo/b.ts"], ["/A:/foo/a.ts", "a:/foo/b.ts"]]) {
+    expect(applyOfficialRunnerReceipt(project, { ...official, rootFiles: roots }, fixture)).toMatchObject({
+      status: "uncovered", reason: expect.stringContaining("入口文件"),
+    });
+  }
+  const { fixtureFiles: _files, fixtureLinks: _links, ...unbound } = official;
+  expect(applyOfficialRunnerReceipt(project, unbound, fixture)).toMatchObject({
+    status: "uncovered", reason: expect.stringContaining("缺少运行器"),
+  });
+  expect(applyOfficialRunnerReceipt({ ...project, files: [{ path: "A:/foo/a.ts", text: "changed" }, project.files[1]!] }, official, fixture)).toMatchObject({
+    status: "uncovered", reason: expect.stringContaining("盘符文件"),
+  });
 });
