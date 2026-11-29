@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { plannedOfficialCliCases } from "../scripts/official-cli-suite.ts";
+import { normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases } from "../scripts/official-cli-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 
@@ -31,7 +31,7 @@ test("calls sharing one baseline remain separate; absent zero evidence is not a 
   const other = { ...oneShot, id: "OtherTest/tsc/main", test: "OtherTest" };
   expect(plan([oneShot, other]).map(({ id }) => id)).toEqual([oneShot.id, other.id]);
   const [withoutConfirmation] = plan([oneShot], [{ ...capture, diagnostics: undefined }]);
-  expect(await withoutConfirmation!.restore()).toMatchObject({ status: "uncovered" });
+  expect(await withoutConfirmation!.restore()).toMatchObject({ status: "ok" });
   expect(await withoutConfirmation!.reference()).toMatchObject({ status: "uncovered" });
 });
 
@@ -41,9 +41,81 @@ test("diagnostic fixture is used only when the current capture matches its bytes
     expected: { status: 2, stdout: "src/main.ts(1,1): error TS2322: Example.\n", diagnostics: [] } };
   const evidence = { ...capture, output: diagnostic.expected.stdout, status: 2, diagnostics: undefined };
   const inventoryFor = (changed: typeof evidence) => verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: [oneShot], captured: [changed] });
-  const [matched] = plannedOfficialCliCases(inventoryFor(evidence), [diagnostic]);
+  const [matched] = plannedOfficialCliCases(inventoryFor(evidence));
   expect(await matched!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args } } });
   expect(await matched!.reference()).toMatchObject({ status: "ok", outcome: { exitCode: 2, diagnostics: [{ code: 2322 }] } });
-  const [mismatch] = plannedOfficialCliCases(inventoryFor({ ...evidence, output: evidence.output.replace("Example.", "Changed.") }), [diagnostic]);
-  expect(await mismatch!.restore()).toMatchObject({ status: "uncovered" });
+  const [mismatch] = plannedOfficialCliCases(inventoryFor({ ...evidence, output: evidence.output.replace("Example.", "Changed.") }));
+  expect(await mismatch!.restore()).toMatchObject({ status: "ok" });
+  expect(await mismatch!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ message: "Changed." }] } });
+});
+
+test("relative project invocations and default argv produce the captured tree", async () => {
+  const projectArgs = ["-p", "tsconfig.json"];
+  const projectRecord = { ...oneShot, id: "TestProject/tsc/config", baselineId: "tsc/config", args: projectArgs };
+  const projectCapture = { ...capture, id: projectRecord.id, baselineId: projectRecord.baselineId, args: projectArgs,
+    files: [{ path: `${cwd}/tsconfig.json`, content: '{"files":["src/main.ts"]}' }, { path: `${cwd}/src/main.ts`, content: "export {};" }] };
+  const [project] = plan([projectRecord], [projectCapture]);
+  expect(await project!.restore()).toEqual({ status: "ok", input: {
+    cwd: ".", invocation: { kind: "cli", args: projectArgs },
+    files: [{ path: "src/main.ts", text: "export {};" }, { path: "tsconfig.json", text: '{"files":["src/main.ts"]}' }],
+  } });
+  expect(await project!.reference()).toMatchObject({ status: "ok" });
+
+  const defaultRecord = { ...oneShot, id: "TestProject/tsc/default", baselineId: "tsc/default", args: [], argsPresent: true };
+  const defaultCapture = { ...projectCapture, id: defaultRecord.id, baselineId: defaultRecord.baselineId, args: [] };
+  expect(await plan([defaultRecord], [defaultCapture])[0]!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args: [] } } });
+});
+
+test("absolute project paths and missing explicit files are not guessed", async () => {
+  for (const [id, badArgs] of [
+    ["TestProject/tsc/absolute", ["-p", `${cwd}/tsconfig.json`]],
+    ["TestProject/tsc/missing", ["--noEmit", "missing.ts"]],
+    ["TestProject/tsc/build", ["--build"]],
+  ] as const) {
+    const record = { ...oneShot, id, baselineId: `tsc/${id.split("/").at(-1)}`, args: badArgs };
+    const [entry] = plan([record], [{ ...capture, id, baselineId: record.baselineId, args: badArgs }]);
+    expect(await entry!.restore()).toMatchObject({ status: "uncovered" });
+    expect(await entry!.reference()).toMatchObject({ status: "uncovered" });
+  }
+});
+
+test("strict plaintext references require positioned and unpositioned diagnostics to be complete", async () => {
+  const output = "src/main.ts(1,1): error TS2322: Example.\nerror TS18003: No inputs were found.\n";
+  const record = { ...oneShot, id: "TestProject/tsc/mixed", baselineId: "tsc/mixed" };
+  const [entry] = plan([record], [{ ...capture, id: record.id, baselineId: record.baselineId, output, status: 2, diagnostics: undefined }]);
+  expect(await entry!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [
+    { file: "src/main.ts", code: 2322 }, { code: 18003, location: null },
+  ] } });
+});
+
+test("capture and candidate absolute paths are rebased only from their owned roots", () => {
+  expect(normalizeCapturedReferencePaths("tsconfig.json(1,1): error TS1: x", cwd)).toEqual({ status: "ok", text: "tsconfig.json(1,1): error TS1: x" });
+  expect(normalizeCapturedReferencePaths(`${cwd}/src/main.ts(1,1): error TS1: x`, cwd)).toEqual({ status: "ok", text: "src/main.ts(1,1): error TS1: x" });
+  expect(normalizeCapturedReferencePaths("/external/src/main.ts(1,1): error TS1: x", cwd)).toMatchObject({ status: "unsupported" });
+  expect(normalizeCandidateAbsolutePaths("/private/tmp/tsc-compa-project-Abc/src/main.ts(1,1): error TS1: x"))
+    .toEqual({ status: "ok", text: "src/main.ts(1,1): error TS1: x" });
+  expect(normalizeCandidateAbsolutePaths("/private/tmp/tsc-compa-project-Abc"))
+    .toEqual({ status: "ok", text: "." });
+  expect(normalizeCandidateAbsolutePaths("/external/src/main.ts")).toMatchObject({ status: "unsupported" });
+});
+
+test("candidate continuation paths outside the harness root keep diagnostics but withdraw strict text", () => {
+  const input = { files: [{ path: "src/main.ts", text: "export {};" }], cwd: ".", invocation: { kind: "cli" as const, args: ["--noEmit", "src/main.ts"] } };
+  const outcome = normalizeCandidateOutcome({ id: "TestProject/tsc/candidate", status: "ok", diagnostics: [{
+    file: "/private/tmp/tsc-compa-project-Abc/src/main.ts", line: 0, col: 0, code: 1, severity: "error", message: "x",
+    fullText: "src/main.ts(1,1): error TS1: x\n  /sdk/lib/lib.d.ts",
+  }], fullText: "src/main.ts(1,1): error TS1: x\n  /sdk/lib/lib.d.ts" }, input);
+  expect(outcome).toMatchObject({ status: "ok", diagnostics: [{ file: "src/main.ts", code: 1 }] });
+  expect(outcome.fullText).toBeUndefined();
+});
+
+test("--project is handled like -p and capture bytes remain the raw reference", async () => {
+  const projectArgs = ["--project", "./tsconfig.json"];
+  const record = { ...oneShot, id: "TestProject/tsc/long", baselineId: "tsc/long", args: projectArgs };
+  const projectCapture = { ...capture, id: record.id, baselineId: record.baselineId, args: projectArgs,
+    files: [{ path: `${cwd}/tsconfig.json`, content: '{"files":["src/main.ts"]}' }, { path: `${cwd}/src/main.ts`, content: "export {};" }],
+    output: "src/main.ts(1,1): error TS2322: Example.\n", status: 2, diagnostics: undefined };
+  const [entry] = plan([record], [projectCapture]);
+  expect(await entry!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args: projectArgs } } });
+  expect(await entry!.reference()).toMatchObject({ status: "ok", outcome: { rawOutput: { stdout: projectCapture.output, stderr: "" } } });
 });
