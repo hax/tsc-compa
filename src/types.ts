@@ -201,6 +201,12 @@ export interface Adapter {
    * 的冒烟模式（--mode fixed），这种模式的结果不能作为兼容性结论。
    */
   readonly fixedOptions?: CompilerOptions;
+  /**
+   * The adapter can execute ProjectInput.program (API synthetic program with
+   * in-process compiler options). CLI adapters and adapters without a verified
+   * Project-diagnostic contract must leave this false.
+   */
+  readonly supportsProgramInput?: boolean;
   init?(): Promise<void>;
   check(input: CaseInput): Promise<CaseOutcome>;
   checkProject?(id: string, input: ProjectInput): Promise<CaseOutcome>;

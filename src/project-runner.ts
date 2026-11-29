@@ -18,6 +18,8 @@ export interface ProjectCaseRecord extends CaseRecord {
     cwd: string;
     invocation: ProjectInput["invocation"];
     files: readonly ({ path: string; sha256: string } | { path: string; target: string })[];
+    /** Direct-program options, when present; they never become argv. */
+    program?: ProjectInput["program"];
   };
 }
 
@@ -32,12 +34,17 @@ export async function runProjectCase(
   reference: ReferenceEvidence,
   check: ProjectChecker | undefined,
   equivalentCodes?: readonly (readonly number[])[],
+  supportsProgramInput = false,
 ): Promise<ProjectCaseRecord> {
   if (restoration.status !== "ok") return uncovered(id, "input", restoration.reason);
   const { input } = restoration;
   const inputEvidence = { sha256: sha256(JSON.stringify(input)), cwd: input.cwd, invocation: input.invocation,
-    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }) };
+    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }),
+    ...(input.program === undefined ? {} : { program: input.program }) };
   if (check === undefined) return { ...uncovered(id, "invocation", "该适配器没有能保留此项目调用的入口", true), inputEvidence };
+  if (input.program !== undefined && supportsProgramInput !== true) {
+    return { ...uncovered(id, "invocation", "该适配器没有 direct-program 入口，不能把 program.compilerOptions 伪装成 CLI argv", true), inputEvidence };
+  }
   let outcome: CaseOutcome;
   try {
     outcome = await check(id, restoration.input);

@@ -37,7 +37,7 @@ export const OFFICIAL_HARNESS_SOURCE_EVIDENCE = {
 } as const;
 
 export type OfficialCompilerOptionTransport =
-  | { kind: "cli-argv"; flag: string }
+  | { kind: "cli-argv"; flag: string; value: "string" | "number" | "boolean" | "enum" | "list" }
   | { kind: "unsupported"; observedCode: number };
 
 export interface OfficialRunnerCompilerOption {
@@ -72,7 +72,7 @@ const RUNNER_COMPILER_OPTIONS: readonly OfficialRunnerCompilerOption[] = [
   {
     name: "noErrorTruncation",
     source: "official-runner-extended-compiler-option",
-    cli: { kind: "cli-argv", flag: "--noErrorTruncation" },
+    cli: { kind: "cli-argv", flag: "--noErrorTruncation", value: "boolean" },
     apiProgramOption: "noErrorTruncation",
     projectInputEntrypoint: "files-args",
     officialEffect: "官方默认先强制 true，TestConfiguration 随后的显式 false 可覆盖它。",
@@ -88,7 +88,7 @@ const RUNNER_COMPILER_OPTIONS: readonly OfficialRunnerCompilerOption[] = [
   {
     name: "noCheck",
     source: "official-runner-extended-compiler-option",
-    cli: { kind: "cli-argv", flag: "--noCheck" },
+    cli: { kind: "cli-argv", flag: "--noCheck", value: "boolean" },
     apiProgramOption: "noCheck",
     projectInputEntrypoint: "files-args",
     officialEffect: "跳过 checker；固定 tsc CLI 接受该选项。",
@@ -186,6 +186,90 @@ export function officialRunnerProgramOptions(
   }));
 }
 
+
+/**
+ * 官方 TestConfiguration 的字符串选项转换为 pinned TS7 synthetic program 的
+ * RawCompilerOptions。这里只覆盖 Program 构造所需的标量与列表；未知选项不猜测，
+ * 由调用方显式拒绝。枚举值必须用固定 SDK 的数值，字符串会被 Go 后端 panic。
+ *
+ * CompileFiles 先设置 newLine/skipDefaultLibCheck/noErrorTruncation 的固定默认，
+ * 再应用 TestConfiguration；所以这里也从同一组默认值开始，允许显式覆盖。
+ */
+const PROGRAM_ENUMS = {
+  target: { es5: 1, es6: 2, es2015: 2, es2016: 3, es2017: 4, es2018: 5, es2019: 6, es2020: 7, es2021: 8, es2022: 9, es2023: 10, es2024: 11, es2025: 12, es2026: 13, esnext: 99, latest: 99, json: 100 },
+  module: { none: 0, commonjs: 1, amd: 2, umd: 3, system: 4, es6: 5, es2015: 5, es2020: 6, es2022: 7, esnext: 99, node16: 100, node18: 101, node20: 102, nodenext: 199, preserve: 200 },
+  moduleresolution: { classic: 1, node10: 2, node: 2, node16: 3, nodenext: 99, bundler: 100 },
+  moduledetection: { none: 0, auto: 1, legacy: 2, force: 3 },
+  newline: { none: 0, crlf: 1, lf: 2 },
+  jsx: { none: 0, preserve: 1, react: 2, "react-native": 3, "react-jsx": 4, "react-jsxdev": 5 },
+} as const;
+
+const PROGRAM_STRINGS = new Set(["outdir", "outfile", "rootdir", "declarationdir", "tsbuildinfofile", "baseurl", "jsxfactory", "jsxfragmentfactory", "jsximportsource", "reactnamespace", "sourceroot", "maproot"]);
+const PROGRAM_LISTS = new Set(["lib", "types", "typeroots", "rootdirs", "modulesuffixes", "customconditions"]);
+const PROGRAM_IGNORED = new Set(["filename", "baselinefile", "includebuiltfile", "libfiles", "notypesandsymbols", "fullemitpaths", "reportdiagnostics", "capturesuggestions", "runexternalcode", "usecasesensitivefilenames", "typescriptversion", "noimplicitreferences", "symlink", "link", "currentdirectory"]);
+
+const PROGRAM_BOOLS: Readonly<Record<string, string>> = {
+  allowjs: "allowJs", checkjs: "checkJs", strict: "strict",
+  strictnullchecks: "strictNullChecks", strictfunctiontypes: "strictFunctionTypes",
+  strictbindcallapply: "strictBindCallApply", strictpropertyinitialization: "strictPropertyInitialization",
+  strictbuiltiniteratorreturn: "strictBuiltinIteratorReturn", noimplicitany: "noImplicitAny",
+  noimplicitthis: "noImplicitThis", alwaysstrict: "alwaysStrict",
+  useunknownincatchvariables: "useUnknownInCatchVariables", exactoptionalpropertytypes: "exactOptionalPropertyTypes",
+  nouncheckedindexedaccess: "noUncheckedIndexedAccess",
+  nopropertyaccessfromindexsignature: "noPropertyAccessFromIndexSignature",
+  noimplicitoverride: "noImplicitOverride", nounusedlocals: "noUnusedLocals",
+  nounusedparameters: "noUnusedParameters", nofallthroughcasesinswitch: "noFallthroughCasesInSwitch",
+  noimplicitreturns: "noImplicitReturns", esmoduleinterop: "esModuleInterop",
+  allowsyntheticdefaultimports: "allowSyntheticDefaultImports", skiplibcheck: "skipLibCheck",
+  skipdefaultlibcheck: "skipDefaultLibCheck", usedefineforclassfields: "useDefineForClassFields",
+  experimentaldecorators: "experimentalDecorators", isolatedmodules: "isolatedModules",
+  verbatimmodulesyntax: "verbatimModuleSyntax", erasablesyntaxonly: "erasableSyntaxOnly",
+  allowunreachablecode: "allowUnreachableCode", allowunusedlabels: "allowUnusedLabels",
+  noresolve: "noResolve", resolvejsonmodule: "resolveJsonModule",
+  allowimportingtsextensions: "allowImportingTsExtensions",
+  allowarbitraryextensions: "allowArbitraryExtensions",
+  nouncheckedsideeffectimports: "noUncheckedSideEffectImports", preservesymlinks: "preserveSymlinks",
+  declaration: "declaration", emitdeclarationonly: "emitDeclarationOnly", noemit: "noEmit",
+  noemitonerror: "noEmitOnError", incremental: "incremental", composite: "composite",
+  declarationmap: "declarationMap", downleveliteration: "downlevelIteration",
+  importhelpers: "importHelpers", removecomments: "removeComments", sourcemap: "sourceMap",
+  inlinesourcemap: "inlineSourceMap", traceresolution: "traceResolution",
+  suppressoutputpathcheck: "suppressOutputPathCheck", allownontsextensions: "allowNonTsExtensions",
+  noerrortruncation: "noErrorTruncation", nocheck: "noCheck",
+};
+
+/** Convert TestConfiguration keys to RawCompilerOptions, preserving exact booleans/lists. */
+export function officialProgramCompilerOptions(
+  settings: Readonly<Record<string, string>> | ReadonlyMap<string, string>,
+): Readonly<Record<string, unknown>> {
+  const entries = settings instanceof Map ? [...settings.entries()] : Object.entries(settings);
+  // CompileFiles' fixed defaults run before TestConfiguration. Explicit values
+  // in settings may override them, including noErrorTruncation=false.
+  const out: Record<string, unknown> = { newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true };
+  for (const [rawName, rawValue] of entries) {
+    const name = rawName.toLowerCase();
+    const value = rawValue.trim();
+    if (name === "filename" || PROGRAM_IGNORED.has(name)) continue;
+    const enumValues = PROGRAM_ENUMS[name as keyof typeof PROGRAM_ENUMS];
+    if (enumValues !== undefined) {
+      const numeric = enumValues[value.toLowerCase() as keyof typeof enumValues];
+      if (numeric === undefined) throw new Error(`官方 program 选项 ${rawName} 的值无法转换：${rawValue}`);
+      out[name === "newline" ? "newLine" : name] = numeric;
+      continue;
+    }
+    if (PROGRAM_STRINGS.has(name)) { out[name] = value; continue; }
+    if (PROGRAM_LISTS.has(name)) { out[name] = value.split(",").map((item: string) => item.trim()).filter(Boolean); continue; }
+    const canonical = PROGRAM_BOOLS[name];
+    if (canonical !== undefined) {
+      if (!/^(?:true|false)$/i.test(value)) throw new Error(`官方 program 布尔选项 ${rawName} 的值无效：${rawValue}`);
+      out[canonical] = value.toLowerCase() === "true";
+      continue;
+    }
+    throw new Error(`官方 program 选项 ${rawName} 尚未映射到 RawCompilerOptions`);
+  }
+  return out;
+}
+
 export type OfficialDiagnosticGroup =
   | "config-file"
   | "program"
@@ -206,12 +290,17 @@ export interface OfficialDiagnosticCollectionPlan {
   collectSemanticAfterSyntactic: true;
   /** 这是官方 in-process Program 口径，不等同于固定 tsc CLI 的提前停止口径。 */
   cliSemanticGating: false;
+  /** pre/post 是两次独立 createProgram；pre 强制 traceResolution=false。 */
+  programCreation: "independent-pre-post";
+  /** Emit 在 post Program 上、post 诊断之前执行。 */
+  emitOn: "post-emit";
   passes: readonly [OfficialDiagnosticPassPlan, OfficialDiagnosticPassPlan];
   sortAndDeduplicate: true;
+  /** 两遍各自 SortAndDeduplicate 后比较数量；相等时始终取 post。 */
+  countComparison: "sorted-deduplicated-count";
+  equalCountSelection: "post-emit";
   /** post-emit 诊断数不同时，官方取较短一侧并追加一条计数差异诊断。 */
   countMismatch: "shorter-pass-plus-ad-hoc-diagnostic";
-  /** 主代理若支持 emit，须在 post-emit pass 前调用一次 Emit。 */
-  emitBetweenPasses: true;
   /** 以上均为固定提交 compileFilesWithHost 的直接行为。 */
   authority: typeof OFFICIAL_HARNESS_SOURCE_EVIDENCE.harnessUtil.compileFilesWithHost;
 }
@@ -225,13 +314,14 @@ export interface OfficialDiagnosticCollectionPlan {
  */
 export function officialDiagnosticCollectionPlan(options: {
   emitDeclarations: boolean;
-  captureSuggestions: boolean;
+  captureSuggestions?: boolean;
 }): OfficialDiagnosticCollectionPlan {
+  const captureSuggestions = options.captureSuggestions ?? false;
   const pre: OfficialDiagnosticPassPlan = {
     stage: "pre-emit",
     groups: [
       "config-file", "program", "syntactic", "semantic", "global",
-      ...(options.captureSuggestions ? ["suggestion" as const] : []),
+      ...(captureSuggestions ? ["suggestion" as const] : []),
       ...(options.emitDeclarations ? ["declaration" as const] : []),
     ],
   };
@@ -240,16 +330,19 @@ export function officialDiagnosticCollectionPlan(options: {
     groups: [
       "config-file", "program", "syntactic", "semantic", "global",
       ...(options.emitDeclarations ? ["declaration" as const] : []),
-      ...(options.captureSuggestions ? ["suggestion" as const] : []),
+      ...(captureSuggestions ? ["suggestion" as const] : []),
     ],
   };
   return {
     collectSemanticAfterSyntactic: true,
     cliSemanticGating: false,
+    programCreation: "independent-pre-post",
+    emitOn: "post-emit",
     passes: [pre, post],
     sortAndDeduplicate: true,
+    countComparison: "sorted-deduplicated-count",
+    equalCountSelection: "post-emit",
     countMismatch: "shorter-pass-plus-ad-hoc-diagnostic",
-    emitBetweenPasses: true,
     authority: OFFICIAL_HARNESS_SOURCE_EVIDENCE.harnessUtil.compileFilesWithHost,
   };
 }

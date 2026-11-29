@@ -29,10 +29,37 @@ export type ProjectInvocation =
   | { kind: "cli"; args: readonly string[] }
   | { kind: "files"; files: readonly string[]; args: readonly string[] };
 
+/**
+ * Direct-program options for the official compiler runner's two independent
+ * programs.
+ *
+ * compileFilesWithHost creates a pre-emit Program with TraceResolution forced
+ * false, collects and sort/deduplicates its diagnostics, then creates a second
+ * post-emit Program from the unmodified options and emits on that Program.
+ * Reusing one program (pre -> emit -> post) is not equivalent and is rejected
+ * by this contract.
+ */
+export interface ProjectProgramOptions {
+  /** Effective post-emit compiler options. */
+  compilerOptions: Readonly<Record<string, unknown>>;
+  /** Clone used for the independent pre-emit Program; traceResolution=false. */
+  preCompilerOptions: Readonly<Record<string, unknown>>;
+  diagnosticPolicy: "official-program";
+  /** pre and post must be separate createProgram instances. */
+  programPasses: "independent-pre-post";
+  /** Emit runs on the post-emit Program before its diagnostics are queried. */
+  emitOn: "post-emit";
+}
+
 export interface ProjectInput {
   files: readonly ProjectFile[];
   cwd: string;
   invocation: ProjectInvocation;
+  /**
+   * API-only synthetic program options. CLI adapters must leave this input
+   * unexecuted; silently encoding it into argv changes the test question.
+   */
+  program?: ProjectProgramOptions;
 }
 
 export type ProjectInputIssueCode =
@@ -45,7 +72,8 @@ export type ProjectInputIssueCode =
   | "symlink-target-escape"
   | "symlink-traversal-ambiguous"
   | "invalid-symlink-target"
-  | "invalid-invocation";
+  | "invalid-invocation"
+  | "invalid-program-options";
 
 export interface ProjectInputIssue {
   code: ProjectInputIssueCode;
@@ -83,7 +111,23 @@ export interface MaterializedProjectInput {
   symlinks: readonly MaterializedProjectSymlink[];
   /** 绝对路径化后的入口；`args` 保持调用方给出的相对形式。 */
   invocation: MaterializedProjectInvocation;
+  /**
+   * Direct-program options rebased against cwd. Present only for
+   * `files` + `program`; CLI consumers must refuse it rather than project it
+   * into argv.
+   */
+  program?: MaterializedProjectProgramOptions;
 }
+
+export interface MaterializedProjectProgramOptions {
+  compilerOptions: Readonly<Record<string, unknown>>;
+  preCompilerOptions: Readonly<Record<string, unknown>>;
+  diagnosticPolicy: "official-program";
+  programPasses: "independent-pre-post";
+  emitOn: "post-emit";
+}
+
+const PROGRAM_PATH_OPTIONS = new Set(["outdir", "outfile", "rootdir", "declarationdir", "tsbuildinfofile", "baseurl"]);
 
 function isFile(file: ProjectFile): file is { path: string; text: string; kind?: "file" } {
   return file.kind !== "symlink";
@@ -235,6 +279,41 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
     for (const file of invocation.files) checkInvocationPath(file, "invocation.files");
   }
 
+  if (input.program !== undefined) {
+    if (invocation.kind !== "files") {
+      issues.push(pathIssue("invalid-program-options", "program 只能与 files 调用一起使用", "program"));
+    } else if (invocation.args.length > 0) {
+      issues.push(pathIssue("invalid-program-options", "program 输入不能同时携带 CLI args", "program"));
+    }
+    if (input.program.diagnosticPolicy !== "official-program") {
+      issues.push(pathIssue("invalid-program-options", "program.diagnosticPolicy 必须是 official-program", "program.diagnosticPolicy"));
+    }
+    if (input.program.programPasses !== "independent-pre-post") {
+      issues.push(pathIssue("invalid-program-options", "program.programPasses 必须是 independent-pre-post", "program.programPasses"));
+    }
+    if (input.program.emitOn !== "post-emit") {
+      issues.push(pathIssue("invalid-program-options", "program.emitOn 必须是 post-emit", "program.emitOn"));
+    }
+    for (const [field, options] of [["compilerOptions", input.program.compilerOptions], ["preCompilerOptions", input.program.preCompilerOptions]] as const) {
+      if (typeof options !== "object" || options === null || Array.isArray(options)) {
+        issues.push(pathIssue("invalid-program-options", `program.${field} 必须是对象`, `program.${field}`));
+        continue;
+      }
+      for (const [name, value] of Object.entries(options)) {
+        if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+          issues.push(pathIssue("invalid-program-options", `program.${field}.${name} 不是可序列化值`, `program.${field}.${name}`));
+        } else if (Array.isArray(value) && value.some((item) => typeof item !== "string")) {
+          issues.push(pathIssue("invalid-program-options", `program.${field}.${name} 必须是字符串数组`, `program.${field}.${name}`));
+        } else if (typeof value === "object" && !Array.isArray(value) && value !== null) {
+          issues.push(pathIssue("invalid-program-options", `program.${field}.${name} 不支持嵌套对象`, `program.${field}.${name}`));
+        }
+      }
+    }
+    if (input.program.preCompilerOptions.traceResolution !== false) {
+      issues.push(pathIssue("invalid-program-options", "program.preCompilerOptions.traceResolution 必须为 false", "program.preCompilerOptions.traceResolution"));
+    }
+  }
+
   return issues.length === 0 ? { ok: true } : { ok: false, issues };
 }
 
@@ -306,5 +385,23 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
       break;
   }
 
-  return { root, cwd, files: filePaths, symlinks, invocation };
+  const fromCwd = (path: string): string => {
+    const full = resolve(cwd, path);
+    if (full !== root && !full.startsWith(rootPrefix)) throw new Error(`program 路径越出项目根：${path}`);
+    return full;
+  };
+  const rebase = (options: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
+    Object.fromEntries(Object.entries(options).map(([name, value]) => {
+      if (typeof value !== "string" || !PROGRAM_PATH_OPTIONS.has(name.toLowerCase())) return [name, value];
+      return [name, fromCwd(value)];
+    }));
+  const program = input.program === undefined ? undefined : {
+    diagnosticPolicy: input.program.diagnosticPolicy,
+    programPasses: "independent-pre-post" as const,
+    emitOn: "post-emit" as const,
+    compilerOptions: rebase(input.program.compilerOptions),
+    preCompilerOptions: rebase(input.program.preCompilerOptions),
+  } as const;
+
+  return { root, cwd, files: filePaths, symlinks, invocation, ...(program === undefined ? {} : { program }) };
 }

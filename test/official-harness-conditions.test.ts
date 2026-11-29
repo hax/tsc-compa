@@ -7,6 +7,7 @@ import {
   officialDiagnosticCollectionPlan,
   officialRunnerCompilerOption,
   officialRunnerProgramOptions,
+  officialProgramCompilerOptions,
 } from "../src/official-harness-conditions.ts";
 
 describe("official runner compiler conditions", () => {
@@ -60,6 +61,23 @@ describe("official runner compiler conditions", () => {
     expect(assessOfficialCompilerConditions({ nocheck: "true" }, { destination: "project" }).reason).toContain("只带原始 configPath");
   });
 
+  test("program compiler options use pinned enum numbers and keep explicit false", () => {
+    expect(officialProgramCompilerOptions({
+      target: "es2015", module: "commonjs", moduleresolution: "node10",
+      strict: "true", strictnullchecks: "false", suppressoutputpathcheck: "true",
+      noerrortruncation: "false", allowjs: "true", filename: "0.js", lib: "es5,dom",
+    })).toEqual({
+      newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: false,
+      target: 2, module: 1, moduleresolution: 2, allowJs: true,
+      strict: true, strictNullChecks: false, suppressOutputPathCheck: true, lib: ["es5", "dom"],
+    });
+    expect(officialProgramCompilerOptions({ target: "esnext", module: "preserve", moduleresolution: "bundler", jsx: "react-jsx" }))
+      .toEqual({
+        newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true,
+        target: 99, module: 200, moduleresolution: 100, jsx: 4,
+      });
+  });
+
   test("CLI-representable runner options remain eligible, including explicit false", () => {
     const noErrorTruncation = officialRunnerCompilerOption("noerrortruncation");
     expect(noErrorTruncation).toMatchObject({ cli: { kind: "cli-argv", flag: "--noErrorTruncation" }, projectInputEntrypoint: "files-args" });
@@ -90,7 +108,10 @@ describe("official compileFilesWithHost diagnostic collection", () => {
     ]);
     expect(plan).toMatchObject({
       sortAndDeduplicate: true,
-      emitBetweenPasses: true,
+      programCreation: "independent-pre-post",
+      emitOn: "post-emit",
+      countComparison: "sorted-deduplicated-count",
+      equalCountSelection: "post-emit",
       countMismatch: "shorter-pass-plus-ad-hoc-diagnostic",
     });
     expect(plan.authority.lines).toEqual([602, 696]);

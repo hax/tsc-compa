@@ -27,12 +27,13 @@ const SUPPRESS_OUTPUT_PATH_IDS = [
 ] as const;
 
 const SOURCE = "// @target: es2015\n// @allowJS: true\n// @suppressOutputPathCheck: true\n\n// @filename: 0.js\n// @ts-check\nfoo();\n";
+const ordinarySource = "// @target: es2015\n\n// @filename: a.ts\nconst x: string = 1;\n";
 const reference: ReferenceEvidence = { status: "ok", outcome: { diagnostics: [], fullText: "" } };
 
 function entry(source: string, settings: Readonly<Record<string, string>>, text = SOURCE): OfficialInventoryEntry {
   return {
     id: `${source}#default`,
-    suite: "conformance",
+    suite: source.startsWith("compiler/") ? "compiler" : "conformance",
     source,
     sourceSha256: sha256(text),
     status: "enumerated",
@@ -42,9 +43,8 @@ function entry(source: string, settings: Readonly<Record<string, string>>, text 
   };
 }
 
-test("all 13 suppressOutputPathCheck instances are harness gaps before candidate execution", async () => {
+test("all 13 suppressOutputPathCheck cases restore to Program inputs with no argv", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "tsc-official-conditions-"));
-  let candidateCalls = 0;
   try {
     for (const source of SUPPRESS_OUTPUT_PATH_IDS) {
       const file = join(checkout, "tsc/testdata/tests/cases", source);
@@ -54,64 +54,80 @@ test("all 13 suppressOutputPathCheck instances are harness gaps before candidate
         target: "es2015", allowjs: "true", filename: "0.js", suppressoutputpathcheck: "true",
       }));
       const restoration = await planned.restore();
-      expect(restoration).toMatchObject({ status: "uncovered" });
-      if (restoration.status !== "uncovered") continue;
-      expect(restoration.reason).toContain("suppressOutputPathCheck=true");
-      expect(restoration.reason).toContain("不能作为候选配置拒绝或候选失败");
-      const row = await runProjectCase(planned.id, restoration, reference, async () => {
-        candidateCalls++;
-        throw new Error("must not run");
+      expect(restoration).toMatchObject({ status: "ok" });
+      if (restoration.status !== "ok") continue;
+      expect(restoration.input.program?.compilerOptions).toMatchObject({
+        target: 2, allowJs: true, suppressOutputPathCheck: true,
+        newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true,
       });
-      expect(row.coverage).toEqual({
-        result: "uncovered", stage: "input", reason: restoration.reason, restored: false, executed: false,
-      });
+      expect(restoration.input.program?.programPasses).toBe("independent-pre-post");
+      expect(restoration.input.program?.emitOn).toBe("post-emit");
+      expect(restoration.input.program?.preCompilerOptions.traceResolution).toBe(false);
+      expect(restoration.input.invocation.kind).toBe("files");
+      expect(restoration.input.invocation.kind === "files" ? restoration.input.invocation.args : ["unexpected"]).toEqual([]);
     }
-    expect(candidateCalls).toBe(0);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
 });
 
-test("allowNonTsExtensions is not misencoded as a CLI option", async () => {
+test("ordinary compiler case is Program-backed, not real CLI", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "tsc-official-conditions-"));
-  let candidateCalls = 0;
   try {
-    const source = "conformance/jsdoc/allowNonTs.ts";
+    const source = "compiler/ordinary.ts";
     const file = join(checkout, "tsc/testdata/tests/cases", source);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, SOURCE);
-    const planned = officialProjectCase(checkout, entry(source, {
-      target: "esnext", allownontsextensions: "true",
-    }));
+    writeFileSync(file, ordinarySource);
+    const planned = officialProjectCase(checkout, entry(source, { target: "es2015" }, ordinarySource));
     const restoration = await planned.restore();
-    expect(restoration).toMatchObject({ status: "uncovered" });
-    if (restoration.status !== "uncovered") return;
-    expect(restoration.reason).toContain("allowNonTsExtensions=true");
-    expect(restoration.reason).toContain("TS5025");
-    const row = await runProjectCase(planned.id, restoration, reference, async () => {
-      candidateCalls++;
-      throw new Error("must not run");
-    });
-    expect(row.coverage.result).toBe("uncovered");
-    expect(candidateCalls).toBe(0);
+    expect(restoration).toMatchObject({ status: "ok" });
+    if (restoration.status !== "ok") return;
+    expect(restoration.input.program?.compilerOptions).toMatchObject({ target: 2, newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true });
+    expect(restoration.input.invocation.kind).toBe("files");
+    expect(restoration.input.invocation.kind === "files" ? restoration.input.invocation.args : ["unexpected"]).toEqual([]);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
 });
 
-test("a CLI-representable noCheck condition still reaches restoration", async () => {
+test("CLI-only candidate leaves Program-backed cases invocation-uncovered", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "tsc-official-conditions-"));
   try {
-    const source = "compiler/noCheck.ts";
+    const source = "compiler/ordinary.ts";
     const file = join(checkout, "tsc/testdata/tests/cases", source);
     mkdirSync(dirname(file), { recursive: true });
-    const text = "// @target: es2015\n// @noCheck: true\n\n// @filename: a.ts\nexport {};\n";
-    writeFileSync(file, text);
-    const planned = officialProjectCase(checkout, entry(source, { target: "es2015", nocheck: "true" }, text));
+    writeFileSync(file, ordinarySource);
+    const planned = officialProjectCase(checkout, entry(source, { target: "es2015" }, ordinarySource));
     const restoration = await planned.restore();
     expect(restoration.status).toBe("ok");
+    let calls = 0;
+    const row = await runProjectCase(planned.id, restoration, reference, async () => {
+      calls++;
+      throw new Error("CLI-only adapter must not run");
+    }, undefined, false);
+    expect(calls).toBe(0);
+    expect(row.coverage).toMatchObject({ result: "uncovered", stage: "invocation", restored: true, executed: false });
+    expect(row.skipReason).toContain("direct-program");
+    expect(row.skipReason).toContain("伪装成 CLI argv");
+    expect(row.coverage.result).not.toBe("configuration-rejected");
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("allowNonTsExtensions is restored through Program options, never CLI", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-official-conditions-"));
+  try {
+    const source = "compiler/allowNonTs.ts";
+    const file = join(checkout, "tsc/testdata/tests/cases", source);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, ordinarySource);
+    const planned = officialProjectCase(checkout, entry(source, { target: "esnext", allownontsextensions: "true" }, ordinarySource));
+    const restoration = await planned.restore();
+    expect(restoration).toMatchObject({ status: "ok" });
     if (restoration.status !== "ok" || restoration.input.invocation.kind !== "files") return;
-    expect(restoration.input.invocation.args).toContain("--nocheck");
+    expect(restoration.input.invocation.args).toEqual([]);
+    expect(restoration.input.program?.compilerOptions).toMatchObject({ target: 99, allowNonTsExtensions: true });
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }

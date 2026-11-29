@@ -8,7 +8,7 @@ import type { RunMeta } from "../src/compare.ts";
 import { decodeCaseText } from "../src/discover.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
-import { assessOfficialCompilerConditions } from "../src/official-harness-conditions.ts";
+import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCompilerProgramInput } from "../src/official-runner-boundary.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
@@ -60,12 +60,7 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
       const corpus = join(checkout, "tsc/testdata/tests/cases");
       const raw = decodeCaseText(readFileSync(localPath(corpus, entry.source)));
       if (sha256(raw) !== entry.sourceSha256) return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
-      // The compiler runner applies TestConfiguration in-process after its fixed
-      // defaults. Options such as suppressOutputPathCheck have no equivalent
-      // real-CLI argv; encoding them as argv makes the fixed tsc reject the
-      // input with TS5023 and misclassifies the harness as a candidate failure.
-      const conditions = assessOfficialCompilerConditions(entry.configuration.settings);
-      if (conditions.status !== "ok") return { status: "uncovered", reason: conditions.reason! };
+      // The official compiler/conformance reference comes from Program, not CLI.
       const lib = officialTestLibDirOf(checkout);
       const libDir = "path" in lib ? lib.path : undefined;
       const result = restoreOfficialCompilerCase({ sourceId: entry.source, text: raw,
@@ -77,17 +72,11 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
         }
         return { status: "uncovered", reason: result.details.length > 0 ? result.details.join("；") : result.reason };
       }
-      // The compiler runner sets these before constructing a program. For direct
-      // file inputs the CLI can express them without touching a project config.
-      // Opening a raw project has no equivalent override via the snapshot API.
-      // Until that distinction is supported, don't compare the different call.
-      if (result.project.invocation.kind !== "files") {
-        return { status: "uncovered", reason: "原项目配置与官方运行器的固定设置尚不能同时交付" };
+      const direct = officialCompilerProgramInput(result.project, entry.configuration.settings);
+      if (direct.status !== "ok" || direct.input === null) {
+        return { status: "uncovered", reason: direct.reason ?? "官方 Program 输入无法构造" };
       }
-      const explicit = new Set(result.project.invocation.args.filter((arg) => arg.startsWith("--")).map((arg) => arg.toLowerCase()));
-      const before = [["--newLine", "crlf"], ["--skipDefaultLibCheck", "true"], ["--noErrorTruncation", "true"]]
-        .filter(([flag]) => !explicit.has(flag!.toLowerCase())).flat();
-      project = { ...result.project, invocation: { ...result.project.invocation, args: [...before, ...result.project.invocation.args] } };
+      project = direct.input;
       return { status: "ok", input: project };
     },
     reference: () => project === undefined ? { status: "uncovered", reason: "用例输入尚未还原" } :
@@ -112,16 +101,20 @@ async function main(args: string[]) {
   const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
   const corpus = `microsoft/TypeScript@${inventory.authority.runnerCommit}`;
   const meta: RunMeta = { suite: `官方 compiler/conformance（分片 ${index}/${total}）`, corpus, corpusRef: corpus,
-    adapter: adapter.name, mode: "official", verdictEligible: adapter.checkProject !== undefined,
+    adapter: adapter.name, mode: "official", verdictEligible: adapter.checkProject !== undefined && adapter.supportsProgramInput === true,
     tscVersion: inventory.authority.typescriptVersion, tscBin: reference.path, generatedAt: new Date().toISOString(), selectedCases: cases.length,
     manifest: { path: resolve(inventoryPath), sha256: sha256(raw), selectedIdsSha256: sha256(JSON.stringify(cases.map(({ id }) => id))), parsedInputsSha256: sha256(raw) },
     tools: { runner: `Bun ${Bun.version} (${Bun.revision})`, platform: `${process.platform}/${process.arch}`, reference, candidate },
   };
+  if (adapter.checkProject !== undefined && adapter.supportsProgramInput !== true) {
+    console.log(OFFICIAL_PROGRAM_INVOCATION_GAP);
+  }
   try {
     // compiler/conformance is a verified category count, not the complete
     // official type-check inventory (project and real CLI suites still absent).
     await runProjectSuite({ cases, enumeratedCategories: inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances })) },
-      adapter.checkProject?.bind(adapter), meta, { dir: out, report: true });
+      adapter.checkProject?.bind(adapter), meta, { dir: out, report: true }, undefined,
+      { supportsProgramInput: adapter.supportsProgramInput === true });
   } finally {
     await adapter.close?.();
   }

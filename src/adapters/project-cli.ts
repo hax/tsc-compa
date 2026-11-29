@@ -94,6 +94,13 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
       };
     }
 
+    if (materialized.program !== undefined) {
+      return {
+        id, status: "skip", executed: false, diagnostics: [],
+        skipReason: "CLI 适配器没有 direct-program 入口，不能把 program.compilerOptions 编码成 argv",
+      };
+    }
+
     let plan: ProjectCliInvocation;
     try {
       options.prepare?.(materialized);

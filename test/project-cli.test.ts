@@ -76,6 +76,23 @@ describe("shared project-input materialization", () => {
     });
   });
 
+  test("program input is refused by the CLI executor instead of becoming argv", () => {
+    const root = mkdtempSync(join(tmpdir(), "tsc-project-root-"));
+    try {
+      const outcome = runProjectCli("program", {
+        files: [{ path: "a.ts", text: "export {};" }],
+        cwd: ".",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit", compilerOptions: { suppressOutputPathCheck: true }, preCompilerOptions: { suppressOutputPathCheck: true, traceResolution: false } },
+      }, {
+        invocation: () => ({ args: ["unreachable"], timeoutMs: 1000, lastNormalExit: 2 }),
+        parse: () => ({ status: "ok", diagnostics: [] }),
+      });
+      expect(outcome).toMatchObject({ status: "skip", executed: false });
+      expect(outcome.skipReason).toContain("direct-program");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("escaping and absolute paths are rejected by the shared validator", () => {
     for (const files of [
       [{ path: "../a.ts", text: "" }],

@@ -128,6 +128,57 @@ test("绝对 target 和路径越界仍显式拒绝", () => {
   if (!validation.ok) expect(validation.issues.some((issue) => issue.code === "invalid-symlink-target")).toBe(true);
 });
 
+test("program options require files invocation, no CLI args and serializable values", () => {
+  const base: ProjectInput = {
+    files: [{ path: "a.ts", text: "export {};" }],
+    cwd: ".",
+    invocation: { kind: "files", files: ["a.ts"], args: [] },
+    program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit", compilerOptions: { target: 2, suppressOutputPathCheck: true }, preCompilerOptions: { target: 2, suppressOutputPathCheck: true, traceResolution: false } },
+  };
+  expect(validateProjectInput(base)).toEqual({ ok: true });
+  for (const input of [
+    { ...base, invocation: { kind: "project" as const, configPath: "tsconfig.json" } },
+    { ...base, invocation: { kind: "files" as const, files: ["a.ts"], args: ["--target", "es2015"] } },
+    { ...base, program: { ...base.program!, diagnosticPolicy: "cli" as never } },
+    { ...base, program: { ...base.program!, programPasses: "shared-program" as never } },
+    { ...base, program: { ...base.program!, emitOn: "pre-emit" as never } },
+    { ...base, program: { ...base.program!, preCompilerOptions: { ...base.program!.preCompilerOptions, traceResolution: true } } },
+    { ...base, program: { ...base.program!, compilerOptions: { target: undefined as never } } },
+    { ...base, program: { ...base.program!, compilerOptions: { lib: [2 as never] } } },
+    { ...base, program: { ...base.program!, compilerOptions: { paths: { x: ["y"] } } } },
+  ]) {
+    const validation = validateProjectInput(input);
+    expect(validation.ok).toBe(false);
+    if (!validation.ok) expect(validation.issues.some((issue) => issue.code === "invalid-program-options")).toBe(true);
+  }
+});
+
+test("materialize rebases program path options and never adds them to argv", () => {
+  fixture((root) => {
+    const input: ProjectInput = {
+      files: [{ path: "src/a.ts", text: "export {};" }, { path: "src/tsconfig.json", text: "{}" }],
+      cwd: "src",
+      invocation: { kind: "files", files: ["src/a.ts"], args: [] },
+      program: {
+        diagnosticPolicy: "official-program",
+        programPasses: "independent-pre-post",
+        emitOn: "post-emit",
+        compilerOptions: { target: 2, outDir: "out", types: ["node"], suppressOutputPathCheck: true },
+        preCompilerOptions: { target: 2, outDir: "out", types: ["node"], suppressOutputPathCheck: true, traceResolution: false },
+      },
+    };
+    const materialized = materializeProjectInput(root, input);
+    expect(materialized.program).toEqual({
+      diagnosticPolicy: "official-program",
+      programPasses: "independent-pre-post",
+      emitOn: "post-emit",
+      compilerOptions: { target: 2, outDir: join(root, "src/out"), types: ["node"], suppressOutputPathCheck: true },
+      preCompilerOptions: { target: 2, outDir: join(root, "src/out"), types: ["node"], suppressOutputPathCheck: true, traceResolution: false },
+    });
+    expect(materialized.invocation).toEqual({ kind: "files", files: [join(root, "src/a.ts")], args: [] });
+  });
+});
+
 test("同一路径的文件与链接声明冲突", () => {
   const dir = mkdtempSync(join(tmpdir(), "tsc-compa-project-input-"));
   try {
