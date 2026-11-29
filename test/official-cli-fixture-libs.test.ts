@@ -1,15 +1,17 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { deliverFixtureLibs } from "../scripts/fixture-lib-candidate.ts";
+import { deliverFixtureLibs, pinnedNpmNative } from "../scripts/fixture-lib-candidate.ts";
+import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { plannedOfficialCliCases } from "../scripts/official-cli-suite.ts";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 
-const REAL_TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
+const WRAPPER_TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
+const REAL_TSC = pinnedNpmNative().native.path;
 const CORPUS = process.env.TSC_PINNED_CORPUS ?? "/private/tmp/ts-pinned-source";
-const hasFixtureSource = existsSync(join(CORPUS, "tsc/internal/execute/tsctests/sys.go")) && existsSync(REAL_TSC);
+const hasFixtureSource = existsSync(join(CORPUS, "tsc/internal/execute/tsctests/sys.go")) && existsSync(WRAPPER_TSC);
 const SYNTHETIC_SHA = "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e";
 
 const cwd = "/work/project";
@@ -95,7 +97,7 @@ describe.skipIf(!hasFixtureSource)("fixture default-lib delivery unlocks the pin
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  test("CLI-only workflow needs no Program enumeration when the fixture covers the full pinned lib set", async () => {
+  test("a missing Program receipt stays uncovered even with a complete fixture delivery", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fixture-lib-suite-cli-"));
     try {
       const delivery = deliverFixtureLibs({ nativeBinary: REAL_TSC, corpusRoot: CORPUS, directory: dir });
@@ -103,27 +105,79 @@ describe.skipIf(!hasFixtureSource)("fixture default-lib delivery unlocks the pin
       const withoutFixture = await plannedOfficialCliCases(inventory)[0]!.reference();
       expect(withoutFixture.status).toBe("uncovered");
       if (withoutFixture.status === "uncovered") expect(withoutFixture.reason).toContain("没有记录 Program");
+      // A fixture only supplies the default libraries; it cannot prove which
+      // execution path produced the captured reference (incremental included).
       const withFixture = await plannedOfficialCliCases(inventory, { fixture: delivery })[0]!.reference();
-      expect(withFixture.status).toBe("ok");
+      expect(withFixture.status).toBe("uncovered");
+      if (withFixture.status === "uncovered") expect(withFixture.reason).toContain("没有记录 Program");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  test("captured runner-only /.lib files keep the gap when there is no Program receipt", async () => {
+  test("a runner-only /.lib file inside the capture stays an input gap, never a candidate diff", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fixture-lib-suite-testlib-capture-"));
     try {
       const delivery = deliverFixtureLibs({ nativeBinary: REAL_TSC, corpusRoot: CORPUS, directory: dir });
       const inventory = verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: [record],
-        captured: [{ ...capture, files: [...capture.files, { path: "/.lib/react.d.ts", content: "export {};" }] }] });
-      const reference = await plannedOfficialCliCases(inventory, { fixture: delivery })[0]!.reference();
-      expect(reference.status).toBe("uncovered");
-      if (reference.status === "uncovered") expect(reference.reason).toContain("runner-only");
+        captured: [{ ...capture, files: [...capture.files, { path: "/.lib/react.d.ts", content: "export {};" }] }],
+        programs: [{ id: record.id, pass: "non-incremental", sourceFileCount: 2, defaultLibs: [reducedLib], testLibs: [] }] });
+      const [entry] = plannedOfficialCliCases(inventory, { fixture: delivery });
+      const restoration = await entry!.restore();
+      expect(restoration.status).toBe("uncovered");
+      if (restoration.status === "uncovered") expect(restoration.reason).toContain("outside the captured cwd");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  test("environment-only format differences are reported separately, not folded into compatibility", () => {
+  test("format differences record observed bytes only, never an inferred TTY", () => {
     const file = join(import.meta.dir, "..", "scripts", "official-cli-suite.ts");
     const source = readFileSync(file, "utf8");
-    expect(source).toContain("fixture-environment.json");
-    expect(source).toContain("argv 未改动，诊断语义仍按兼容档比较");
+    expect(source).toContain("observed-output.json");
+    expect(source).toContain("ansiObserved");
+    expect(source).toContain("不推断 TTY");
+    expect(source.includes("outputIsTTY: officialPretty")).toBe(false);
+  });
+});
+
+describe("adapter binding to the fixture binary", () => {
+  test("an unrelated bin is refused; the fixture bin is what runs and is reported", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fixture-lib-adapter-"));
+    try {
+      const delivery = deliverFixtureLibs({ nativeBinary: REAL_TSC, corpusRoot: CORPUS, directory: dir });
+      const binding = {
+        bin: delivery.bin, copiedSha256: delivery.manifest.native.copiedSha256,
+        manifestSha256: delivery.manifest.manifestSha256, syntheticLibSha256: delivery.syntheticLibSha256,
+        delivered: delivery.manifest.delivered.length, sourceNativeSha256: delivery.manifest.native.sourceSha256,
+        wrapperPath: delivery.wrapper.path, wrapperSha256: delivery.wrapper.sha256, wrapperVersion: delivery.wrapper.version,
+      };
+      // The pinned npm wrapper is accepted as the named candidate, but the
+      // adapter must switch execution to the delivery native binary.
+      const viaWrapper = new TscCliAdapter({ bin: WRAPPER_TSC, fixture: binding });
+      expect(viaWrapper.executedBin).toBe(realpathSync(delivery.bin));
+      // Any other executable path must be refused.
+      expect(() => new TscCliAdapter({ bin: process.execPath, fixture: binding })).toThrow(/要求执行/);
+      const adapter = new TscCliAdapter({ bin: delivery.bin, fixture: binding });
+      expect(adapter.executedBin).toBe(realpathSync(delivery.bin));
+      expect(adapter.toolIdentity).toMatchObject({
+        path: delivery.wrapper.path, sha256: delivery.wrapper.sha256,
+        native: { path: realpathSync(delivery.bin), sha256: delivery.manifest.native.copiedSha256 },
+        fixtureLibs: { manifestSha256: delivery.manifest.manifestSha256, syntheticLibSha256: delivery.syntheticLibSha256 },
+      });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("tampered fixture bin or wrapper identity is refused at bind time", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fixture-lib-adapter-tamper-"));
+    try {
+      const delivery = deliverFixtureLibs({ nativeBinary: REAL_TSC, corpusRoot: CORPUS, directory: dir });
+      const binding = {
+        bin: delivery.bin, copiedSha256: delivery.manifest.native.copiedSha256,
+        manifestSha256: delivery.manifest.manifestSha256, syntheticLibSha256: delivery.syntheticLibSha256,
+        delivered: delivery.manifest.delivered.length, sourceNativeSha256: delivery.manifest.native.sourceSha256,
+        wrapperPath: delivery.wrapper.path, wrapperSha256: delivery.wrapper.sha256, wrapperVersion: delivery.wrapper.version,
+      };
+      expect(() => new TscCliAdapter({ bin: delivery.bin,
+        fixture: { ...binding, copiedSha256: "d".repeat(64) } })).toThrow(/哈希/);
+      expect(() => new TscCliAdapter({ bin: delivery.bin,
+        fixture: { ...binding, sourceNativeSha256: "e".repeat(64) } })).toThrow(/哈希/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

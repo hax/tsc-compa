@@ -42,12 +42,20 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      - name: Build the fixture default-lib delivery from the pinned corpus
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-fixture-libs.ts \
+            --corpus reference/corpus \
+            --out official-cli/fixture-libs
       - name: Enumerate and execute supported genuine CLI calls
         run: |
           set -euo pipefail
           bun scripts/official-cli-inventory.ts generate reference/corpus official-cli/inventory.json
-          bun scripts/official-cli-suite.ts official-cli/inventory.json \
-            tsc-cli:node_modules/typescript-7-1/bin/tsc official-cli/report
+          TSC_PINNED_CORPUS=reference/corpus bun scripts/official-cli-suite.ts \
+            official-cli/inventory.json \
+            tsc-cli:node_modules/typescript-7-1/bin/tsc official-cli/report \
+            --fixture-libs official-cli/fixture-libs/fixture-libs.json
       - name: Reconcile every official invocation against the per-case report
         if: always()
         run: |

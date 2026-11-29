@@ -251,6 +251,7 @@ export interface ToolIdentity {
     syntheticLibSha256: string;
     delivered: number;
     sourceNativeSha256: string;
+    wrapperSha256: string;
   };
 }
 

@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
-  FIXTURE_LIB_SCHEMA, deliverFixtureLibs, loadFixtureLibDelivery, pinnedDedent, readOfficialSyntheticLib,
+  FIXTURE_LIB_SCHEMA, deliverFixtureLibs, loadFixtureLibDelivery, pinnedDedent, pinnedNpmNative, readOfficialSyntheticLib,
 } from "../scripts/fixture-lib-candidate.ts";
 
-const REAL_TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
+const WRAPPER_TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
+const REAL_TSC = pinnedNpmNative().native.path;
 const CORPUS = process.env.TSC_PINNED_CORPUS ?? "/private/tmp/ts-pinned-source";
 const haveCorpus = existsSync(join(CORPUS, "tsc/internal/execute/tsctests/sys.go"));
 const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
@@ -41,6 +42,7 @@ describe.skipIf(!haveCorpus)("official synthetic lib source", () => {
     try {
       const delivery = deliverFixtureLibs({ nativeBinary: REAL_TSC, corpusRoot: CORPUS, directory: dir });
       expect(createHash("sha256").update(readFileSync(delivery.bin)).digest("hex")).toBe(sha(readFileSync(REAL_TSC)));
+      expect(delivery.manifest.native.wrapper.path).toBe(realpathSync(WRAPPER_TSC));
       expect(delivery.manifest.schema).toBe(FIXTURE_LIB_SCHEMA);
       expect(delivery.manifest.delivered).toHaveLength(delivery.manifest.source.libNames.count);
       const loaded = loadFixtureLibDelivery(delivery.manifestPath, CORPUS);
@@ -50,6 +52,14 @@ describe.skipIf(!haveCorpus)("official synthetic lib source", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("a wrapper path or unrelated binary is refused as fixture source", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fixture-lib-delivery-unrelated-"));
+    try {
+      expect(() => deliverFixtureLibs({ nativeBinary: WRAPPER_TSC, corpusRoot: CORPUS, directory: dir }))
+        .toThrow(/not the pinned npm native path/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   test("delivery fails closed when the corpus literal or lib names are unavailable", () => {
