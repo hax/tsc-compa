@@ -1,0 +1,17 @@
+{
+  "schema": "tsc-compa-official-js-runner-raw-summary",
+  "version": 1,
+  "note": "Synthetic fixture for test/official-js-inventory.test.ts. Titles match real compilerRunner registrations; evidence is hand-written, not a captured run.",
+  "corpus": "6.0.3",
+  "registration": {
+    "describeCalls": 5,
+    "itCalls": 14,
+    "errors": []
+  },
+  "suites": [
+    { "suite": "compiler", "source": "tests/cases/compiler/A.ts", "label": "" },
+    { "suite": "compiler", "source": "tests/cases/compiler/A.ts", "label": "@target: es5" },
+    { "suite": "compiler", "source": "tests/cases/compiler/B.ts", "label": "@module: commonjs, @target: esnext" },
+    { "suite": "conformance", "source": "tests/cases/conformance/C.tsx", "label": "" }
+  ]
+}

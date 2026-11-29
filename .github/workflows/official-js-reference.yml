@@ -1,0 +1,93 @@
+# Verify fixed-version official JS runner diagnostics; this does not run candidates.
+name: official-js-reference
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/official-js-reference.yml'
+      - 'src/official-js-inventory.ts'
+      - 'src/provenance.ts'
+      - 'scripts/official-js-*.ts'
+      - 'scripts/fixtures/official-js-*.mjs'
+      - 'bun.lock'
+      - 'package.json'
+
+permissions:
+  contents: read
+
+jobs:
+  js-inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "5.9.3"
+            corpus: c63de15a992d37f0d6cec03ac7631872838602cb
+            instances: 13737
+            projects: 634
+          - version: "6.0.3"
+            corpus: 050880ce59e30b356b686bd3144efe24f875ebc8
+            instances: 14973
+            projects: 632
+    name: Official JS inventory / TypeScript ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: ${{ matrix.corpus }}
+          path: reference/js-corpus
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the pinned official JS test runner
+        working-directory: reference/js-corpus
+        env:
+          CORPUS: ${{ matrix.corpus }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORPUS"
+          npm ci --ignore-scripts
+          npm run build:tests:notypecheck
+          node_modules/.bin/hereby dts
+          git diff --exit-code
+      - name: Enumerate official configurations and execute their reference checks
+        env:
+          VERSION: ${{ matrix.version }}
+          INSTANCES: ${{ matrix.instances }}
+          PROJECTS: ${{ matrix.projects }}
+        run: |
+          set -euo pipefail
+          bun scripts/official-js-inventory.ts generate "$VERSION" reference/js-corpus official-js/inventory.json
+          bun scripts/official-js-inventory.ts verify "$VERSION" official-js/inventory.json > official-js/verified.json
+          jq -e --argjson count "$INSTANCES" '.verified.instances == $count and .verified.verifiedZero == 0' official-js/verified.json
+          bun scripts/official-js-execution.ts "$VERSION" reference/js-corpus official-js/execution.json --inventory=official-js/inventory.json
+          bun scripts/official-js-inventory.ts from-execution "$VERSION" official-js/execution.json official-js/executed-inventory.json
+          bun scripts/official-js-inventory.ts verify "$VERSION" official-js/executed-inventory.json > official-js/executed-verified.json
+          jq -e --argjson count "$INSTANCES" '.verified.instances == $count and (.verified.verifiedZero + .verified.verifiedNonzero) == $count' official-js/executed-verified.json
+          bun scripts/official-js-project-inventory.ts "$VERSION" reference/js-corpus official-js/projects-inventory.json --reference
+          jq -e --argjson count "$PROJECTS" '.coverage.official == $count and .coverage.uncovered == $count' official-js/projects-inventory.json
+          {
+            echo "## TypeScript $VERSION official JS reference checks"
+            echo 'Coverage incomplete: this runs official reference diagnostics only; no external candidate is compared.'
+            jq '.verified' official-js/executed-verified.json
+            jq -r '"ProjectRunner: \(.coverage.official) enumerated; \(.referenceChecks.passed) official diagnostic checks passed; \(.coverage.uncovered) not executed against a candidate."' official-js/projects-inventory.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -e --argjson count "$PROJECTS" '.referenceChecks.passed == $count and .referenceChecks.failed == 0 and .referenceChecks["not-verified"] == 0 and (.referenceChecks.otherFailures | length) == 0' official-js/projects-inventory.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-js-inventory-${{ matrix.version }}
+          path: official-js/
+          if-no-files-found: warn
+          retention-days: 30
