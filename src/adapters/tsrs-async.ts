@@ -6,7 +6,7 @@ import pilotPackage from "../../config/tsrs-async/package.json" with { type: "js
 import { REPO_ROOT } from "../baselines.ts";
 import type { Adapter } from "../types.ts";
 import { identifyTool, sha256 } from "../provenance.ts";
-import { type ProjectApiClientLike, type RequestFileSystemLike } from "./project-async.ts";
+import { sdkLibraryFiles, type ProjectApiClientLike, type RequestFileSystemLike } from "./project-async.ts";
 import { Ts7ApiAdapter, type ApiDiagnosticFormatter, type Ts7ApiAdapterOptions } from "./ts7-api.ts";
 
 const SDK_MODULE = "tsrs/async";
@@ -104,6 +104,7 @@ export async function createTsrsAsyncAdapter(options: Pick<Ts7ApiAdapterOptions,
     apiFactory: async () => new asyncModule.API!({ cwd: process.cwd(), tsserverPath: backendPath }),
     formatter,
     projectExecution: {
+      sdkLibraryFiles: sdkLibraryFiles(libraryDirectory),
       createFileSystem: (files, options) => fsModule.createFileSystemWithLib(files, {
         ...options,
         defaultLibraryPath: libraryDirectory,

@@ -785,3 +785,30 @@ describe("Ts7ApiAdapter（真实 TS7 async API）", () => {
     }
   }, 30_000);
 });
+
+
+test("legacy API related diagnostics use exact SDK identities, never arbitrary external paths", async () => {
+  const fake = fakeApi({ diagnosticsFor: (files) => ({ semantic: [diagnostic({
+    fileName: files[0]!, text: "marker",
+    relatedInformation: [
+      diagnostic({ fileName: "/sdk/lib/lib.es5.d.ts", text: "known", code: 6203 }),
+      diagnostic({ fileName: "/other/lib.es5.d.ts", text: "unknown", code: 6203 }),
+    ],
+  })] }) });
+  const adapter = new Ts7ApiAdapter({ api: fake.api, projectExecution: { sdkLibraryFiles: ["/sdk/lib/lib.es5.d.ts"] } });
+  try {
+    const result = await adapter.check(input([{ path: "main.ts", text: "" }]));
+    expect(result.status).toBe("ok");
+    expect(result.diagnostics[0]!.related![0]!.file).toBe("sdk-lib/lib.es5.d.ts");
+    expect(result.diagnostics[0]!.related![1]!.file).toBeUndefined();
+  } finally { await adapter.close(); }
+});
+
+test("real TS7 legacy entry preserves stable SDK library related identity", async () => {
+  const adapter = new Ts7ApiAdapter();
+  try {
+    const result = await adapter.check(input([{ path: "main.ts", text: "interface Array<T> { length: string; }" }]));
+    expect(result.status).toBe("ok");
+    expect(result.diagnostics.find((d) => d.code === 2717)!.related![0]!.file).toBe("sdk-lib/lib.es5.d.ts");
+  } finally { await adapter.close(); }
+}, 30_000);

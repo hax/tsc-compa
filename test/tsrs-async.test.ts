@@ -319,3 +319,28 @@ describe("real TSRS lifecycle follow-up", () => {
     } finally { API.prototype.createSnapshot = original; await adapter.close?.(); }
   }, 30_000);
 });
+
+
+test.skipIf(!installed)("real TSRS project and legacy entries preserve stable identities for their own SDK libraries", async () => {
+  const adapter = await createTsrsAsyncAdapter();
+  const source = "interface Array<T> { length: string; }";
+  try {
+    const input: ProjectInput = {
+      cwd: ".", invocation: { kind: "project", configPath: "tsconfig.json" }, files: [
+        { path: "tsconfig.json", text: '{"compilerOptions":{"noEmit":true,"types":[]}}' },
+        { path: "main.ts", text: source },
+      ],
+    };
+    const results = [
+      await adapter.checkProject!("sdk-related", input),
+      await adapter.check({ id: "sdk-related-legacy", files: [{ path: "main.ts", text: source }], options: [], args: ["--noEmit"] }),
+    ];
+    for (const result of results) {
+      expect(result.status).toBe("ok");
+      const related = result.diagnostics.find((d) => d.code === 2717)!.related![0]!;
+      expect(related).toMatchObject({ file: "sdk-lib/lib.es5.d.ts", code: 6203, line: 1326, col: 4 });
+      expect((related.raw as { fileName: string }).fileName).toContain("@tsrs/");
+      expect(related.file).not.toContain(REPO_ROOT);
+    }
+  } finally { await adapter.close?.(); }
+}, 30_000);

@@ -9,9 +9,9 @@
 // --build、watch 等）只能由真正的 CLI 执行；async 路径明确返回 executed:false
 // 的 skip，交给 runner 另选 CLI。
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import type {
   ApiClientLike,
   ApiDiagnosticResponse,
@@ -75,6 +75,8 @@ export interface ProjectExecutionOptions {
   /** 虚拟文件系统构造器；默认官方 `createFileSystemWithLib`。 */
   createFileSystem?: (files: readonly (readonly [string, string])[], options: { symlinks?: Record<string, { target: string }> }) => RequestFileSystemLike;
   formatter?: ApiDiagnosticFormatter;
+  /** Exact files from the candidate SDK's declaration-library directory. */
+  sdkLibraryFiles?: readonly string[];
   tempPrefix?: string;
   /** Internal cancellation: remove per-case temporary state after a deadline. */
   signal?: AbortSignal;
@@ -188,6 +190,36 @@ function projectRelative(root: string, file: string): string | undefined {
   return rel.split(sep).join("/");
 }
 
+/** Enumerate only actual SDK declaration files, not arbitrary host directories. */
+export function sdkLibraryFiles(directory: string): readonly string[] {
+  const root = realpathSync(directory);
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^lib(?:\.[a-z0-9._-]+)?\.d\.ts$/i.test(entry.name))
+    .map((entry) => join(root, entry.name));
+}
+
+/** Use the official SDK's own library mount selection, not a harness path. */
+export async function officialSdkLibraryFiles(): Promise<readonly string[]> {
+  const { createFileSystemWithLib } = await import("typescript-7-1/fs");
+  const mounts = createFileSystemWithLib([]).symlinks ?? {};
+  return Object.keys(mounts).filter(isAbsolute).flatMap(sdkLibraryFiles);
+}
+
+/** Project identity wins; SDK files get a stable namespace, never a host path. */
+export function diagnosticFileIdentity(root: string, file: string, knownLibraries: readonly string[] = []): string | undefined {
+  // The SDK's bundled URI is an alias for its known lib directory. Do not
+  // treat arbitrary URIs as relative project files or trust basename alone.
+  if (file.startsWith("bundled:///libs/")) {
+    const name = file.slice("bundled:///libs/".length);
+    return knownLibraries.some((library) => basename(library) === name) ? `sdk-lib/${name}` : undefined;
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(file) && !/^[a-z]:[\\/]/i.test(file)) return undefined;
+  const projectFile = projectRelative(root, file);
+  if (projectFile !== undefined) return projectFile;
+  const absolute = resolve(file);
+  return knownLibraries.some((library) => resolve(library) === absolute) ? `sdk-lib/${basename(absolute)}` : undefined;
+}
+
 function pathOption(value: unknown, root: string): unknown {
   return typeof value === "string" ? (isAbsolute(value) ? value : resolve(root, value)) : value;
 }
@@ -250,7 +282,7 @@ function flattenMessage(d: ApiDiagnosticResponse, newLine: string, indent = 0): 
   return `${pad}${d.text}` + (d.messageChain?.map((child) => flattenMessage(child, newLine, indent + 1)).join("") ?? "");
 }
 
-function mapRelated(d: ApiDiagnosticResponse, root: string): RelatedDiagnostic {
+function mapRelated(d: ApiDiagnosticResponse, root: string, knownLibraries: readonly string[]): RelatedDiagnostic {
   const out: RelatedDiagnostic = {
     message: projectText(root, flattenMessage(d, "\n")),
     category: d.category,
@@ -259,7 +291,7 @@ function mapRelated(d: ApiDiagnosticResponse, root: string): RelatedDiagnostic {
     raw: d,
   };
   if (typeof d.fileName === "string" && d.fileName.length > 0) {
-    const file = projectRelative(root, d.fileName);
+    const file = diagnosticFileIdentity(root, d.fileName, knownLibraries);
     if (file !== undefined) out.file = file;
   }
   if (d.startPosition !== undefined && Number.isSafeInteger(d.startPosition.line) && Number.isSafeInteger(d.startPosition.character) &&
@@ -310,8 +342,8 @@ function projectText(root: string, text: string): string {
   return text.split(prefix).join("");
 }
 
-function mapDiagnostic(d: ApiDiagnosticResponse, root: string, raw: ApiDiagnosticResponse): Diagnostic {
-  const file = typeof d.fileName === "string" && d.fileName.length > 0 ? projectRelative(root, d.fileName) : undefined;
+function mapDiagnostic(d: ApiDiagnosticResponse, root: string, raw: ApiDiagnosticResponse, knownLibraries: readonly string[]): Diagnostic {
+  const file = typeof d.fileName === "string" && d.fileName.length > 0 ? diagnosticFileIdentity(root, d.fileName, knownLibraries) : undefined;
   const start = d.startPosition;
   const hasPosition = start !== undefined && Number.isSafeInteger(start.line) && Number.isSafeInteger(start.character) &&
     start.line >= 0 && start.character >= 0;
@@ -323,7 +355,7 @@ function mapDiagnostic(d: ApiDiagnosticResponse, root: string, raw: ApiDiagnosti
     ...(severityOf(d.category) === undefined ? {} : { severity: severityOf(d.category) }),
     message: projectText(root, d.text),
     messageChain: mapMessageChain(d, root),
-    related: (d.relatedInformation ?? []).map((related) => mapRelated(related, root)),
+    related: (d.relatedInformation ?? []).map((related) => mapRelated(related, root, knownLibraries)),
     attributes: attributesOf(d),
     raw,
   };
@@ -496,7 +528,7 @@ export async function executeProject(
     );
     const selected = mergeDiagnostics(early, semanticDiagnostics, declarations);
     const diagnostics = selected.map((d) => {
-      const mapped = mapDiagnostic(d, diagnosticRoot, d);
+      const mapped = mapDiagnostic(d, diagnosticRoot, d, options.sdkLibraryFiles ?? []);
       mapped.fullText = formatBlock(d, diagnosticRoot, formatter, host);
       return mapped;
     });
@@ -707,6 +739,7 @@ export class ProjectAsyncAdapter {
     this.execution = {
       createFileSystem: options.createFileSystem,
       formatter: options.formatter,
+      sdkLibraryFiles: options.sdkLibraryFiles,
       tempPrefix: options.tempPrefix,
     };
   }
@@ -737,6 +770,9 @@ export class ProjectAsyncAdapter {
         if (typeof module.API !== "function") throw new Error(`${this.moduleName} 没有导出 API 类`);
         if (this.execution.formatter === undefined && typeof module.formatDiagnostics === "function") {
           this.execution.formatter = module.formatDiagnostics;
+        }
+        if (this.execution.sdkLibraryFiles === undefined && this.moduleName === "typescript-7-1/async") {
+          this.execution.sdkLibraryFiles = await officialSdkLibraryFiles();
         }
         this.api = new module.API({
           cwd: this.apiCwd,

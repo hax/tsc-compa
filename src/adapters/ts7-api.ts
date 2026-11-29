@@ -22,7 +22,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
 import type { ProjectInput } from "../project-input.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, RelatedDiagnostic } from "../types.ts";
-import { isProjectApi, ProjectAsyncAdapter, terminateApiTransport, type ProjectExecutionOptions } from "./project-async.ts";
+import { diagnosticFileIdentity, isProjectApi, ProjectAsyncAdapter, officialSdkLibraryFiles, terminateApiTransport, type ProjectExecutionOptions } from "./project-async.ts";
 
 export interface ApiDiagnosticPosition {
   line: number;
@@ -251,7 +251,7 @@ function flattenMessage(d: ApiDiagnosticResponse, newLine: string, indent = 0): 
   return `${pad}${d.text}${children}`;
 }
 
-function mapRelated(d: ApiDiagnosticResponse, root: string): RelatedDiagnostic {
+function mapRelated(d: ApiDiagnosticResponse, root: string, knownLibraries: readonly string[]): RelatedDiagnostic {
   const out: RelatedDiagnostic = {
     message: flattenMessage(d, "\n"),
     category: d.category,
@@ -260,7 +260,8 @@ function mapRelated(d: ApiDiagnosticResponse, root: string): RelatedDiagnostic {
     raw: d,
   };
   if (typeof d.fileName === "string" && d.fileName.length > 0) {
-    out.file = caseRelativePath(root, d.fileName) ?? d.fileName;
+    const file = diagnosticFileIdentity(root, d.fileName, knownLibraries);
+    if (file !== undefined) out.file = file;
   }
   if (d.startPosition !== undefined) {
     out.line = d.startPosition.line;
@@ -282,7 +283,7 @@ function attributesOf(d: ApiDiagnosticResponse): Record<string, unknown> {
   return attributes;
 }
 
-function mapDiagnostic(d: NormalizedDiagnostic, root: string, raw: ApiDiagnosticResponse): Diagnostic {
+function mapDiagnostic(d: NormalizedDiagnostic, root: string, raw: ApiDiagnosticResponse, knownLibraries: readonly string[]): Diagnostic {
   const out: Diagnostic = {
     file: d.fileName,
     line: d.startPosition!.line,
@@ -291,7 +292,7 @@ function mapDiagnostic(d: NormalizedDiagnostic, root: string, raw: ApiDiagnostic
     severity: d.category === 0 ? "warning" : "error",
     message: d.text,
     messageChain: mapMessageChain(d),
-    related: (d.relatedInformation ?? []).map((related) => mapRelated(related, root)),
+    related: (d.relatedInformation ?? []).map((related) => mapRelated(related, root, knownLibraries)),
     attributes: attributesOf(d),
     raw,
   };
@@ -356,8 +357,9 @@ export class Ts7ApiAdapter implements Adapter {
   private closePromise: Promise<void> | null = null;
   private ownedApi = false;
   private projectAdapter: ProjectAsyncAdapter | null = null;
-  private readonly projectExecution?: ProjectExecutionOptions;
+  private readonly projectExecution: ProjectExecutionOptions;
   private projectSessionUnavailable = false;
+  private libraryPromise: Promise<readonly string[]> | null = null;
 
   constructor(options: Ts7ApiAdapterOptions = {}) {
     this.name = options.name ?? "ts7-api";
@@ -370,11 +372,19 @@ export class Ts7ApiAdapter implements Adapter {
     this.injectedApi = options.api;
     this.apiFactory = options.apiFactory;
     this.formatter = options.formatter;
-    this.projectExecution = options.projectExecution;
+    this.projectExecution = { ...options.projectExecution };
   }
 
   async init(): Promise<void> {
     await this.ensureApi();
+  }
+
+  private async ensureLibraryIdentity(): Promise<void> {
+    // Custom/injected transports must supply their own exact SDK library list.
+    if (this.projectExecution.sdkLibraryFiles !== undefined || this.moduleName !== "typescript-7-1/async" ||
+        this.injectedApi !== undefined || this.apiFactory !== undefined) return;
+    this.libraryPromise ??= officialSdkLibraryFiles();
+    this.projectExecution.sdkLibraryFiles = await this.libraryPromise;
   }
 
   private async ensureApi(): Promise<ApiClientLike> {
@@ -401,6 +411,7 @@ export class Ts7ApiAdapter implements Adapter {
         if (this.formatter === undefined && typeof module.formatDiagnostics === "function") {
           this.formatter = module.formatDiagnostics;
         }
+        await this.ensureLibraryIdentity();
         this.api = new module.API({
           cwd: this.cwd,
           ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
@@ -426,6 +437,12 @@ export class Ts7ApiAdapter implements Adapter {
     if (this.closed || this.projectSessionUnavailable) return {
       id, status: "skip", diagnostics: [], executed: false, skipReason: "TS7 API 会话不可用；未执行此案",
     };
+    try { await this.ensureLibraryIdentity(); } catch (error) {
+      return { id, status: "skip", diagnostics: [], executed: false,
+        skipReason: "无法核实候选 SDK 的声明库文件", message: String(error) };
+    }
+    if (this.closed) return { id, status: "skip", diagnostics: [], executed: false,
+      skipReason: "本次 API 请求由适配器关闭而取消" };
     if (this.projectAdapter === null) {
       this.projectAdapter = new ProjectAsyncAdapter({
         name: this.name,
@@ -610,7 +627,7 @@ export class Ts7ApiAdapter implements Adapter {
       const diagnostics: Diagnostic[] = [];
       const blocks: string[] = [];
       for (const raw of cases) {
-        const diagnostic = mapDiagnostic(raw.mapped, tmp, raw.original);
+        const diagnostic = mapDiagnostic(raw.mapped, tmp, raw.original, this.projectExecution.sdkLibraryFiles ?? []);
         const block = render(raw.mapped);
         diagnostic.fullText = block;
         diagnostics.push(diagnostic);

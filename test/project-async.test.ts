@@ -7,6 +7,8 @@ import { Ts7ApiAdapter } from "../src/adapters/ts7-api.ts";
 import {
   ProjectAsyncAdapter,
   terminateApiTransport,
+  diagnosticFileIdentity,
+  sdkLibraryFiles,
   type ProjectApiClientLike,
   type ProjectApiSnapshotLike,
 } from "../src/adapters/project-async.ts";
@@ -685,5 +687,64 @@ describe("real TS7 lifecycle follow-up", () => {
       expect((await import("node:fs")).existsSync(root)).toBe(false);
       await waitForExit(child);
     } finally { API.prototype.createSnapshot = original; await adapter.close(); }
+  }, 30_000);
+});
+
+
+describe("diagnostic file identities", () => {
+  test("only exact SDK library files and their bundled alias have a stable identity", () => {
+    const known = ["/sdk/lib/lib.es5.d.ts"];
+    expect(diagnosticFileIdentity("/project", "/sdk/lib/lib.es5.d.ts", known)).toBe("sdk-lib/lib.es5.d.ts");
+    expect(diagnosticFileIdentity("/project", "bundled:///libs/lib.es5.d.ts", known)).toBe("sdk-lib/lib.es5.d.ts");
+    for (const file of ["/unrelated/lib.es5.d.ts", "/sdk/lib/not-a-library.ts", "bundled:///libs/../lib.es5.d.ts", "bundled:///libs/unavailable.d.ts", "file:///secret/lib.es5.d.ts"]) {
+      expect(diagnosticFileIdentity("/project", file, known)).toBeUndefined();
+    }
+    // Same basename inside the submitted tree remains a project file.
+    expect(diagnosticFileIdentity("/project", "/project/lib.es5.d.ts", known)).toBe("lib.es5.d.ts");
+    expect(diagnosticFileIdentity("/project", "/sdk/lib/lib.es5.d.ts", [])).toBeUndefined();
+  });
+
+  test("library enumeration does not whitelist arbitrary SDK-adjacent files or links", async () => {
+    const { writeFileSync, mkdirSync, symlinkSync } = await import("node:fs");
+    const directory = mkdtempSync(join(tmpdir(), "tsc-sdk-identity-test-"));
+    try {
+      writeFileSync(join(directory, "lib.es5.d.ts"), "");
+      writeFileSync(join(directory, "lib.d.ts"), "");
+      writeFileSync(join(directory, "secrets.ts"), "");
+      mkdirSync(join(directory, "lib.nested.d.ts"));
+      symlinkSync(join(directory, "secrets.ts"), join(directory, "lib.link.d.ts"));
+      expect(sdkLibraryFiles(directory).map((file) => file.slice(file.lastIndexOf("/") + 1)).sort()).toEqual(["lib.d.ts", "lib.es5.d.ts"]);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  test("project related diagnostics preserve known SDK identity without exposing unknown external paths", async () => {
+    const fake = fakeApi((call) => ({ groups: { semantic: [diagnostic({
+      fileName: join(dirname(call.openProjects![0]!), "src/a.ts"),
+      relatedInformation: [
+        diagnostic({ fileName: "/sdk/lib/lib.es5.d.ts", code: 6203 }),
+        diagnostic({ fileName: "/unrelated/lib.es5.d.ts", code: 6203 }),
+      ],
+    })] } }));
+    const adapter = new ProjectAsyncAdapter({ api: fake.api, sdkLibraryFiles: ["/sdk/lib/lib.es5.d.ts"] });
+    try {
+      const result = await adapter.checkProject("related", project(files()));
+      expect(result.status).toBe("ok");
+      expect(result.diagnostics[0]!.related![0]).toMatchObject({ file: "sdk-lib/lib.es5.d.ts", line: 0, col: 0, code: 6203 });
+      expect(result.diagnostics[0]!.related![1]!.file).toBeUndefined();
+      // Original diagnostics are intentionally retained as raw evidence.
+      expect(result.diagnostics[0]!.related![1]!.raw).toHaveProperty("fileName", "/unrelated/lib.es5.d.ts");
+    } finally { await adapter.close(); }
+  });
+
+  test("real TS7 related declaration points to its SDK library with a stable identity", async () => {
+    const adapter = new Ts7ApiAdapter();
+    try {
+      const result = await adapter.checkProject("sdk-related", project([
+        { path: "tsconfig.json", text: '{"compilerOptions":{"noEmit":true,"types":[]}}' },
+        { path: "main.ts", text: "interface Array<T> { length: string; }" },
+      ]));
+      expect(result.status).toBe("ok");
+      expect(result.diagnostics.find((d) => d.code === 2717)!.related).toContainEqual(expect.objectContaining({ file: "sdk-lib/lib.es5.d.ts", code: 6203, line: 1326, col: 4 }));
+    } finally { await adapter.close(); }
   }, 30_000);
 });
