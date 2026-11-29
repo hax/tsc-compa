@@ -111,6 +111,9 @@ test("reconciliation binds the independently parsed config by canonical name and
   }) };
   const reconcile = (row: unknown) => reconcileOfficialJsProgram(withConfig, [row], [{ id: b, reason: "not captured" }], []);
   expect(reconcile(input)).toMatchObject({ inputCaptures: 1, issues: [] });
+  expect(reconcile({ ...input, configNormalized: false, programRoots: base.programRoots, rootTransform: base.rootTransform })).toMatchObject({
+    inputCaptures: 0, issues: [expect.stringContaining("configNormalized disagrees with the parsed config identity")],
+  });
   expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "/other/tsconfig.json" } } })).toMatchObject({
     inputCaptures: 0, inputGaps: 2, issues: [expect.stringContaining("path does not match")],
   });
@@ -121,7 +124,7 @@ test("reconciliation binds the independently parsed config by canonical name and
   expect(reconcile(withDocument({ ...configDocument, unitName: "./tsconfig.json" }))).toMatchObject({
     inputCaptures: 0, issues: [expect.stringContaining("spelling does not match")],
   });
-  expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "./tsconfig.json" } } })).toMatchObject({
+  expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "./tsconfig.json" }, configDocument: undefined } })).toMatchObject({
     inputCaptures: 0, issues: [expect.stringContaining("config identity does not match")],
   });
   // Reclassify the prepended config as an ordinary write, while keeping the

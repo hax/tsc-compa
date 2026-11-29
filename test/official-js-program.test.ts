@@ -322,6 +322,7 @@ describe("reviewer blockers: path base, per-file symlinks, root transform", () =
     // An AST-shaped configFile can only be represented by its identity.
     const withAst = buildOfficialJsProgramInput(raw({
       effectiveOptions: options,
+      configNormalized: true, programRoots: ["/.src/a.ts"], rootTransform: [{ path: "/.src/a.ts", kind: "config-absolute" }],
       effectiveConfigFile: { fileName: "/project/tsconfig.json", sha256: sha256Of("{}"), length: 2 },
     }));
     expect(assessOfficialJsProgramGaps(withAst).map((gap) => gap.code)).toContain("configuration-file-object");

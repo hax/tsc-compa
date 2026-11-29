@@ -469,14 +469,13 @@ export function verifyRootPlan(plan: OfficialJsRootPlan, programRoots: readonly 
  * they name one VFS file, and this comparison must not collapse them.
  */
 
-function verifyConfigDocument(value: unknown, config: OfficialJsProgramOptions["configFile"],
-  key: (name: string) => string): OfficialJsConfigDocument | undefined {
+function verifyConfigDocument(value: unknown, config: OfficialJsProgramOptions["configFile"]): OfficialJsConfigDocument | undefined {
   if (value === undefined) return undefined;
   if (config === null) return fail("configDocument without a parsed config identity");
   const record = object(value, "options.configDocument");
   const unitName = text(record.unitName, "options.configDocument.unitName");
   const source = text(record.text, "options.configDocument.text");
-  if (!/(^|\/)(?:tsconfig|jsconfig)\.json$/i.test(unitName.replaceAll("\\", "/")) || key(unitName) !== key(config.fileName)) {
+  if (!/(^|\/)(?:tsconfig|jsconfig)\.json$/i.test(unitName.replaceAll("\\", "/")) || normalizedAbsolutePath(unitName, "/.src") !== config.fileName) {
     return fail("configDocument path does not match the parsed config");
   }
   if (source.length !== config.length || sha256(source) !== config.sha256) return fail("configDocument bytes do not match the parsed config");
@@ -569,6 +568,8 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
   if (canonicalJson(observedTree) !== canonicalJson(reconstructed)) {
     fail("reconstructed final tree disagrees with the observed VFS");
   }
+  const configFile = raw.effectiveConfigFile ?? null;
+  if (raw.configNormalized !== (configFile !== null)) fail("configNormalized disagrees with the parsed config identity");
   const normalizedMounts = [...(raw.hostMounts ?? [])].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const plan = officialRootPlan({
     compileRoots: raw.rootFiles,
@@ -585,8 +586,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     fail(`rootTransform does not match the official root plan: expected ${JSON.stringify(plan.steps)}`);
   }
   const effective = { ...raw.effectiveOptions };
-  const configFile = raw.effectiveConfigFile ?? null;
-  const configDocument = verifyConfigDocument(raw.configDocument, configFile, vfsKey);
+  const configDocument = verifyConfigDocument(raw.configDocument, configFile);
   return {
     schema: OFFICIAL_JS_PROGRAM_SCHEMA,
     version: OFFICIAL_JS_PROGRAM_VERSION,
@@ -862,7 +862,8 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
       length: count(identity.length, "options.configFile.length"),
     };
   }
-  const configDocument = verifyConfigDocument(options.configDocument, configFile, vfsKey);
+  if (configNormalized !== (configFile !== null)) fail("configNormalized disagrees with the parsed config identity");
+  const configDocument = verifyConfigDocument(options.configDocument, configFile);
   if (programOptionsSha256(effective) !== hash(options.effectiveSha256, "options.effectiveSha256")) {
     fail("effective option hash does not match the recorded options");
   }
