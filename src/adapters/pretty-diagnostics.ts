@@ -71,7 +71,8 @@ function preview(line: string): string {
 interface Current {
   diagnostic: Diagnostic;
   lines: string[];
-  sawSnippet: boolean;
+  /** Structural phase; unrelated indented output must not pass as a continuation. */
+  phase: "message" | "snippet" | "related-message" | "related-snippet";
 }
 
 /**
@@ -144,7 +145,7 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
       current = {
         diagnostic,
         lines: [`${primary[1]}(${primary[2]},${primary[3]}): ${kind} TS${primary[5]}:${message === undefined ? "" : ` ${message}`}`],
-        sawSnippet: false,
+        phase: "message",
       };
       continue;
     }
@@ -163,7 +164,7 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
         ...(severityOf(kind) === undefined ? {} : { severity: severityOf(kind) }),
         ...(message === undefined ? {} : { message }),
       };
-      current = { diagnostic, lines: [line], sawSnippet: false };
+      current = { diagnostic, lines: [line], phase: "message" };
       continue;
     }
 
@@ -189,24 +190,34 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
         ];
         current.lines.push(`  ${relation[1]}:${relation[2]}:${relation[3]} - ${message}`);
         relatedCount++;
-        current.sawSnippet = false;
+        current.phase = "related-message";
         continue;
       }
       const gutter = GUTTER.exec(line);
       if (gutter !== null && index + 1 < stripped.length && SQUIGGLE.test(stripped[index + 1]!)) {
         // The source snippet is presentation context, not a diagnostic line.
         // Consume the gutter and its squiggle; multi-line spans repeat this pair.
-        current.sawSnippet = true;
+        if (current.phase === "message") current.phase = "snippet";
+        else if (current.phase === "related-message") current.phase = "related-snippet";
+        else if (current.phase !== "snippet" && current.phase !== "related-snippet") {
+          return fail(`source snippet after a previous snippet at line ${index + 1}`);
+        }
         index++;
         continue;
       }
       if (ELIDED_GUTTER.test(line)) {
-        current.sawSnippet = true;
+        if (current.phase !== "snippet" && current.phase !== "related-snippet") {
+          return fail(`elided source line outside a snippet at line ${index + 1}`);
+        }
         continue;
       }
       if (/^\s+/.test(line)) {
-        // Flattened message-chain/explanation continuation. Preserve exact
-        // indentation and text, but not ANSI styling.
+        // Flattened message-chain/explanation continuation is legal only before
+        // the source snippet. Indented trace/log noise after a snippet is not.
+        if (current.phase !== "message" && current.phase !== "related-message") {
+          return fail(`indented output after a source snippet at line ${index + 1}: ${preview(line)}`);
+        }
+        // Preserve exact indentation and text, but not ANSI styling.
         current.lines.push(line);
         continue;
       }

@@ -25,7 +25,7 @@ import { validateProjectInput, type ProjectFile, type ProjectInput } from "../sr
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
-import type { CaseOutcome, Diagnostic } from "../src/types.ts";
+import type { CaseOutcome, Diagnostic, RelatedDiagnostic } from "../src/types.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord } from "./official-cli-inventory.ts";
 
 const HELP_OR_NON_CHECK = new Set([
@@ -246,32 +246,43 @@ function withoutRaw(diagnostic: Diagnostic): Diagnostic {
 }
 
 function prettyReferenceFor(capture: CliCaptureCase): ReferenceEvidence {
-  // Diagnostic messages embed absolute case paths. Rebase those before parsing
-  // so the reference uses the same case-relative namespace as the candidate;
-  // rawOutput below still keeps the captured bytes untouched.
-  const normalized = normalizeCapturedReferencePaths(capture.output, capture.cwd);
-  if (normalized.status !== "ok") return { status: "uncovered", reason: normalized.reason };
-  const parsed = parsePrettyDiagnostics(normalized.text);
+  // Parse first: absolute paths inside diagnostic messages are preserved
+  // verbatim unless they are actual case-owned locations. Only then rebase
+  // the parsed values against the captured cwd, so a message literal such as
+  // `/div` or an SDK path is not mistaken for a file location.
+  const parsed = parsePrettyDiagnostics(capture.output);
   if (parsed.status !== "ok") return { status: "uncovered", reason: `captured pretty output is not faithfully parseable: ${parsed.reason}` };
-  // Every header and related entry carries a path already relative to the
-  // captured cwd. Absolute virtual paths are rejected instead of rewritten,
-  // because the pretty stream can mention SDK/trace paths that are not case
-  // inputs.
+  const rebaseOwned = (path: string): string | { external: string } => {
+    const token = path.startsWith("/") ? path : undefined;
+    if (token === undefined) return path;
+    const normalized = normalizeCapturedReferencePaths(token, capture.cwd);
+    return normalized.status === "ok" ? normalized.text : { external: path };
+  };
+  const diagnostics: Diagnostic[] = [];
   for (const diagnostic of parsed.diagnostics) {
-    if (diagnostic.file !== undefined && isAbsolutePath(diagnostic.file)) {
-      return { status: "uncovered", reason: `captured pretty diagnostic path is absolute: ${diagnostic.file}` };
+    let file = diagnostic.file;
+    if (file !== undefined && isAbsolutePath(file)) {
+      const rebased = rebaseOwned(file);
+      if (typeof rebased === "string") file = rebased;
+      else return { status: "uncovered", reason: `captured pretty diagnostic header is outside the case tree: ${rebased.external}` };
     }
-    for (const related of diagnostic.related ?? []) {
-      if (related.file !== undefined && isAbsolutePath(related.file)) {
-        return { status: "uncovered", reason: `captured pretty related path is absolute: ${related.file}` };
+    const related: RelatedDiagnostic[] = [];
+    for (const entry of diagnostic.related ?? []) {
+      let relatedFile = entry.file;
+      if (relatedFile !== undefined && isAbsolutePath(relatedFile)) {
+        const rebased = rebaseOwned(relatedFile);
+        // Related text may name an SDK or external path; retain it verbatim.
+        if (typeof rebased === "string") relatedFile = rebased;
       }
+      related.push({ ...entry, ...(relatedFile === undefined ? {} : { file: relatedFile }) });
     }
+    diagnostics.push({ ...diagnostic, ...(file === undefined ? {} : { file }), ...(diagnostic.related === undefined ? {} : { related }) });
   }
   return {
     status: "ok",
     outcome: {
-      diagnostics: parsed.diagnostics.map(withoutRaw),
-      fullText: parsed.rendered,
+      diagnostics: diagnostics.map(withoutRaw),
+      fullText: parsed.rendered.replaceAll(capture.cwd.replace(/\/+$/, ""), "."),
       exitCode: capture.status,
       rawOutput: { stdout: capture.output, stderr: "" },
     },

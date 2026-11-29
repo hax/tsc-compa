@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parsePrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases } from "../scripts/official-cli-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
@@ -165,4 +168,66 @@ test("pretty references reject unknown stdout and summary/count disagreement", a
     const [entry] = plan([oneShot], [{ ...capture, output: stdout, status: 2, diagnostics: undefined }]);
     expect(await entry!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("pretty") });
   }
+});
+
+
+test("recorded TS7 pretty fixture is hash-bound and yields the captured diagnostics", async () => {
+  const raw = readFileSync(new URL("./fixtures/official-cli-pretty.actual.json", import.meta.url), "utf8");
+  const fixture = JSON.parse(raw) as {
+    schema: string; version: number; runnerCommit: string; sourceSha256: string;
+    cases: { record: Record<string, unknown>; capture: Record<string, unknown> & { output: string; id: string }; outputSha256: string }[];
+  };
+  expect(fixture).toMatchObject({ schema: "tsc-compa-official-cli-pretty-capture", version: 1, runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT });
+  expect(fixture.sourceSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(fixture.cases.map(({ capture }) => capture.id)).toEqual([
+    "TestForceConsistentCasingInFileNames/tsc/two_files_exist_on_disk_that_differs_only_in_casing",
+    "TestTscMissingFiles/tsc/file_in_tsconfig_does_not_exist",
+    "TestTscContentMapperFailures/tsc/mapper_is_disabled_after_repeated_failures",
+  ]);
+  for (const entry of fixture.cases) {
+    expect(createHash("sha256").update(entry.capture.output).digest("hex")).toBe(entry.outputSha256);
+    expect(entry.capture.output).toContain("\u001b[");
+    const parsed = parsePrettyDiagnostics(entry.capture.output);
+    expect(parsed.status).toBe("ok");
+    if (parsed.status === "ok") {
+      expect(parsed.diagnostics.length).toBe(parsed.headers);
+      expect(parsed.rendered).not.toContain("\u001b[");
+    }
+  }
+
+  const [forceCasing, missingFile, mapperFailure] = fixture.cases;
+  const forceParsed = parsePrettyDiagnostics(forceCasing!.capture.output);
+  expect(forceParsed).toMatchObject({ status: "ok", headers: 1, errors: 1, related: 1 });
+  if (forceParsed.status === "ok") {
+    expect(forceParsed.diagnostics[0]).toMatchObject({
+      file: "c.ts", line: 0, col: 16, code: 1261,
+      related: [{ file: "tsconfig.json", line: 1, col: 22 }],
+    });
+  }
+  const missingParsed = parsePrettyDiagnostics(missingFile!.capture.output);
+  expect(missingParsed).toMatchObject({ status: "ok", headers: 1, errors: 1 });
+  const mapperParsed = parsePrettyDiagnostics(mapperFailure!.capture.output);
+  expect(mapperParsed).toMatchObject({ status: "ok", headers: 6, errors: 6 });
+  if (mapperParsed.status === "ok") {
+    expect(mapperParsed.diagnostics.filter((d) => d.location === null)).toHaveLength(1);
+    expect(mapperParsed.diagnostics.filter((d) => d.file !== undefined)).toHaveLength(5);
+  }
+
+  const cases = plannedOfficialCliCases(verifyCliInventory({
+    runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT,
+    records: fixture.cases.map(({ record }) => record),
+    captured: fixture.cases.map(({ capture }) => capture),
+  }));
+  const forceReference = await cases[0]!.reference();
+  expect(forceReference).toMatchObject({ status: "ok", outcome: {
+    diagnostics: [{ file: "c.ts", code: 1261, message: expect.stringContaining("differs from file name") }],
+    rawOutput: { stdout: forceCasing!.capture.output },
+  } });
+  expect(forceReference.status === "ok" && forceReference.outcome.fullText).toContain("The file is in the program because:");
+  expect(forceReference.status === "ok" && forceReference.outcome.fullText).toContain("tsconfig.json:2:23 - File is matched");
+  expect(forceReference.status === "ok" && forceReference.outcome.fullText).not.toContain("\u001b[");
+  const missingReference = await cases[1]!.reference();
+  expect(missingReference).toMatchObject({ status: "ok", outcome: {
+    diagnostics: [{ location: null, code: 6053, related: [{ file: "tsconfig.json", line: 1, col: 30 }] }],
+  } });
 });
