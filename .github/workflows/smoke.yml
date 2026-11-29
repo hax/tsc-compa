@@ -1,25 +1,9 @@
-# 单元测试 + 门禁式冒烟（push / PR / 每日变化检测）。
-#
-# 触发策略（每日 cron 是「变化驱动」，不是每日全量）：
-#   - push / pull_request：detect 直接判「跑套件」——每次提交都要有兼容性结论（门禁）；
-#   - schedule（每日 UTC 19:23 / 北京时间 03:23，避开整点）：只跑 detect（约半分钟），
-#     对比「上次套件全部通过后」记录的状态：本地输入哈希（config/** + package.json +
-#     bun.lock）、仓库 HEAD、外部 pin（npm 精确版本的 integrity、语料 ref 解析出的 commit、
-#     第三方实现 cargo git pin 是否仍存在）。全部未变 → 输出「no changes, skip」并结束；
-#     有变化 → 才跑下面的套件档；
-#   - workflow_dispatch：默认同样先 detect；勾 force 输入可跳过检测强制跑。
-# 检测逻辑在 scripts/detect-changes.ts；检测项、不可查项与已知限制见 docs/CI.md。
-#
-# 三档自比要求已完成用例兼容，并检查多报、漏报和位置差异。
-# 两档官方基线用分别审阅的回归记录；尚不兼容的用例仍运行并保留在报告中。
-# 门禁失败时也尝试上传 Markdown、HTML 和逐案 JSON。
+# Cheap required check on PRs; the six compatibility lanes are manual.
+# On a manual run, detect-changes decides whether to run the matrix unless forced.
 name: smoke
 
 on:
-  push:
   pull_request:
-  schedule:
-    - cron: "23 19 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -30,9 +14,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: smoke-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # 每日 cron 的唯一常驻开销：判断输入有没有变化，没变化就到此为止（不跑套件）。
   detect:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -70,8 +58,9 @@ jobs:
 
   unit:
     needs: detect
-    if: needs.detect.outputs.run == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.detect.outputs.run == 'true') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -83,6 +72,20 @@ jobs:
         run: bun run typecheck
       - name: Unit tests
         run: bun test ./test
+      - name: Check the fixed TypeScript version probes
+        if: github.event_name == 'pull_request'
+        run: bun run probes:versions
+      - name: Check the five project-input calibration fixtures
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibration.json \
+            tsc-cli:node_modules/typescript-7-1/bin/tsc .cache/project-calibration
+          jq -e '
+            .meta.selectedCases == 5 and .meta.coverage.records == 5 and
+            .meta.coverage.compared == 5 and .comparison.compatibility.pass == 5 and
+            .comparison.compatibility.fail == 0 and .comparison.compatibility.unknown == 0
+          ' .cache/project-calibration/metrics.json
 
   smoke:
     needs: detect
@@ -305,17 +308,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # 稳定的聚合 required check 名：compat-gate。无变化时套件 skipped 算通过；
-  # detect 失败、任一档套件失败或报告生成/合并失败都会红。分支保护里把
-  # compat-gate 设为 required。
+  # Keep the stable check name. A PR runs unit only; a dispatch verifies the full plan.
   compat-gate:
     name: compat-gate
     needs: [detect, unit, smoke, report]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Aggregate detect / unit / smoke / report
         env:
+          EVENT: ${{ github.event_name }}
           DETECT: ${{ needs.detect.result }}
           PLAN_RUN: ${{ needs.detect.outputs.run }}
           UNIT: ${{ needs.unit.result }}
@@ -324,6 +327,14 @@ jobs:
         run: |
           set -euo pipefail
           echo "detect=$DETECT unit=$UNIT smoke=$SMOKE report=$REPORT"
+          if [ "$EVENT" = "pull_request" ]; then
+            if [[ "$UNIT" != success || "$DETECT" != skipped || "$SMOKE" != skipped || "$REPORT" != skipped ]]; then
+              echo '::error::PR 单测失败，或启动了只允许手动运行的任务。'
+              exit 1
+            fi
+            echo 'PR 单测和类型检查通过；未运行手动兼容性矩阵。'
+            exit 0
+          fi
           if [ "$DETECT" != "success" ]; then
             echo "::error::变化检测失败（detect=$DETECT）"
             exit 1
@@ -347,10 +358,10 @@ jobs:
 
   # 只有套件全部通过才更新「上次成功状态」：失败时保留旧状态，下次 detect 会重新判为
   # 有变化并重跑（不会因为一次失败把失败输入记成「已跑过」）。
-  # 缓存按分支隔离：每日 cron 在默认分支只读得到默认分支保存的状态；PR 不保存。
+  # 缓存按分支隔离：手动运行只读得到当前分支保存的状态；PR 不保存。
   record:
     needs: [detect, unit, smoke, compat-gate]
-    if: success() && needs.detect.outputs.run == 'true' && github.event_name != 'pull_request'
+    if: success() && needs.detect.outputs.run == 'true' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
