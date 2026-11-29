@@ -565,6 +565,15 @@ export class Ts7ApiAdapter implements Adapter {
         if (retired) return;
         retired = true;
         session.active = false;
+        // Never let close wait on a factory that never settles. A late API is
+        // retired by the creation task below as soon as it becomes available.
+        let settled = false;
+        void apiPromise.then(() => { settled = true; }, () => { settled = true; });
+        await Promise.resolve();
+        if (!settled) {
+          void apiPromise.then((api) => this.retireProjectApi(api)).catch(() => {});
+          return;
+        }
         let api: ApiClientLike | undefined;
         try { api = await apiPromise; } catch { return; }
         try { await this.retireProjectApi(api); } catch {}
@@ -836,7 +845,7 @@ export class Ts7ApiAdapter implements Adapter {
     this.closed = true;
     const sessions = [...this.programSessions.values()];
     this.programSessions.clear();
-    for (const session of sessions) await session.retire();
+    await Promise.all(sessions.map((session) => session.retire().catch(() => {})));
     if (this.projectAdapter !== null) {
       try { await this.projectAdapter.close(); } catch { /* preserve shared-session close */ }
     }

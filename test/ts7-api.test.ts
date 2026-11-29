@@ -919,6 +919,33 @@ describe("official Program session reuse", () => {
     } finally { await adapter.close(); }
   }, 30_000);
 
+
+  test("close does not await a never-settling session factory and retires it if it arrives later", async () => {
+    let release!: (api: ApiClientLike) => void;
+    const pending = new Promise<ApiClientLike>((resolve) => { release = resolve; });
+    let closes = 0;
+    const adapter = new Ts7ApiAdapter({ programRoot: "/", programTimeoutMs: 500, programApiFactory: async () => pending });
+    try {
+      const running = adapter.checkProject("hang", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: ".src",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false } },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const started = Date.now();
+      await adapter.close();
+      expect(Date.now() - started).toBeLessThan(100);
+      release({
+        async parseCommandLine() { return { fileNames: [], raw: {}, errors: [] }; },
+        async createProgram() { throw new Error("unused"); },
+        async close() { closes++; },
+      } as ApiClientLike);
+      await running;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(closes).toBe(1);
+    } finally { await adapter.close(); }
+  }, 30_000);
   test("bounded close retires all cached sessions", async () => {
     let closes = 0;
     const failing = new Promise<never>(() => {});
