@@ -105,8 +105,15 @@ export interface ProjectAsyncOptions extends ProjectExecutionOptions {
 }
 
 
+interface ApiWritableLike {
+  end(): void;
+  destroyed?: boolean;
+  write?: (...args: any[]) => boolean;
+  on?(event: string, listener: (...args: any[]) => void): unknown;
+}
+
 interface ApiProcessLike {
-  stdin?: { end(): void; destroyed?: boolean } | null;
+  stdin?: ApiWritableLike | null;
   pid?: number;
   exitCode?: number | null;
   signalCode?: NodeJS.Signals | null;
@@ -584,46 +591,90 @@ export function backendDeath(api: ApiClientLike, id: string): CaseOutcome | unde
 }
 
 /**
- * Retire the SDK transport, including resources created by an in-flight connect.
- * SDK close waits for initialize; initialize itself may never settle. Guard the
- * two resource slots rather than polling forever or forgetting a delayed spawn.
- * This is only called by the transport owner, never for a host-owned client.
+ * Protect the owned SDK's stdin before its first request. JSON-RPC writes a
+ * header and body separately; disposing its connection does not cancel a
+ * writer suspended between them. The pinned TS7 SDK also rethrows a write
+ * rejection from an async Promise executor, outside the request promise.
+ *
+ * Live writes and errors are untouched. After retirement, pending RPCs are
+ * rejected by connection.dispose(), but old writer continuations must settle
+ * without touching a closed pipe or rejecting that detached executor. Only
+ * this session's retired stdin callbacks are drained, never process errors.
  */
-const terminatedApis = new WeakSet<ApiClientLike>();
-export function terminateApiTransport(api: ApiClientLike): void {
+const apiTransports = new WeakMap<ApiClientLike, { retire(): void }>();
+function guardApiTransport(api: ApiClientLike): { retire(): void } | undefined {
+  const existing = apiTransports.get(api);
+  if (existing !== undefined) return existing;
   const client = (api as ApiClientInternals).client;
-  if (client === undefined || terminatedApis.has(api)) return;
-  terminatedApis.add(api);
-  const stopProcess = (process: ApiProcessLike | null | undefined) => {
-    try { process?.stdin?.end(); } catch {}
+  if (client === undefined) return undefined;
+  let retired = false;
+  const guardedStreams = new WeakSet<ApiWritableLike>();
+  const retiredStreams = new WeakSet<ApiWritableLike>();
+  const prepareProcess = (process: ApiProcessLike | null | undefined) => {
+    const stream = process?.stdin;
+    if (stream && typeof stream.write === "function" && !guardedStreams.has(stream)) {
+      guardedStreams.add(stream);
+      const write = stream.write;
+      stream.write = function (...args: any[]): boolean {
+        const callback = typeof args[args.length - 1] === "function" ? args[args.length - 1] : undefined;
+        if (retired) {
+          // The request has already been rejected by connection disposal. This
+          // acknowledges no bytes and cannot make that request succeed.
+          if (callback) queueMicrotask(() => callback());
+          return true;
+        }
+        if (callback) args[args.length - 1] = (...result: any[]) => callback(...(retired ? [] : result));
+        return write.apply(this, args);
+      };
+    }
+    if (!retired) return;
+    // Errors from OS writes already in flight belong to this retired stream.
+    // Keep their listener on that stream: callbacks can resume after 'close'.
+    if (stream && !retiredStreams.has(stream)) {
+      retiredStreams.add(stream);
+      stream.on?.("error", () => {});
+    }
+    try { stream?.end(); } catch {}
     if (process?.exitCode == null && process?.signalCode == null) {
       try { process?.kill?.("SIGKILL"); } catch {}
     }
     try { process?.unref?.(); } catch {}
   };
-  const stopConnection = (connection: typeof client.connection) => {
-    try { connection?.dispose(); } catch {}
+  const prepareConnection = (connection: typeof client.connection) => {
+    if (retired) try { connection?.dispose(); } catch {}
   };
-  // Both pinned SDKs use configurable own fields. A setter also catches spawn's
-  // internal await returning after retirement, even if initialize hangs forever.
+  // Both pinned SDKs use configurable own fields. Guard them before connect:
+  // a process created after retirement must also have its writes quarantined.
   type Client = NonNullable<ApiClientInternals["client"]>;
-  const guard = <K extends "process" | "connection">(key: K, stop: (value: Client[K]) => void) => {
+  const guard = <K extends "process" | "connection">(key: K, prepare: (value: Client[K]) => void) => {
     let value = client[key];
     const descriptor = Object.getOwnPropertyDescriptor(client, key);
     if (descriptor?.configurable !== false && (descriptor === undefined || "value" in descriptor)) {
       Object.defineProperty(client, key, {
         configurable: true, enumerable: descriptor?.enumerable ?? true,
         get: () => value,
-        set: (next: Client[K]) => { value = next; stop(next); },
+        set: (next: Client[K]) => { value = next; prepare(next); },
       });
     }
-    stop(value);
+    prepare(value);
   };
-  client.closed = true;
-  // Reject pending RPCs before killing their process. Install both guards before
-  // invoking SDK close, which can itself await a still-in-progress connection.
-  guard("connection", stopConnection);
-  guard("process", stopProcess);
+  const transport = { retire() {
+    if (retired) return;
+    retired = true;
+    client.closed = true;
+    // Cancel public RPC promises before draining their detached writers.
+    prepareConnection(client.connection);
+    prepareProcess(client.process);
+  } };
+  apiTransports.set(api, transport);
+  guard("connection", prepareConnection);
+  guard("process", prepareProcess);
+  return transport;
+}
+
+/** Retire owned resources, including a process created by an in-flight connect. */
+export function terminateApiTransport(api: ApiClientLike): void {
+  guardApiTransport(api)?.retire();
 }
 
 async function boundedClose(api: ApiClientLike, timeoutMs: number): Promise<void> {
@@ -637,6 +688,7 @@ async function boundedClose(api: ApiClientLike, timeoutMs: number): Promise<void
 }
 
 function observeBackend(api: ProjectApiClientLike, id: string) {
+  guardApiTransport(api);
   let process: ApiProcessLike | null | undefined;
   let connection: NonNullable<ApiClientInternals["client"]>["connection"];
   let subscriptions: { dispose(): void }[] = [];
