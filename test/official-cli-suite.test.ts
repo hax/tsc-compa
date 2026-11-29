@@ -271,6 +271,36 @@ test("recorded TS7 pretty fixture is hash-bound and yields the captured diagnost
 });
 
 
+test("contradictory not-created receipt cannot clear the default-lib gap", () => {
+  // Independent review counterexample: take a genuine created-Program receipt
+  // with a real reduced default lib and only relabel it `not-created`. If the
+  // validator accepts it, the comparability gate would clear the gap and
+  // produce a false pass against a different bundled-lib environment.
+  const genuine = {
+    id: oneShot.id, pass: "non-incremental", sourceFileCount: 2,
+    defaultLibs: [{ path: "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
+      sha256: "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e", bytes: 651 }],
+    testLibs: [],
+  };
+  const contradictory = { ...genuine, pass: "not-created", reason: "claimed early exit" };
+  const verify = (programs: readonly unknown[]) => verifyCliInventory({
+    runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: [oneShot], captured: [capture], programs,
+  });
+  expect(() => verify([contradictory])).toThrow("not-created receipt cannot");
+  expect(() => verify([{ ...contradictory, sourceFileCount: 0, defaultLibs: [genuine.defaultLibs[0]] }]))
+    .toThrow("cannot carry loaded libraries");
+  expect(() => verify([{ ...contradictory, sourceFileCount: 0, defaultLibs: [] }, { ...genuine }]))
+    .toThrow("mix not-created with a created Program");
+  expect(() => verify([
+    { ...contradictory, sourceFileCount: 0, defaultLibs: [] },
+    { ...contradictory, sourceFileCount: 0, defaultLibs: [] },
+  ])).toThrow("duplicate not-created receipt");
+  // A consistent single no-Program claim remains valid.
+  expect(() => verify([{ ...contradictory, sourceFileCount: 0, defaultLibs: [] }])).not.toThrow();
+  // Multiple created-Program receipts (a case with edits) remain valid.
+  expect(() => verify([{ ...genuine }, { ...genuine, pass: "incremental" }])).not.toThrow();
+});
+
 test("Program receipt controls comparability: no libs comparable, reduced default libs and incremental are explicit gaps", async () => {
   const stdout = [
     "\u001b[96msrc/main.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mbad.",

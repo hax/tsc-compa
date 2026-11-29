@@ -180,13 +180,23 @@ function programReceiptOf(value: unknown, index: number): CliProgramReceipt {
   const testRaw = item.testLibs;
   if (!Array.isArray(defaultRaw) || !Array.isArray(testRaw)) fail(`programs[${index}].defaultLibs/testLibs must be arrays`);
   const reason = item.reason === undefined ? undefined : string(item.reason, `programs[${index}].reason`);
-  if (pass === "not-created" && reason === undefined) fail(`programs[${index}] not-created receipt needs a reason`);
+  const sourceFileCount = count(item.sourceFileCount, `programs[${index}].sourceFileCount`);
+  const defaultLibs = (defaultRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].defaultLibs[${fileIndex}]`));
+  const testLibs = (testRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].testLibs[${fileIndex}]`));
+  if (pass === "not-created") {
+    // "No Program was created" must not carry the files a Program would have
+    // loaded; that combination would let the comparability gate skip the
+    // default-lib gap while claiming a concrete environment.
+    if (reason === undefined) fail(`programs[${index}] not-created receipt needs a reason`);
+    if (sourceFileCount !== 0) fail(`programs[${index}] not-created receipt cannot have source files`);
+    if (defaultLibs.length !== 0 || testLibs.length !== 0) {
+      fail(`programs[${index}] not-created receipt cannot carry loaded libraries`);
+    }
+  }
   return {
     id: string(item.id, `programs[${index}].id`),
     pass: pass as CliProgramReceipt["pass"],
-    sourceFileCount: count(item.sourceFileCount, `programs[${index}].sourceFileCount`),
-    defaultLibs: (defaultRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].defaultLibs[${fileIndex}]`)),
-    testLibs: (testRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].testLibs[${fileIndex}]`)),
+    sourceFileCount, defaultLibs, testLibs,
     ...(reason === undefined ? {} : { reason }),
   };
 }
@@ -230,8 +240,20 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
   const programs = programsRaw === undefined ? [] : Array.isArray(programsRaw)
     ? (programsRaw as unknown[]).map(programReceiptOf)
     : fail("programs must be an array");
+  // Multiple created-Program receipts are legitimate (a case with edits builds
+  // several Programs). `not-created` is a single factual claim for the whole
+  // invocation, so it must be unique and must not be mixed with created passes.
+  const receiptPasses = new Map<string, Set<string>>();
   for (const program of programs) {
     if (!ids.has(program.id)) fail(`program receipt ${program.id} has no invocation record`);
+    const passes = receiptPasses.get(program.id) ?? new Set<string>();
+    passes.add(program.pass);
+    receiptPasses.set(program.id, passes);
+  }
+  for (const [id, passes] of receiptPasses) {
+    if (!passes.has("not-created")) continue;
+    if (passes.size > 1) fail(`program receipts for ${id} mix not-created with a created Program`);
+    if (programs.filter((program) => program.id === id).length !== 1) fail(`duplicate not-created receipt for ${id}`);
   }
   return { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured, ...(programsRaw === undefined ? {} : { programs }) };
 }
