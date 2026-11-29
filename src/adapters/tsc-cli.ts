@@ -8,16 +8,21 @@
 // cwd 解析相对路径、同样忽略临时目录外的 lib 诊断），否则自比会出现假差异。
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
 import { processFailure } from "./process-failure.ts";
 import { parseExtendedDiagnostics } from "../perf.ts";
-import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
+import type { Adapter, CaseInput, CaseOutcome, Diagnostic, ToolIdentity } from "../types.ts";
 import type { ProjectInput } from "../project-input.ts";
 import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { parseProjectPrettyDiagnostics } from "./pretty-diagnostics.ts";
 import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
+
+const sha256File = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 export interface ParsedTscOutput {
   diagnostics: ReturnType<typeof parsePlainDiagnostics>["diagnostics"];
@@ -69,11 +74,18 @@ export function tscProjectParse(root: string, cwd: string, stdout: string, stder
   if (exitCode < 0 || exitCode > 2) {
     return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: text.slice(0, 200) };
   }
+  if (looksLikePrettyDiagnostics(text)) {
+    const pretty = parseProjectPrettyDiagnostics(root, cwd, text);
+    if (pretty.status !== "ok") {
+      return { status: "skip", diagnostics: [], reason: `实现输出为 pretty 诊断但无法严格解析：${pretty.reason}`, message: text.slice(0, 500) };
+    }
+    if (pretty.diagnostics.some(isConfigurationRejection)) {
+      return { status: "ok", diagnostics: pretty.diagnostics, disposition: "configuration-rejected", fullText: pretty.rendered };
+    }
+    return { status: "ok", diagnostics: pretty.diagnostics, fullText: pretty.rendered, checkMs: parseExtendedDiagnostics(text)?.checkMs };
+  }
   const summary = projectCliErrorSummary(text, "tsc");
   const parsedRoot = parsePlainDiagnostics(root, cwd, summary.text, { preserveProject: true });
-  if (parsedRoot.headerLines === 0 && parsedRoot.diagnostics.length === 0 && looksLikePrettyDiagnostics(text)) {
-    return { status: "skip", diagnostics: [], reason: "实现输出为 pretty 诊断（暂不支持可靠解析）", message: text.slice(0, 500) };
-  }
   // Positionless TS diagnostics are valid comparison evidence. Keep the
   // original ordered mix of positioned and positionless diagnostics.
   const diagnostics = parsedRoot.projectDiagnostics ?? parsedRoot.diagnostics;
@@ -122,10 +134,29 @@ export function tscPartialProjectParse(root: string, cwd: string, stdout: string
   };
 }
 
+export interface TscCliFixtureBinding {
+  /** The delivery's own copied native binary; must be the executed path. */
+  bin: string;
+  copiedSha256: string;
+  manifestSha256: string;
+  syntheticLibSha256: string;
+  delivered: number;
+  sourceNativeSha256: string;
+  wrapperPath: string;
+  wrapperSha256: string;
+  wrapperVersion: string;
+}
+
 export interface TscCliAdapterOptions {
   name?: string;
   /** tsc 可执行文件路径。 */
   bin: string;
+  /**
+   * Verified fixture-lib delivery. When present, construction fails unless
+   * `bin` is exactly that delivery's copied native binary, and the adapter
+   * records the wrapper/native/fixture provenance it actually executed.
+   */
+  fixture?: TscCliFixtureBinding;
   /**
    * 放在用例参数之前的默认参数（case 指令仍可覆盖）。用于跨版本对照时
    * 对齐版本默认值（例如 6.0/7.1 默认 strict=true、5.9 默认 false，加
@@ -140,13 +171,49 @@ export class TscCliAdapter implements Adapter {
   readonly kind = "per-case" as const;
   /** tsc 接受任意编译选项，因此 official 模式下的结果是可比的。 */
   readonly supportsOptions = true;
-  private readonly bin: string;
+  private bin: string;
+  readonly executedBin: string;
+  readonly toolIdentity: ToolIdentity | undefined;
   private readonly extraArgs: string[];
   private readonly timeoutMs: number;
 
   constructor(options: TscCliAdapterOptions) {
     this.name = options.name ?? "tsc-cli";
     this.bin = options.bin;
+    if (options.fixture !== undefined) {
+      // Two forms are accepted, and nothing else:
+      // - the delivery's own copied native binary; or
+      // - the pinned npm wrapper, in which case execution is switched to the
+      //   delivery binary explicitly (the wrapper would spawn a different
+      //   native lib directory).
+      const requested = realpathSync(options.bin);
+      const fixtureBin = realpathSync(options.fixture.bin);
+      const wrapper = realpathSync(options.fixture.wrapperPath);
+      if (requested !== fixtureBin && requested !== wrapper) {
+        throw new Error(`fixture 交付要求执行 ${fixtureBin}，实际为 ${requested}`);
+      }
+      const hash = sha256File(fixtureBin);
+      if (hash !== options.fixture.copiedSha256 || hash !== options.fixture.sourceNativeSha256) {
+        throw new Error("fixture 交付的原生二进制哈希与 manifest/固定 npm native 不一致");
+      }
+      const executed = fixtureBin;
+      // Always execute the delivery copy, even when the caller named the wrapper.
+      this.bin = executed;
+      this.executedBin = executed;
+      this.toolIdentity = {
+        path: options.fixture.wrapperPath, version: options.fixture.wrapperVersion, sha256: options.fixture.wrapperSha256,
+        native: { path: executed, sha256: hash },
+        fixtureLibs: {
+          manifestSha256: options.fixture.manifestSha256,
+          syntheticLibSha256: options.fixture.syntheticLibSha256,
+          delivered: options.fixture.delivered,
+          sourceNativeSha256: options.fixture.sourceNativeSha256,
+          wrapperSha256: options.fixture.wrapperSha256,
+        },
+      };
+    } else {
+      this.executedBin = options.bin;
+    }
     // 适配器侧不再继承期望基线的 baseArgs（跨版本时必须用实现自己的默认值），
     // 因此这里自带解析输出所必需的两个参数：不 emit、pretty false。
     // --extendedDiagnostics 让参考实现自报 Parse/Bind/Check 相位；诊断解析会忽略
