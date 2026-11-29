@@ -38,7 +38,7 @@ test("publisher downloads fixed producer artifacts by ID, never a PR artifact UR
   expect(workflow).toContain('gh run download "$RUN_ID" -n official-project-summary');
   expect(workflow).toContain('gh run download "$RUN_ID" -n official-real-cli-ts71');
   expect(workflow).toContain("bun scripts/publish-official-coverage.ts");
-  expect(workflow).toContain("bun scripts/stage-public-reports-official.ts validation validation/site");
+  expect(workflow).toContain("bun scripts/stage-public-reports-official.ts incoming validation/site");
   expect(workflow).toContain("refs/heads/public-report-data");
   expect(workflow).not.toContain("github.com/hax/tsc-compa/actions/runs");
 });
@@ -58,4 +58,19 @@ test("the trusted producer is read-only and calls exactly the three independentl
   expect(workflow.match(/github.ref == format/g)).toHaveLength(3);
   expect(workflow).toContain("adapter: ts7-api");
   expect(workflow).not.toContain("inputs.adapter");
+});
+
+
+test("data writes compare with the current tip on every optimistic push retry", () => {
+  const workflow = read(".github/workflows/publish-official-coverage.yml");
+  const write = workflow.split("for attempt in 1 2 3 4; do")[1]!;
+  expect(workflow).toContain("group: official-coverage-data-write");
+  expect(workflow).toContain("check_attempt");
+  const fetch = write.indexOf("remote_git fetch");
+  const merge = write.indexOf('stage-public-reports-official.ts merge incoming "$data" "$merged"');
+  const push = write.indexOf("remote_git push");
+  expect(fetch).toBeGreaterThanOrEqual(0);
+  expect(merge).toBeGreaterThan(fetch);
+  expect(push).toBeGreaterThan(merge);
+  expect(write.slice(0, push)).not.toContain("cp -R official-coverage");
 });

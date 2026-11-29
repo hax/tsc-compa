@@ -458,24 +458,32 @@ function fixtureIdentity(meta: Record<string, unknown>, path: string) {
       native.copiedSha256 !== TS7_CLI_IDENTITY.nativeSha256) {
     fail("fixture-libs does not bind the pinned wrapper/native");
   }
-  if (count(source.syntheticLibBytes, "fixture-libs.source.syntheticLibBytes") <= 0 || delivered.length === 0) {
-    fail("fixture-libs has no delivered synthetic libraries");
+  const libNames = object(source.libNames, "fixture-libs.source.libNames");
+  const sys = object(source.sys, "fixture-libs.source.sys");
+  if (syntheticLibSha256 !== "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e" ||
+      source.syntheticLibBytes !== 651 || delivered.length !== 116 || libNames.count !== delivered.length ||
+      sys.sha256 !== "b99b42a196eff312d5942ff5f846d5344897aedc6cac15048f022a91577db7a6" ||
+      libNames.sha256 !== "3075c28e2d38744e3da41e4e815c40e41d8eb670dfcbf08c438a8d74b753da30") {
+    fail("fixture-libs is not the fixed official synthetic library environment");
   }
   const expectedParsed = object(object(object(meta.tools, "meta.tools").candidate, "meta.tools.candidate").fixtureLibs,
     "meta.tools.candidate.fixtureLibs");
   const manifestSha256 = hash(manifest.manifestSha256, "fixture-libs.manifestSha256")!;
-  if (manifestSha256 !== expectedParsed.manifestSha256 ||
+  if (manifestSha256 !== sha256(JSON.stringify({ ...manifest, manifestSha256: "" })) ||
+      manifestSha256 !== expectedParsed.manifestSha256 ||
       syntheticLibSha256 !== expectedParsed.syntheticLibSha256 ||
       delivered.length !== expectedParsed.delivered) {
     fail("fixture-libs does not match the report tool evidence");
   }
+  const seen = new Set<string>();
   for (const [index, entry] of delivered.entries()) {
     const file = object(entry, `fixture-libs.delivered[${index}]`);
+    const name = text(file.name, `fixture-libs.delivered[${index}].name`);
     if (hash(file.sha256, `fixture-libs.delivered[${index}].sha256`) !== syntheticLibSha256 ||
-        count(file.bytes, `fixture-libs.delivered[${index}].bytes`) <= 0 ||
-        text(file.name, `fixture-libs.delivered[${index}].name`).length === 0) {
+        file.bytes !== 651 || !/^lib\.[a-z0-9._-]+\.ts$/.test(name) || seen.has(name)) {
       fail(`fixture-libs.delivered[${index}] is not the pinned synthetic library`);
     }
+    seen.add(name);
   }
   return { kind: "fixture-libs" as const, rawManifestSha256: rawSha256, manifestSha256,
     syntheticLibSha256, delivered: delivered.length,
@@ -548,7 +556,7 @@ function cliSnapshot(inputDir: string, version: Version, generatedAt: string, wo
     kind: "ts7-cli", kindOverride: fixture === null ? undefined : "ts7-cli-fixture", version,
     label: fixture === null
       ? "TypeScript 7.1.0-beta · 真实 CLI（官方自校准与测试器覆盖）"
-      : "TypeScript 7.1.0-beta · CLI 全清单 fixture-libs 回放（非原装编译环境）",
+      : "TypeScript 7.1.0-beta · 真实 CLI 校准（使用官方测试宿主的默认库）",
     runnerSha256: reference.sha256 as string, categories, counts, rows, generatedAt,
     candidate: identity, selfCalibrationStatus: "verified", workflow: sourceWorkflow(workflowNameOverride, "official-ts71-cli"),
     ...(fixture === null ? {} : { fixture }),
@@ -619,7 +627,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   const evidence = candidates.map((snapshot) => {
     const id = snapshot.kind === "js-reference" ? `js-${snapshot.version}` :
       snapshot.kind === "js-projects-reference" ? `js-projects-${snapshot.version}` :
-      snapshot.kind === "ts7-program" ? "ts7-program" : "ts7-cli";
+      snapshot.kind === "ts7-program" ? "ts7-program" : snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" : "ts7-cli";
     const records = snapshot.rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
     const bytes = gzipSync(Buffer.from(records));
     return { id, snapshot, rowCount: snapshot.rows.length, bytes, sha256: sha256(bytes), records };

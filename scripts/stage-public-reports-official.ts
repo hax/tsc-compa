@@ -719,7 +719,7 @@ const KIND_LABEL: Record<OfficialCoverageKind, string> = {
   "js-projects-reference": "官方 ProjectRunner 参考检查",
   "ts7-program": "Program 自校准与测试器覆盖",
   "ts7-cli": "真实 CLI 自校准与测试器覆盖",
-  "ts7-cli-fixture": "CLI 单例 fixture 校准（非官方清单）",
+  "ts7-cli-fixture": "真实 CLI：官方测试宿主的默认声明库",
 };
 const STAGE_LABEL: Record<keyof UncoveredStageCounts, string> = {
   input: "输入未还原",
@@ -778,9 +778,10 @@ function snapshotEvidenceHtml(snapshot: OfficialCoverageSnapshot): string {
 
 function snapshotCalibrationHtml(snapshot: OfficialCoverageSnapshot): string {
   if (snapshot.kind !== "ts7-program" && snapshot.kind !== "ts7-cli" && snapshot.kind !== "ts7-cli-fixture") return "";
+  let fixtureNotice = "";
   if (snapshot.kind === "ts7-cli-fixture") {
     const fixture = snapshot.fixture!;
-    return `<h3>fixture 口径</h3><p><strong>不是原装 npm 编译环境。</strong> 同一 npm native 在 pinned synthetic default libs 下回放官方 CLI 全清单；不能把这里的比较当作原装发行版环境的兼容性结论。</p>
+    fixtureNotice = `<h3>默认声明库</h3><p><strong>不是原装 npm 编译环境。</strong> 使用同一 npm 原生 CLI，交付官方测试宿主的合成默认库。下方的结果只适用于实际完成比较的调用。</p>
 <p>范围：${escapeHtml(fixture.scope)}</p>
 <p>fixture-libs.json 原始 SHA-256：<code>${escapeHtml(fixture.rawManifestSha256)}</code> · 声明的 manifest SHA-256：<code>${escapeHtml(fixture.manifestSha256)}</code></p>
 <p>synthetic lib SHA-256：<code>${escapeHtml(fixture.syntheticLibSha256)}</code> · 交付 ${fixture.delivered} 个库文件</p>`;
@@ -794,7 +795,7 @@ function snapshotCalibrationHtml(snapshot: OfficialCoverageSnapshot): string {
   const differences = snapshot.selfCalibration.differences;
   const shown = differences.slice(0, 100);
   const otherFailures = snapshot.selfCalibration.otherFailures;
-  return `<h3>自校准结果</h3>
+  return `${fixtureNotice}<h3>自校准结果</h3>
 <p>官方自校准（不是外部候选）：比较 verdict 通过 ${snapshot.selfCalibration.pass}，失败 ${snapshot.selfCalibration.fail}。失败项应作为测试器或官方自比差异继续核查，不解释为第三方检查器缺陷。</p>
 ${otherFailures.length ? `<p>非诊断比较结果单列，不与失败 verdict 合并：${otherFailures.map(({ id, result }) => `<code>${escapeHtml(id)}</code>（${result === "timeout" ? "超时" : result === "crash" ? "崩溃" : "配置拒绝"}）`).join("、")}。</p>` : ""}
 ${shown.length ? `<ul>${shown.map(({ id }) => `<li><code>${escapeHtml(id)}</code></li>`).join("")}</ul>` : ""}
@@ -926,6 +927,10 @@ function writeSnapshotEvidence(targetDir: string, index: OfficialCoverageIndex,
 export function writeMergedOfficialCoverage(output: string, incoming: { index: OfficialCoverageIndex;
   evidence: { file: string; bytes: Buffer }[] }, existingDir: string | null): OfficialCoverageIndex {
   if (output === existingDir) fail("merged output must be a fresh directory");
+  if (existingDir !== null) {
+    const directory = lstatSync(existingDir);
+    if (!directory.isDirectory()) fail("previous official coverage must be a regular directory");
+  }
   const existing = existingDir === null ? null : readOfficialCoverage(existingDir);
   const index = normalizeIndex(mergeOfficialCoverage(existing?.index ?? { schemaVersion: 1, snapshots: [] }, incoming.index));
   const destination = resolve(output);
@@ -960,7 +965,17 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
 }
 
 if (import.meta.main) {
-  const [data, output] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  if (args[0] === "merge" && args.length === 4) {
+    const [, incoming, current, output] = args as [string, string, string, string];
+    const currentDir = join(current, "official-coverage");
+    const incomingData = readOfficialCoverage(join(incoming, "official-coverage"));
+    const merged = writeMergedOfficialCoverage(output, incomingData,
+      lstatSync(currentDir, { throwIfNoEntry: false }) === undefined ? null : currentDir);
+    console.log(`已核对 ${merged.snapshots.length} 个公开覆盖快照`);
+    process.exit(0);
+  }
+  const [data, output] = args;
   if (!data || !output || process.argv.length !== 4) {
     throw new Error("Expected stage-public-reports-official <data-checkout> <site-root>");
   }

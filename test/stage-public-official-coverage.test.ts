@@ -336,7 +336,7 @@ test("producer identity must name the aggregator, not an independent worker, and
     writeSnapshot(root, fixture, [{ id: "TestTscComposite/tsc/x", coverage: { result: "compared", restored: true, executed: true }, verdict: "pass" }]);
     stagePublicOfficialCoverage(root, join(root, "site"));
     const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
-    expect(html).toContain("CLI 单例 fixture 校准");
+    expect(html).toContain("真实 CLI：官方测试宿主的默认声明库");
     expect(html).toContain("不是原装 npm 编译环境");
     expect(html).toContain("c".repeat(64));
     expect(html).toContain("e".repeat(64));

@@ -24,6 +24,14 @@ on:
         description: "Program-capable candidate adapter (CLI candidates cannot execute Program cases)"
         type: string
         default: "ts7-api"
+  workflow_call:
+    inputs:
+      shards:
+        type: number
+        default: 8
+      adapter:
+        type: string
+        default: ts7-api
 
 permissions:
   contents: read

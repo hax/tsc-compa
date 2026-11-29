@@ -12,6 +12,12 @@
 - [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 按固定 Go 官方运行器取得各配置的 JS／声明输出模式，单独运行输出基线。工件为 `official-ts71-transpile`，不执行候选。
 - `public-evaluation` 评估选定候选和已登记测试集；报告不代表整个官方范围。官方覆盖情况见[实现状态](STATUS.md#官方测试覆盖不完整)。
 
+### 公开官方覆盖证据
+
+从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program 和真实 CLI 校准。CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
+
+生产成功后，`Publish official coverage evidence` 核对运行来源，将逐案证据保存到公开报告数据分支，再重新部署 Pages。若存储或部署失败，可从默认分支手动运行发布任务并传入原生产 run ID，不用重跑评测。页面单列不同官方类别、未覆盖阶段和逐案下载；外部候选评测仍走独立入口。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 `smoke.yml` 在每次 push / PR 上跑「单元测试 + 门禁式冒烟」（每次提交都要有兼容性结论）。
