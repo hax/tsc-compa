@@ -113,12 +113,14 @@ describe("build Program receipts", () => {
   });
 
   test("loaded library paths use canonical POSIX identity", () => {
+    // `posix.normalize` alone keeps a trailing separator, so "/a/" must be
+    // rejected explicitly rather than inferred from a directory comparison.
+    for (const path of ["/a/", "/a//lib.d.ts", "/a/./lib.d.ts", "/a/../lib.d.ts", "/", "/a\\lib.d.ts"]) {
+      expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 2,
+        defaultLibs: [{ path, sha256: sha, bytes: 1 }], testLibs: [] }] })).toThrow(/not canonical/);
+    }
     expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 2,
-      defaultLibs: [{ path: "/home/src/tslibs/TS/Lib/./lib.d.ts", sha256: sha, bytes: 1 }], testLibs: [] }] }))
-      .toThrow(/not canonical/);
-    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 2,
-      defaultLibs: [{ path: "/home/src/tslibs/TS/Lib/../Lib/lib.d.ts", sha256: sha, bytes: 1 }], testLibs: [] }] }))
-      .toThrow(/not canonical/);
+      defaultLibs: [{ path: "/a/lib.d.ts", sha256: sha, bytes: 1 }], testLibs: [] }] })).not.toThrow();
   });
 
   test("a real empty build Program stays valid when it carries its reason", () => {

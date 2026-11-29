@@ -205,6 +205,19 @@ function programFileOf(value: unknown, field: string): CliProgramFile {
 
 export const PROGRAM_PASSES = ["non-incremental", "incremental", "build", "unobserved", "not-created"] as const;
 
+/**
+ * Absolute POSIX file path with no trailing separator, no empty segment and no
+ * "." or ".." segment. `posix.normalize` alone is not enough: it keeps "/a/".
+ */
+function isCanonicalAbsoluteFilePath(path: string): boolean {
+  if (!path.startsWith("/") || path.endsWith("/") || path.length < 2) return false;
+  if (path.includes("\\") || path.includes("\0")) return false;
+  if (path.includes("//")) return false;
+  const segments = path.slice(1).split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return false;
+  return posix.normalize(path) === path;
+}
+
 function programReceiptOf(value: unknown, index: number, kinds: ReadonlyMap<string, CliInventoryKind>): CliProgramReceipt {
   const item = object(value, `programs[${index}]`);
   const pass = string(item.pass, `programs[${index}].pass`);
@@ -240,25 +253,29 @@ function programReceiptOf(value: unknown, index: number, kinds: ReadonlyMap<stri
   // `sourceFileCount` counts program.GetSourceFiles(); every library receipt is
   // drawn from that same list. More loaded libraries than source files, or a
   // repeated path, is therefore internally impossible — regardless of class.
-  // Paths use the official POSIX identity: absolute, normalized, no "." or "..".
-  const seenPaths = new Set<string>();
-  for (const [field, list] of [["defaultLibs", defaultLibs], ["testLibs", testLibs]] as const) {
-    for (const lib of list) {
-      const canonical = posix.normalize(lib.path);
-      if (canonical !== lib.path || posix.dirname(canonical) !== "/" && canonical.endsWith("/")) {
-        fail(`programs[${index}].${field} path is not canonical: ${lib.path}`);
-      }
-      if (seenPaths.has(canonical)) {
-        fail(`programs[${index}] repeats a loaded library path across defaultLibs/testLibs: ${canonical}`);
-      }
-      seenPaths.add(canonical);
-    }
-  }
+  // This single inequality also rejects loaded libraries with a zero count.
   if (defaultLibs.length + testLibs.length > sourceFileCount) {
     fail(`programs[${index}] reports ${defaultLibs.length + testLibs.length} loaded libraries but only ${sourceFileCount} source files`);
   }
-  if (sourceFileCount === 0 && (defaultLibs.length > 0 || testLibs.length > 0)) {
-    fail(`programs[${index}] has loaded libraries but zero source files; that Program state is impossible`);
+  // A loaded library path is an absolute POSIX file path from the official VFS:
+  // it must be explicitly well-formed rather than merely `posix.normalize`
+  // stable, which alone would accept a trailing separator such as "/a/".
+  const seenPaths = new Set<string>();
+  for (const [field, list] of [["defaultLibs", defaultLibs], ["testLibs", testLibs]] as const) {
+    for (const lib of list) {
+      if (!isCanonicalAbsoluteFilePath(lib.path)) {
+        fail(`programs[${index}].${field} path is not canonical: ${lib.path}`);
+      }
+      // Program files are keyed by `tspath.PathKey`, which is exact under a
+      // case-sensitive host and folded under a case-insensitive one. Only a
+      // case-sensitive session can reach here at all: every one-shot candidate
+      // rejects `ignoreCase`, so folding would add an unreachable branch. Exact
+      // identity therefore coincides with the pinned Program's own semantics.
+      if (seenPaths.has(lib.path)) {
+        fail(`programs[${index}] repeats a loaded library path across defaultLibs/testLibs: ${lib.path}`);
+      }
+      seenPaths.add(lib.path);
+    }
   }
   if (pass === "build" && sourceFileCount === 0 && defaultLibs.length === 0 && testLibs.length === 0 && reason === undefined) {
     // A real build can legitimately observe an empty Program (config rejected
@@ -357,7 +374,8 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
   }
   const programsRaw = root.programs;
   const programs = programsRaw === undefined ? [] : Array.isArray(programsRaw)
-    ? (programsRaw as unknown[]).map((entry, index) => programReceiptOf(entry, index, new Map(records.map((record) => [record.id, record.kind]))))
+    ? (programsRaw as unknown[]).map((entry, index) =>
+        programReceiptOf(entry, index, new Map(records.map((record) => [record.id, record.kind]))))
     : fail("programs must be an array");
   // Multiple created-Program receipts are legitimate (a case with edits builds
   // several Programs). `not-created` is a single factual claim for the whole
