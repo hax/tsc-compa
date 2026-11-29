@@ -24,6 +24,8 @@
 TS 7.1 另有 1,720 个配置因官方运行器限制不执行、42 个源被官方运行器排除，和 133 个测试器缺口分开记账。
 命令行、构建、watch，以及涉及类型诊断的语言服务场景还没有完整对照；持续跟踪见 [#37][coverage-issue]。
 
+公开 Pages 的[固定版本官方覆盖证据](https://johnhax.net/tsc-compa/official-coverage/index.html)保留上述官方参考快照和可下载的逐案证据；TranspileRunner 分列为参考-only，不把输出基线通过数解释为候选转译或诊断兼容率。TS 7.1 转译工件是独立可选输入：可信生产运行未提供时，页面会记录“本次缺失的可选输入”并保留已有快照，而不是生成 0 条通过。发布链说明见[公开官方覆盖证据](CI.md#公开官方覆盖证据)。
+
 [js-run]: https://github.com/hax/tsc-compa/actions/runs/46285343324
 [go-run]: https://github.com/hax/tsc-compa/actions/runs/46285191572
 [transpile-run]: https://github.com/hax/tsc-compa/actions/runs/46288892782

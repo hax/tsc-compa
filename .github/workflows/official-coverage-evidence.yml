@@ -1,4 +1,4 @@
-# Collect all three independent producers under one trusted default-branch run.
+# Collect the existing read-only reference producers under one trusted default-branch run.
 # The read-only caller never saves public reports or runs an arbitrary candidate.
 name: Collect official coverage evidence
 
@@ -23,3 +23,7 @@ jobs:
     with:
       adapter: ts7-api
       shards: 8
+
+  official-ts71-transpile:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/official-ts71-transpile.yml
