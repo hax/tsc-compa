@@ -1,0 +1,358 @@
+{
+  "schemaVersion": 1,
+  "snapshots": [
+    {
+      "id": "js-5.9.3",
+      "kind": "js-reference",
+      "label": "TypeScript 5.9.3 · 官方 compiler/conformance 参考执行",
+      "version": "5.9.3",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "c63de15a992d37f0d6cec03ac7631872838602cb",
+        "tag": "v5.9.3",
+        "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+        "workflow": "official-js-reference"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": null,
+      "candidate": null,
+      "categories": [
+        {
+          "name": "compiler",
+          "instances": 6748
+        },
+        {
+          "name": "conformance",
+          "instances": 6989
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 13737,
+        "executedInstances": 13737,
+        "referenceZero": 7360,
+        "referenceNonzero": 6377
+      },
+      "referenceChecks": null,
+      "selfCalibration": null,
+      "evidence": {
+        "file": "evidence/js-5.9.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 174853,
+        "records": 13737,
+        "sha256": "466d2535af05301d8032ab0b39b3dbc075cebb2aec1ed69e5f95ce2badd8a63f"
+      }
+    },
+    {
+      "id": "js-6.0.3",
+      "kind": "js-reference",
+      "label": "TypeScript 6.0.3 · 官方 compiler/conformance 参考执行",
+      "version": "6.0.3",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "050880ce59e30b356b686bd3144efe24f875ebc8",
+        "tag": "v6.0.3",
+        "runnerSha256": "515554e08cfa2887a10c2d357e3515068788d427af4053e7db016de98350bb94",
+        "workflow": "official-js-reference"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": null,
+      "candidate": null,
+      "categories": [
+        {
+          "name": "compiler",
+          "instances": 7276
+        },
+        {
+          "name": "conformance",
+          "instances": 7697
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 14973,
+        "executedInstances": 14973,
+        "referenceZero": 5918,
+        "referenceNonzero": 9055
+      },
+      "referenceChecks": null,
+      "selfCalibration": null,
+      "evidence": {
+        "file": "evidence/js-6.0.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 190938,
+        "records": 14973,
+        "sha256": "f02e89b6a2ece57e13f03d8692063a7d8f097f43a7cfad9989ce69bf7d8aa09f"
+      }
+    },
+    {
+      "id": "js-projects-5.9.3",
+      "kind": "js-projects-reference",
+      "label": "TypeScript 5.9.3 · 官方 ProjectRunner（参考检查，未执行候选）",
+      "version": "5.9.3",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "c63de15a992d37f0d6cec03ac7631872838602cb",
+        "tag": "v5.9.3",
+        "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+        "workflow": "official-js-reference"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": null,
+      "candidate": null,
+      "categories": [
+        {
+          "name": "project",
+          "instances": 634
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 634
+      },
+      "referenceChecks": {
+        "executed": 634,
+        "passed": 634,
+        "failed": 0,
+        "notRun": 0
+      },
+      "selfCalibration": null,
+      "evidence": {
+        "file": "evidence/js-projects-5.9.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 2890,
+        "records": 634,
+        "sha256": "2aaf85664f5761f19183df1ad2096fd01cc3bcc2d55d2dd5b74a4db899767bc9"
+      }
+    },
+    {
+      "id": "js-projects-6.0.3",
+      "kind": "js-projects-reference",
+      "label": "TypeScript 6.0.3 · 官方 ProjectRunner（参考检查，未执行候选）",
+      "version": "6.0.3",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "050880ce59e30b356b686bd3144efe24f875ebc8",
+        "tag": "v6.0.3",
+        "runnerSha256": "515554e08cfa2887a10c2d357e3515068788d427af4053e7db016de98350bb94",
+        "workflow": "official-js-reference"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": null,
+      "candidate": null,
+      "categories": [
+        {
+          "name": "project",
+          "instances": 632
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 632
+      },
+      "referenceChecks": {
+        "executed": 632,
+        "passed": 632,
+        "failed": 0,
+        "notRun": 0
+      },
+      "selfCalibration": null,
+      "evidence": {
+        "file": "evidence/js-projects-6.0.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 2877,
+        "records": 632,
+        "sha256": "7573a7f604a5ce0236bbe5e6000f9c116a7a54ecfe41331e944e38337b79b626"
+      }
+    },
+    {
+      "id": "ts7-program",
+      "kind": "ts7-program",
+      "label": "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
+      "version": "7.1.0-beta",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+        "tag": null,
+        "runnerSha256": null,
+        "workflow": "official-project-coverage"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": null,
+      "candidate": {
+        "adapter": "ts7-api",
+        "version": "7.1.0-beta",
+        "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "sdkSha256": "d28f34c05665541d61360752231611263d60097fbc2039d383d85b352b03fc4f",
+        "nativeSha256": "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70"
+      },
+      "categories": [
+        {
+          "name": "compiler",
+          "instances": 7724
+        },
+        {
+          "name": "conformance",
+          "instances": 7724
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 15448,
+        "executionGatedInstances": 1720,
+        "plannedInstances": 13728,
+        "restoredInstances": 13595,
+        "executedInstances": 13595,
+        "comparedInstances": 13595,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 133,
+        "uncoveredByStage": {
+          "input": 133,
+          "invocation": 0,
+          "reference": 0,
+          "diagnostics": 0
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 13592,
+        "fail": 3,
+        "otherFailures": [],
+        "differences": [
+          {
+            "id": "compiler/augmentExportEquals2.ts#default"
+          },
+          {
+            "id": "compiler/mutuallyRecursiveInference.ts#default"
+          },
+          {
+            "id": "conformance/types/mapped/recursiveMappedTypes.ts#default"
+          }
+        ]
+      },
+      "evidence": {
+        "file": "evidence/ts7-program.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 113788,
+        "records": 13728,
+        "sha256": "ae23c8a67bcd3c65603bd850fd5220800036523603f34a0b92053919e77a581b"
+      }
+    },
+    {
+      "id": "ts7-cli-fixture",
+      "kind": "ts7-cli-fixture",
+      "label": "TypeScript 7.1.0-beta · 真实 CLI 校准（使用官方测试宿主的默认库）",
+      "version": "7.1.0-beta",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+        "tag": null,
+        "runnerSha256": "99a15517ab2f9c1141d918fd74a29cfd54e27b1aaa3b4297db71710a1ac9c3f4",
+        "workflow": "official-ts71-cli"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": {
+        "kind": "fixture-libs",
+        "rawManifestSha256": "a425c3263acf587c518c805c17e0988d911416390332cdb9129f51c86a6647ab",
+        "manifestSha256": "d1dfeb4d41e5535cc7253eaf779a272aa9b62464792b4ed41ebd4e06cf9404c6",
+        "syntheticLibSha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
+        "delivered": 116,
+        "scope": "single native under pinned synthetic default libs; not the original npm compiler environment"
+      },
+      "candidate": {
+        "adapter": "tsc-cli",
+        "version": "7.1.0-beta",
+        "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "sdkSha256": null,
+        "nativeSha256": "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70"
+      },
+      "categories": [
+        {
+          "name": "tsctests/check",
+          "instances": 250
+        },
+        {
+          "name": "tsctests/build",
+          "instances": 193
+        },
+        {
+          "name": "tsctests/watch",
+          "instances": 107
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 550,
+        "executionGatedInstances": 0,
+        "plannedInstances": 550,
+        "restoredInstances": 81,
+        "executedInstances": 81,
+        "comparedInstances": 56,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 494,
+        "uncoveredByStage": {
+          "input": 469,
+          "invocation": 0,
+          "reference": 20,
+          "diagnostics": 5
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 56,
+        "fail": 0,
+        "otherFailures": [],
+        "differences": []
+      },
+      "evidence": {
+        "file": "evidence/ts7-cli-fixture.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 9429,
+        "records": 550,
+        "sha256": "4148544d114b4d6bbc93de379df39a61310523c2e4a2e038597b7bbf336329e6"
+      }
+    }
+  ]
+}
