@@ -24,7 +24,6 @@ test("a root/cwd disagreement or an unsupported official environment cannot beco
     { ...receipt, rootFiles: ["C:/a.ts"] },
     { ...receipt, cwd: "/other", baseDirectory: "/other" },
     { ...receipt, baseDirectory: "/other" },
-    { ...receipt, caseSensitive: false },
     { ...receipt, compilerOptions: { runExternalCode: true } },
   ]) expect(applyOfficialRunnerReceipt(input, mismatch).status).toBe("uncovered");
 });
@@ -43,7 +42,7 @@ test("official unit and symlink receipts are independently reconciled before exe
 });
 
 test("the official suggestion-collection condition is preserved independently of compiler options", () => {
-  expect(applyOfficialRunnerReceipt(input, { ...receipt, captureSuggestions: true })).toMatchObject({
-    status: "ok", input: { program: { captureSuggestions: true } },
+  expect(applyOfficialRunnerReceipt(input, { ...receipt, captureSuggestions: true, caseSensitive: false })).toMatchObject({
+    status: "ok", input: { program: { captureSuggestions: true, caseSensitive: false } },
   });
 });

@@ -533,7 +533,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // 相对项目根。显式 @currentDirectory 按官方 ToRootedDirectoryPath 规则重基。
   // 这是运行器条件，不是编译器默认值；注入方式见 runner.harness。
   for (const name of ["libfiles", "includebuiltfile", "usecasesensitivefilenames", "runexternalcode", "capturesuggestions", "reportdiagnostics"]) {
-    if (source.runnerProvidesProgramOptions === true && name === "capturesuggestions") continue;
+    if (source.runnerProvidesProgramOptions === true && (name === "capturesuggestions" || name === "usecasesensitivefilenames")) continue;
     if (optionMap.has(name)) unsupported.push(`官方运行器条件 @${name} 尚未还原`);
   }
   const rawCurrent = optionMap.get("currentdirectory")?.value;
@@ -685,6 +685,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     for (const file of mountedLibFiles) addProjectFile(file, "官方测试库");
   }
   for (const unit of normalizedUnits) {
+    if (source.preserveVirtualRoot === true) break;
     if (!libMounted || !unit.text.includes(OFFICIAL_TEST_LIB_ROOT + "/")) continue;
     const before = unit.text;
     unit.text = rebaseTestLibReference(unit.text, unit.path);
@@ -698,6 +699,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // 非 triple-slash 的绝对路径时，官方语义无法原样交付，不能留给候选去报
   // 一个环境相关的 TS6053。
   for (const unit of normalizedUnits) {
+    if (source.preserveVirtualRoot === true) break;
     if (!/["']\/\.lib\//.test(unit.text)) continue;
     unsupported.push(`输入仍有无法重基的官方虚拟根路径 /.lib：${unit.path}`);
   }

@@ -136,6 +136,8 @@ export interface OfficialCompilerCaseSource {
   configurationOptions?: OfficialConfigurationOptions;
   /** The pinned Program supplies its options separately; do not encode test directives as CLI argv. */
   runnerProvidesProgramOptions?: boolean;
+  /** This adapter keeps the official virtual root, including absolute `/.lib` references. */
+  preserveVirtualRoot?: boolean;
 }
 
 export type RestoreOfficialCompilerCaseResult =

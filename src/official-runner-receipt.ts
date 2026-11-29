@@ -19,7 +19,6 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
   fixture?: Pick<OfficialCompilerRunnerPlan, "fixtureFiles" | "fixtureLinks">):
   { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string } {
   const gap = (reason: string) => ({ status: "uncovered" as const, reason });
-  if (!receipt.caseSensitive) return gap("官方 Program 使用不区分大小写的文件系统；当前会话未还原");
   if (receipt.baseDirectory !== receipt.cwd) return gap("官方 Program 的基准目录不同于运行器工作目录；当前会话未还原");
   if (input.invocation.kind !== "files") return gap("官方 Program 需要原始项目配置及官方运行器条件；当前调用未还原");
   try {
@@ -51,6 +50,7 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
       diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit", compilerOptions,
       preCompilerOptions: { ...compilerOptions, traceResolution: false },
       captureSuggestions: receipt.captureSuggestions,
+      caseSensitive: receipt.caseSensitive,
     } };
     const validation = validateProjectInput(result);
     return validation.ok ? { status: "ok", input: result } : gap(validation.issues.map(({ message }) => message).join("；"));

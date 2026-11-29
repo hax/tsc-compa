@@ -321,3 +321,16 @@ test("official @symlink aliases and @link arrows preserve direction and absolute
   ]);
   expect(validateProjectInput(result.project).ok).toBe(true);
 });
+
+test("a canonical official VFS keeps absolute library references and exact source bytes", () => {
+  const libDir = fixtureLibDir();
+  try {
+    const text = '/// <reference path="/.lib/react16.d.ts" preserve="true" />\nexport const value = 1;';
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/absolute-lib.ts", text, libDir, preserveVirtualRoot: true });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.project.files).toContainEqual({ kind: "file", path: ".src/absolute-lib.ts", text });
+    expect(result.project.files.map(({ path }) => path)).toContain(".lib/react16.d.ts");
+    expect(result.runner.testLib?.rewrites).toEqual([]);
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});

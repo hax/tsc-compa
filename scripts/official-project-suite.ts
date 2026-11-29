@@ -73,6 +73,7 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
       const result = restoreOfficialCompilerCase({ sourceId: entry.source, text: raw,
         configuration: entry.configuration.name || null, configurationOptions: entry.configuration.settings,
         runnerProvidesProgramOptions: entry.configuration.runnerInput !== undefined,
+        preserveVirtualRoot: entry.configuration.runnerInput !== undefined,
         ...(libDir === undefined ? {} : { libDir }) });
       if (result.status !== "ok") {
         if (libDir === undefined && /\/\.lib\//.test(raw)) {
