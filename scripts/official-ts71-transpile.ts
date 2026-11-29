@@ -136,7 +136,7 @@ export function reconcileTs71Transpile(planLog: string, runLog: string, corpusRo
   const records = [...planned.observed].flatMap(([test, expected]) => {
     if (expected.source === undefined || expected.final !== "pass" || expected.modes.size === 0) throw new Error(`Unverified official plan: ${test}`);
     const observed = actual.observed.get(test);
-    if ((actual.end === "pass" && observed?.final !== "pass") ||
+    if ((actual.end === "pass" && observed?.final === "fail") ||
         (observed?.final === "pass" && [...observed.modes.values()].some((mode) => mode.finished === "fail"))) {
       throw new Error(`Contradictory Go completion: ${test}`);
     }

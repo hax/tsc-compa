@@ -57,3 +57,16 @@ test("a panic or incomplete Go stream cannot certify a mode as passed", () => {
     message(`begin ${declaration}`), message(`finish ${declaration} fail`)], "fail");
   expect(laterFailure.records.map(({ referenceCheck }) => referenceCheck)).toEqual(["passed", "failed"]);
 });
+
+
+test("a passing Go parent may contain a skipped child; keep its complete planned rows", () => {
+  const log = [run, source, message(`begin ${js}`), message(`finish ${js} not-verified`),
+    event("skip", testName), event("pass", parent)].join("\n");
+  const result = reconcileTs71Transpile(plan, log, corpus);
+  expect(result.records.map(({ referenceCheck, referenceReason }) => [referenceCheck, referenceReason])).toEqual([
+    ["not-verified", "官方测试跳过"], ["not-verified", "官方测试跳过"],
+  ]);
+  const absentChild = reconcileTs71Transpile(plan, event("pass", parent), corpus);
+  expect(absentChild.records.every(({ referenceCheck }) => referenceCheck === "not-verified")).toBe(true);
+  expect(() => reconcileTs71Transpile(plan, log.replace('"Action":"skip"', '"Action":"fail"'), corpus)).toThrow("Contradictory Go completion");
+});
