@@ -1,0 +1,17 @@
+{
+  "repository": "hax/tsc-compa",
+  "typescriptCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+  "watch": {
+    "schema": "tsc-compa-official-ts71-watch",
+    "version": 1,
+    "evidenceSha256": "5fc2447837919708894ae38e028eef6e38ce91782058c93888c1ff2e90abb793",
+    "compressedSha256": "b8e6919408608838846e5df289c45c68cdc0ea58c0415e75b128de3dccbea841",
+    "member": "watch-exact-phases.json.gz",
+    "inventorySha256": "0aa207ee57b1e5709efe35d71a3017aea029e359edcdb98452aadb207bb0dea6",
+    "officialInstances": 107,
+    "phases": 399,
+    "runnerSha256": "6ca6f7936e73ea5f22151416ceb9ce9105605387fac05770d53b3b456d3e1eef",
+    "testMainSha256": "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800",
+    "probeSha256": "87e7b23f2f4a9348fc57b34e03161eda34aab85cac32befe2c21962f88e822fc"
+  }
+}

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { prepareReference } from "../scripts/reuse-official-ts71-reference.ts";
+import watchLock from "../config/official-ts71-watch-reference.json" with { type: "json" };
 
 const data = (lane: string) => gunzipSync(readFileSync(new URL(`../config/evidence/ts71/${lane}.json.gz`, import.meta.url)));
 const workflow = (name: string) => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
@@ -33,6 +34,16 @@ test("rejects substituted inventory bytes, even with an otherwise valid referenc
   expect(() => prepareReference("build", data("cli"))).toThrow("SHA-256 differs");
   const bytes = data("transpile");
   expect(() => prepareReference("transpile", Buffer.concat([bytes, Buffer.from("\n")]))).toThrow("SHA-256 differs");
+});
+
+test("historical Watch reuse is locked without inventing an Actions origin", () => {
+  const bytes = gunzipSync(readFileSync(new URL("../config/evidence/ts71/watch-exact-phases.json.gz", import.meta.url)));
+  const { output } = prepareReference("watch", bytes);
+  expect(output.equals(bytes)).toBeTrue();
+  expect(watchLock.watch).toMatchObject({ officialInstances: 107, phases: 399,
+    inventorySha256: "0aa207ee57b1e5709efe35d71a3017aea029e359edcdb98452aadb207bb0dea6" });
+  expect(watchLock.watch).not.toHaveProperty("run");
+  expect(watchLock.watch).not.toHaveProperty("artifact");
 });
 
 test("official TS7 workflows do not compile Go, start automatically, or run new upstream probes", () => {

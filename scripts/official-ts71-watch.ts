@@ -4,7 +4,8 @@
 // reference evidence only, not proof that a standalone external CLI replays
 // these mock-backend timelines.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,11 @@ const probeFile = fileURLToPath(new URL("./fixtures/official-ts71-watch-probe_te
 const manifestFile = fileURLToPath(new URL("./fixtures/official-ts71-watch-invocations.jsonl", import.meta.url));
 const byteOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const fail = (reason: string): never => { throw new Error(`Invalid Watch evidence: ${reason}`); };
+const object = (value: unknown, field: string): Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return fail(`${field} must be an object`);
+  return value as Record<string, unknown>;
+};
+const string = (value: unknown, field: string): string => typeof value === "string" ? value : fail(`${field} must be a string`);
 function replaceOnce(source: string, anchor: string, replacement: string): string {
   if (source.indexOf(anchor) < 0 || source.indexOf(anchor) !== source.lastIndexOf(anchor)) return fail(`official anchor changed: ${anchor}`);
   return source.replace(anchor, replacement);
@@ -178,7 +184,65 @@ export function reconcileWatchObservations(inventory: CliInventoryEvidence, obse
     candidateGap: "候选尚未重现官方模拟文件事件、构建周期及注册 watcher 行为。", issues, records };
 }
 
+export function verifyHistoricalWatchEvidence(evidence: unknown, options: {
+  reference: (path: string) => string | null;
+  manifestFile?: string;
+  expectedInventorySha256?: string;
+}) {
+  if (typeof evidence !== "object" || evidence === null) return fail("historical evidence is not an object");
+  const value = evidence as Record<string, unknown>;
+  if (value.schema !== "tsc-compa-official-ts71-watch" || value.version !== 1 || value.runnerCommit !== OFFICIAL_CLI_RUNNER_COMMIT ||
+      value.candidateExecuted !== 0 || value.compared !== 0 || value.coverageComplete !== false ||
+      value.officialInstances !== 107 || !Array.isArray(value.records) || !Array.isArray(value.issues)) {
+    return fail("historical evidence has an unexpected schema or official scope");
+  }
+  if ((value.records as unknown[]).length !== 107 || (value.issues as unknown[]).length !== 0) {
+    return fail("historical evidence does not retain all 107 official Watch invocations");
+  }
+  const authority = object(value.authority, "historical authority");
+  const inventorySha256 = string(authority.inventorySha256, "historical authority.inventorySha256");
+  const runnerSha256 = string(authority.runnerSha256, "historical authority.runnerSha256");
+  const testMainSha256 = string(authority.testMainSha256, "historical authority.testMainSha256");
+  const probeSha256 = string(authority.probeSha256, "historical authority.probeSha256");
+  if(![inventorySha256,runnerSha256,testMainSha256,probeSha256].every((h)=>/^[a-f0-9]{64}$/.test(h))) return fail("historical authority contains a non-hash value");
+  if (options.expectedInventorySha256 !== undefined && inventorySha256 !== options.expectedInventorySha256) {
+    return fail("historical Watch inventory SHA-256 differs from the requested pin");
+  }
+  const contents=object(value.contents,"historical contents");
+  const capture=readWatchCapture({observations:(value.records as any[]).map((row)=>{if(row.reference!=="baseline-matched"||typeof row.observation!=="object"||row.observation===null) return fail(`${String(row.id)} is not a matched historical observation`); return row.observation;}),contents});
+  const manifest: CliInventoryEvidence = { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: (() => {
+    const bytes = readFileSync(options.manifestFile ?? manifestFile, "utf8");
+    return bytes.trimEnd().split("\n").map((line) => ({ kind: "watch" as const, ...JSON.parse(line) })) as CliInventoryRecord[];
+  })(), captured: [] };
+  const report = reconcileWatchObservations(manifest, capture.observations, options.reference);
+  const phases=report.records.reduce((n,row)=>n+(row.observation?.phases.length??0),0);
+  if(report.issues.length!==0||report.referenceMatched!==107||report.referenceObserved!==107||phases!==399){
+    return fail(`historical Watch evidence failed reconciliation: ${report.issues.join("; ")||"count mismatch"}`);
+  }
+  return {...report, phases, source:"historical-read-only", authority:{inventorySha256,runnerSha256,testMainSha256,probeSha256,filter:null}};
+}
+
 if (import.meta.main) {
+  const command=process.argv[2];
+  if(command==="verify-history"){
+  const [evidencePath,checkoutArg,expectedSha,expectedInventorySha] = process.argv.slice(3);
+    if(!evidencePath||!checkoutArg||!expectedSha||!expectedInventorySha) throw new Error("Usage: official-ts71-watch.ts verify-history <evidence.json.gz> <pinned-checkout> <compressed-sha256> <inventory-sha256>");
+    const bytes=readFileSync(evidencePath), raw=gunzipSync(bytes,{maxOutputLength:64*1024*1024});
+    if(sha256(bytes)!==expectedSha) fail("compressed historical evidence SHA-256 differs from the requested pin");
+    const checkout=resolve(checkoutArg);
+    const git=(...args:string[])=>execFileSync("git",["-C",checkout,...args],{maxBuffer:8*1024*1024});
+    if(git("rev-parse","HEAD").toString().trim()!==OFFICIAL_CLI_RUNNER_COMMIT) fail("wrong checkout");
+    if(git("status","--porcelain","--untracked-files=normal","--","tsc").length!==0) fail("official checkout has tracked changes");
+    const evidence=JSON.parse(raw.toString("utf8")) as Record<string,unknown>;
+    const a=object(evidence.authority,"historical authority");
+    for(const [name,rel] of [["runnerSha256",`${packagePath}/runner.go`],["testMainSha256",`${packagePath}/testmain_test.go`]] as const){
+      if(sha256(git("show",`${OFFICIAL_CLI_RUNNER_COMMIT}:${rel}`))!==string(a[name],`historical authority.${name}`)) fail(`historical ${name} does not match the pinned git object`);
+    }
+    if(sha256(readFileSync(probeFile))!==string(a.probeSha256,"historical authority.probeSha256")) fail("historical probeSha256 does not match the checked-in probe");
+    const report=verifyHistoricalWatchEvidence(evidence,{expectedInventorySha256:expectedInventorySha,reference:(name)=>{const path=`${baselineRoot}/${name}`;try{return sha256(git("show",`${OFFICIAL_CLI_RUNNER_COMMIT}:${path}`));}catch(error){if(typeof error==="object"&&error!==null&&"stderr" in error&&/does not exist in|exists on disk, but not in/.test(String(error.stderr))) return null;throw error;}}});
+    console.log(JSON.stringify({verified:true,source:"historical-read-only",officialInstances:report.officialInstances,referenceMatched:report.referenceMatched,phases:report.phases,candidateExecuted:0,compared:0,coverageComplete:false,inventorySha256:report.authority.inventorySha256,compressedSha256:expectedSha}));
+    process.exit(0);
+  }
   const [checkoutArg, inventoryPath, outputPath, pattern, extra] = process.argv.slice(2);
   if (!checkoutArg || !inventoryPath || !outputPath || extra !== undefined) throw new Error("Usage: official-ts71-watch.ts <pinned-checkout> <cli-inventory> <report> [Go -run pattern]");
   const checkout = resolve(checkoutArg);
