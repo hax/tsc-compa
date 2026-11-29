@@ -76,6 +76,8 @@ export interface ProjectExecutionOptions {
   createFileSystem?: (files: readonly (readonly [string, string])[], options: { symlinks?: Record<string, { target: string }> }) => RequestFileSystemLike;
   formatter?: ApiDiagnosticFormatter;
   tempPrefix?: string;
+  /** Internal cancellation: remove per-case temporary state after a deadline. */
+  signal?: AbortSignal;
 }
 
 export interface ProjectAsyncOptions extends ProjectExecutionOptions {
@@ -90,23 +92,30 @@ export interface ProjectAsyncOptions extends ProjectExecutionOptions {
   /** 注入 API（单元测试/宿主集成）。 */
   api?: ProjectApiClientLike;
   apiFactory?: () => Promise<ProjectApiClientLike>;
-  /** API 由调用方管理；适配器不关闭它。 */
+  /** Whether this adapter owns the API; injected clients default to host-owned. */
   ownApi?: boolean;
-  /** Recreate the API after a timed-out transport; only safe when `apiFactory` is supplied. */
+  /** Recreate an owned SDK or a fresh factory transport after timeout/death. */
   recreateOnTimeout?: boolean;
   /** False when the host owns the API lifecycle (e.g. Ts7ApiAdapter sharing its session). */
   manageApi?: boolean;
+  /** Shared owner must invalidate its cache before this adapter can reacquire a session. */
+  retireApi?: (api: ProjectApiClientLike) => Promise<void> | void;
 }
 
 
 interface ApiProcessLike {
   stdin?: { end(): void; destroyed?: boolean } | null;
+  pid?: number;
+  exitCode?: number | null;
+  signalCode?: NodeJS.Signals | null;
+  once?(event: string, listener: (...args: any[]) => void): unknown;
+  removeListener?(event: string, listener: (...args: any[]) => void): unknown;
   kill?(signal?: NodeJS.Signals): boolean;
   unref?(): void;
 }
 
 interface ApiClientInternals extends ProjectApiClientLike {
-  client?: { process?: ApiProcessLike | null };
+  client?: { process?: ApiProcessLike | null; connection?: { dispose(): void } };
 }
 const DEFAULT_TEMP_PREFIX = "tsc-compa-project-async-";
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -365,11 +374,6 @@ export function isProjectApi(api: ApiClientLike): api is ProjectApiClientLike {
   return typeof (api as Partial<ProjectApiClientLike>).createSnapshot === "function";
 }
 
-/** Query/project credentials that belong to one snapshot, never the shared API session. */
-function snapshotRoot(project: ProjectApiProjectLike, fallback: string): string {
-  return project.currentDirectory.length > 0 ? project.currentDirectory : fallback;
-}
-
 function declarationRequested(options: Record<string, unknown> | undefined): boolean {
   return options?.declaration === true || options?.composite === true || (options?.emitDeclarationOnly === true && options?.declaration !== false);
 }
@@ -413,6 +417,8 @@ export async function executeProject(
   const root = mkdtempSync(join(tmpdir(), options.tempPrefix ?? DEFAULT_TEMP_PREFIX));
   let snapshot: ProjectApiSnapshotLike | null = null;
   let executed = false;
+  const cleanup = () => rmSync(root, { recursive: true, force: true });
+  options.signal?.addEventListener("abort", cleanup, { once: true });
   try {
     const cwdRoot = rootedPath(root, input.cwd);
     const files = new Map<string, string>();
@@ -446,6 +452,8 @@ export async function executeProject(
       throw new Error("CLI invocation reached project execution");
     }
     executed = true;
+    if (options.signal?.aborted) return { id, status: "skip", diagnostics: [], executed,
+      skipReason: "本次 API 请求已取消" };
 
     const projects = snapshot.getProjects();
     const requestedConfig = input.invocation.kind === "project" ? input.invocation.configPath : undefined;
@@ -464,7 +472,7 @@ export async function executeProject(
     }
 
     const formatter = options.formatter ?? fallbackFormatDiagnostics;
-    const diagnosticRoot = snapshotRoot(project, root);
+    const diagnosticRoot = root;
     const host: ApiFormatHost = {
       getCurrentDirectory: () => root,
       getCanonicalFileName: (fileName) => api.getCanonicalFileName?.(fileName) ?? fileName,
@@ -497,6 +505,8 @@ export async function executeProject(
       ...(rejected ? { disposition: "configuration-rejected" as const } : {}),
     };
   } catch (error) {
+    const failure = backendDeath(api, id);
+    if (failure !== undefined) return failure;
     return {
       id,
       status: "skip",
@@ -511,8 +521,82 @@ export async function executeProject(
     if (snapshot !== null) {
       try { await snapshot.dispose(); } catch { /* preserve the collected result */ }
     }
-    rmSync(root, { recursive: true, force: true });
+    options.signal?.removeEventListener("abort", cleanup);
+    cleanup();
   }
+}
+
+/** SDK internals are inspected only for process evidence and transport teardown. */
+export function backendDeath(api: ApiClientLike, id: string): CaseOutcome | undefined {
+  const process = (api as ApiClientInternals).client?.process;
+  if (process?.signalCode) return {
+    id, status: "crash", diagnostics: [], executed: true, exitCode: null,
+    processFailure: { kind: "signal", signal: process.signalCode },
+    skipReason: `API 后端被信号终止（${process.signalCode}）`,
+  };
+  if (typeof process?.exitCode === "number" && process.exitCode < 0) return {
+    id, status: "skip", diagnostics: [], executed: false,
+    skipReason: `API 后端未能启动（status=${process.exitCode}）`,
+  };
+  if (typeof process?.exitCode === "number") return {
+    id, status: "crash", diagnostics: [], executed: true, exitCode: process.exitCode,
+    processFailure: { kind: "exit", exitCode: process.exitCode },
+    skipReason: `API 后端在请求期间退出（status=${process.exitCode}）`,
+  };
+  return undefined;
+}
+
+/** Dispose JSON-RPC first: killing the SDK process alone leaves pending requests unresolved. */
+export function terminateApiTransport(api: ApiClientLike): void {
+  const client = (api as ApiClientInternals).client;
+  try { client?.connection?.dispose(); } catch {}
+  const process = client?.process;
+  try { process?.stdin?.end(); } catch {}
+  if (process?.exitCode == null && process?.signalCode == null) {
+    try { process?.kill?.("SIGKILL"); } catch {}
+  }
+  try { process?.unref?.(); } catch {}
+}
+
+async function boundedClose(api: ApiClientLike, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => api.close()).catch(() => {}),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.min(timeoutMs, 1_000)); }),
+    ]);
+  } finally { if (timer !== undefined) clearTimeout(timer); }
+}
+
+function observeBackend(api: ProjectApiClientLike, id: string) {
+  let process: ApiProcessLike | null | undefined;
+  let resolve!: (outcome: CaseOutcome) => void;
+  const result = new Promise<CaseOutcome>((done) => { resolve = done; });
+  const exit = (code: number | null, signal: NodeJS.Signals | null) => resolve({
+    id, status: "crash", diagnostics: [], executed: true, exitCode: code,
+    ...(signal ? { processFailure: { kind: "signal" as const, signal } }
+      : typeof code === "number" ? { processFailure: { kind: "exit" as const, exitCode: code } } : {}),
+    skipReason: signal ? `API 后端被信号终止（${signal}）` : `API 后端在请求期间退出（status=${code}）`,
+  });
+  const error = (error: Error) => {
+    if (process?.pid === undefined) resolve({ id, status: "skip", diagnostics: [], executed: false,
+      skipReason: "API 后端未能启动", message: error.message });
+  };
+  const detach = () => { process?.removeListener?.("exit", exit); process?.removeListener?.("error", error); };
+  const inspect = () => {
+    const current = (api as ApiClientInternals).client?.process;
+    if (current !== process) {
+      detach();
+      process = current;
+      process?.once?.("exit", exit);
+      process?.once?.("error", error);
+    }
+    const death = backendDeath(api, id);
+    if (death !== undefined) resolve(death);
+  };
+  inspect();
+  const poll = setInterval(inspect, 5);
+  return { result, dispose() { clearInterval(poll); detach(); } };
 }
 
 export class ProjectAsyncAdapter {
@@ -528,6 +612,8 @@ export class ProjectAsyncAdapter {
   private readonly manageApi: boolean;
   private readonly ownsApi: boolean;
   private readonly recreateOnTimeout: boolean;
+  private readonly retireApi?: ProjectAsyncOptions["retireApi"];
+  private readonly retired = new WeakSet<ProjectApiClientLike>();
   private readonly execution: ProjectExecutionOptions;
   private api: ProjectApiClientLike | null = null;
   private initPromise: Promise<ProjectApiClientLike> | null = null;
@@ -545,8 +631,9 @@ export class ProjectAsyncAdapter {
     this.injectedApi = options.api;
     this.apiFactory = options.apiFactory;
     this.manageApi = options.manageApi ?? true;
-    this.ownsApi = options.ownApi ?? (options.api === undefined && options.apiFactory === undefined);
-    this.recreateOnTimeout = options.recreateOnTimeout ?? (options.apiFactory !== undefined);
+    this.ownsApi = options.ownApi ?? (options.api === undefined);
+    this.recreateOnTimeout = options.recreateOnTimeout ?? (options.api === undefined);
+    this.retireApi = options.retireApi;
     this.execution = {
       createFileSystem: options.createFileSystem,
       formatter: options.formatter,
@@ -563,8 +650,14 @@ export class ProjectAsyncAdapter {
     if (this.initPromise === null) {
       this.initPromise = (async () => {
         if (this.apiFactory !== undefined) {
-          this.api = await this.apiFactory();
-          return this.api;
+          const api = await this.apiFactory();
+          if (this.closed || this.failedSession !== null) {
+            await this.retireSession(api);
+            throw new Error("API 会话创建期间适配器已关闭或初始化超时");
+          }
+          if (this.retired.has(api)) throw new Error("API factory 返回了已废弃的后端会话");
+          this.api = api;
+          return api;
         }
         if (this.injectedApi !== undefined) {
           this.api = this.injectedApi;
@@ -579,6 +672,10 @@ export class ProjectAsyncAdapter {
           cwd: this.apiCwd,
           ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
         });
+        if (this.closed || this.failedSession !== null) {
+          await this.retireSession(this.api);
+          throw new Error("API 会话创建期间适配器已关闭或初始化超时");
+        }
         return this.api;
       })();
     }
@@ -596,55 +693,75 @@ export class ProjectAsyncAdapter {
     if (invocationSkip !== undefined) {
       return { id, status: "skip", diagnostics: [], executed: false, skipReason: invocationSkip };
     }
-    const work = (async () => {
-      if (this.failedSession !== null) {
-        return { id, status: "skip" as const, diagnostics: [], executed: false,
-          skipReason: "Project async API 会话不可用；前序请求未完成，未执行此案" };
-      }
-      const api = await this.ensureApi();
-      // The API client handles its own request batching; snapshots are per case.
-      return executeProject(api, id, input, this.execution);
-    })();
+    // Serialize snapshots. A deadline must not strand the next case behind the
+    // unresolved SDK request; queue only the bounded case result.
+    const work = this.queue.then(() => this.checkOnce(id, input));
     this.queue = work.then(() => undefined, () => undefined);
-    return this.withTimeout(work, id, input);
+    return work;
   }
 
-  private async withTimeout(work: Promise<CaseOutcome>, id: string, _input: ProjectInput): Promise<CaseOutcome> {
+  private async checkOnce(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    if (this.closed || this.failedSession !== null) return {
+      id, status: "skip", diagnostics: [], executed: false,
+      skipReason: "Project async API 会话不可用；未执行此案",
+    };
+    // A stalled SDK import/factory is an invocation gap, not checker execution.
+    // Quarantine until its eventual result can be retired; never launch unbounded
+    // replacement factories while the previous initialization is unresolved.
+    let api: ProjectApiClientLike;
+    let initTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      api = await Promise.race([
+        this.ensureApi(),
+        new Promise<never>((_, reject) => {
+          initTimer = setTimeout(() => {
+            this.failedSession ??= Promise.resolve();
+            reject(new Error(`API 会话初始化超时（${this.timeoutMs}ms）`));
+          }, this.timeoutMs);
+        }),
+      ]);
+    } catch (error) {
+      return { id, status: "skip", diagnostics: [], executed: false,
+        skipReason: "Project async API 会话无法创建", message: String(error) };
+    } finally { if (initTimer !== undefined) clearTimeout(initTimer); }
+    const observer = observeBackend(api, id);
+    const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<CaseOutcome>((resolve) => {
-      timer = setTimeout(() => {
-        this.failSessionAfterTimeout();
-        resolve({
+    try {
+      const timeout = new Promise<CaseOutcome>((resolve) => {
+        timer = setTimeout(() => resolve(backendDeath(api, id) ?? {
           id, status: "timeout", diagnostics: [], executed: true,
           skipReason: `Project async API 超时（${this.timeoutMs}ms）；该会话不再复用`,
-        });
-      }, this.timeoutMs);
-    });
-    try { return await Promise.race([work, timeout]); } finally { if (timer !== undefined) clearTimeout(timer); }
-  }
-
-  private ownsProductionApi(_api: ProjectApiClientLike): boolean {
-    return this.ownsApi && this.manageApi;
-  }
-
-  /**
-   * Never queue future work behind a timed-out request on the same session.
-   * A self-spawned SDK transport can be terminated and recreated; an injected
-   * host client cannot be safely killed, so later cases are truthful uncovered.
-   */
-  private failSessionAfterTimeout(): void {
-    const api = this.api;
-    if (api === null) return;
-    const process = (api as ApiClientInternals).client?.process;
-    if (process !== undefined && process !== null) {
-      try { process.stdin?.end(); } catch {}
-      try { process.kill?.("SIGKILL"); } catch {}
-      try { process.unref?.(); } catch {}
+        }), this.timeoutMs);
+      });
+      const outcome = await Promise.race([executeProject(api, id, input, { ...this.execution, signal: abort.signal }), observer.result, timeout]);
+      // Detach before intentionally killing the process so our SIGKILL cannot
+      // be mistaken for an independently observed candidate crash.
+      observer.dispose();
+      if (timer !== undefined) clearTimeout(timer);
+      if (outcome.status === "timeout" || outcome.status === "crash") {
+        abort.abort();
+        await this.retireSession(api);
+      }
+      return outcome;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      observer.dispose();
     }
-    // An injected host client cannot be killed; mark the session unusable.
-    // A factory-produced test/dev transport may be replaced and retried.
-    if (!this.ownsProductionApi(api) && !this.recreateOnTimeout) this.failedSession ??= Promise.resolve();
-    this.api = null;
+  }
+
+  private async retireSession(api: ProjectApiClientLike): Promise<void> {
+    this.retired.add(api);
+    if (this.api === api) this.api = null;
+    if (!this.recreateOnTimeout) this.failedSession ??= Promise.resolve();
+    if (this.retireApi !== undefined) {
+      // Shared owner invalidates every cached reference, including the legacy
+      // per-case entry. It also decides whether it owns this transport.
+      await this.retireApi(api);
+    } else if (this.manageApi && this.ownsApi) {
+      terminateApiTransport(api);
+      await boundedClose(api, this.timeoutMs);
+    }
   }
 
   async close(): Promise<void> {
@@ -657,18 +774,9 @@ export class ProjectAsyncAdapter {
     const api = this.api;
     if (api === null) return;
     this.api = null;
-    // Never wait for the full queue: a timed-out request may never settle.
-    if (!this.ownsProductionApi(api)) {
-      if (this.manageApi) await Promise.race([api.close(), new Promise<void>((resolve) => setTimeout(resolve, Math.min(this.timeoutMs, 1_000)))]);
-      return;
-    }
-    const process = (api as ApiClientInternals).client?.process;
-    if (process !== undefined && process !== null) {
-      try { process.stdin?.end(); } catch {}
-      try { process.kill?.("SIGKILL"); } catch {}
-      try { process.unref?.(); } catch {}
-      return;
-    }
-    await Promise.race([api.close(), new Promise<void>((resolve) => setTimeout(resolve, Math.min(this.timeoutMs, 1_000)))]);
+    // A shared owner closes its session. Do not kill an injected host's process.
+    if (!this.manageApi) return;
+    if (this.ownsApi) terminateApiTransport(api);
+    await boundedClose(api, this.timeoutMs);
   }
 }

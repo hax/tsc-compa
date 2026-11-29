@@ -4,11 +4,10 @@ import { createRequire } from "node:module";
 import { dirname, join, sep } from "node:path";
 import pilotPackage from "../../config/tsrs-async/package.json" with { type: "json" };
 import { REPO_ROOT } from "../baselines.ts";
-import type { ProjectInput } from "../project-input.ts";
-import type { Adapter, CaseOutcome } from "../types.ts";
+import type { Adapter } from "../types.ts";
 import { identifyTool, sha256 } from "../provenance.ts";
-import { ProjectAsyncAdapter, type ProjectApiClientLike, type RequestFileSystemLike } from "./project-async.ts";
-import { Ts7ApiAdapter, type ApiDiagnosticFormatter } from "./ts7-api.ts";
+import { type ProjectApiClientLike, type RequestFileSystemLike } from "./project-async.ts";
+import { Ts7ApiAdapter, type ApiDiagnosticFormatter, type Ts7ApiAdapterOptions } from "./ts7-api.ts";
 
 const SDK_MODULE = "tsrs/async";
 const FS_MODULE = "tsrs/fs";
@@ -43,7 +42,7 @@ function tsrsLibraryDirectory(backendPath: string): string {
   return directory;
 }
 
-export async function createTsrsAsyncAdapter(): Promise<Adapter> {
+export async function createTsrsAsyncAdapter(options: Pick<Ts7ApiAdapterOptions, "timeoutMs" | "closeGraceMs"> = {}): Promise<Adapter> {
   if (process.env.TSRS_BINARY) {
     throw new Error("tsrs-async 仅使用固定 npm 后端；请取消设置 TSRS_BINARY");
   }
@@ -93,36 +92,23 @@ export async function createTsrsAsyncAdapter(): Promise<Adapter> {
   if (typeof asyncModule.API !== "function") throw new Error(`${modulePath} 没有导出 API 类`);
   if (typeof fsModule.createFileSystemWithLib !== "function") throw new Error(`${fsModulePath} 没有导出 createFileSystemWithLib`);
 
-  // Both the per-case and project paths share one pinned TSRS API session.
-  let sharedApi: ProjectApiClientLike | null = null;
-  const apiFactory = async (): Promise<ProjectApiClientLike> => {
-    sharedApi ??= new asyncModule.API!({ cwd: process.cwd(), tsserverPath: backendPath });
-    return sharedApi;
-  };
+  // Ts7ApiAdapter is the single session owner for both entries. The factory
+  // creates a fresh SDK object on every call so a retired backend cannot leak
+  // back through a second cache.
   const formatter = asyncModule.formatDiagnostics;
   const perCase = new Ts7ApiAdapter({
+    ...options,
     name: "tsrs-async",
     moduleName: modulePath,
     tsserverPath: backendPath,
-    apiFactory,
+    apiFactory: async () => new asyncModule.API!({ cwd: process.cwd(), tsserverPath: backendPath }),
     formatter,
-  });
-  const project = new ProjectAsyncAdapter({
-    name: "tsrs-async",
-    apiFactory: async () => {
-      // Initializing the shared adapter creates the pinned SDK API session.
-      await perCase.init();
-      if (sharedApi === null) throw new Error("tsrs-async API 会话尚未建立");
-      return sharedApi;
+    projectExecution: {
+      createFileSystem: (files, options) => fsModule.createFileSystemWithLib(files, {
+        ...options,
+        defaultLibraryPath: libraryDirectory,
+      }),
     },
-    manageApi: false,
-    ownApi: false,
-    formatter,
-    createFileSystem: (files, options) => fsModule.createFileSystemWithLib(files, {
-      ...options,
-      defaultLibraryPath: libraryDirectory,
-    }),
-    tempPrefix: "tsc-compa-tsrs-project-",
   });
 
   const sdk = { module: SDK_MODULE, path: modulePath, version: VERSION, sha256: sha256(readFileSync(modulePath)) };
@@ -133,10 +119,7 @@ export async function createTsrsAsyncAdapter(): Promise<Adapter> {
     toolIdentity: { ...backend, sdk },
     init: () => perCase.init(),
     check: (input) => perCase.check(input),
-    checkProject: (id: string, input: ProjectInput): Promise<CaseOutcome> => project.checkProject(id, input),
-    close: async () => {
-      await project.close();
-      await perCase.close();
-    },
+    checkProject: (id, input) => perCase.checkProject(id, input),
+    close: () => perCase.close(),
   };
 }

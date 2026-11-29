@@ -22,7 +22,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
 import type { ProjectInput } from "../project-input.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, RelatedDiagnostic } from "../types.ts";
-import { isProjectApi, ProjectAsyncAdapter } from "./project-async.ts";
+import { isProjectApi, ProjectAsyncAdapter, terminateApiTransport, type ProjectExecutionOptions } from "./project-async.ts";
 
 export interface ApiDiagnosticPosition {
   line: number;
@@ -103,6 +103,8 @@ export interface Ts7ApiAdapterOptions {
   apiFactory?: () => Promise<ApiClientLike>;
   /** 诊断渲染器；默认取模块里的 `formatDiagnostics`，不可用时用内置等价实现。 */
   formatter?: ApiDiagnosticFormatter;
+  /** Candidate-owned VFS construction, shared by the project entry. */
+  projectExecution?: ProjectExecutionOptions;
 }
 
 interface NormalizedDiagnostic extends ApiDiagnosticResponse {
@@ -354,6 +356,8 @@ export class Ts7ApiAdapter implements Adapter {
   private closePromise: Promise<void> | null = null;
   private ownedApi = false;
   private projectAdapter: ProjectAsyncAdapter | null = null;
+  private readonly projectExecution?: ProjectExecutionOptions;
+  private projectSessionUnavailable = false;
 
   constructor(options: Ts7ApiAdapterOptions = {}) {
     this.name = options.name ?? "ts7-api";
@@ -366,6 +370,7 @@ export class Ts7ApiAdapter implements Adapter {
     this.injectedApi = options.api;
     this.apiFactory = options.apiFactory;
     this.formatter = options.formatter;
+    this.projectExecution = options.projectExecution;
   }
 
   async init(): Promise<void> {
@@ -379,6 +384,7 @@ export class Ts7ApiAdapter implements Adapter {
         if (this.apiFactory !== undefined) {
           this.api = await this.apiFactory();
           this.ownedApi = true;
+          if (this.closed) { await this.retireProjectApi(this.api); throw new Error("TS7 API 适配器已关闭"); }
           return this.api;
         }
         if (this.injectedApi !== undefined) {
@@ -400,6 +406,7 @@ export class Ts7ApiAdapter implements Adapter {
           ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
         });
         this.ownedApi = true;
+        if (this.closed) { await this.retireProjectApi(this.api); throw new Error("TS7 API 适配器已关闭"); }
         return this.api;
       })();
     }
@@ -416,6 +423,9 @@ export class Ts7ApiAdapter implements Adapter {
    * TSRS inherits the same method through its Ts7ApiAdapter instance.
    */
   async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    if (this.closed || this.projectSessionUnavailable) return {
+      id, status: "skip", diagnostics: [], executed: false, skipReason: "TS7 API 会话不可用；未执行此案",
+    };
     if (this.projectAdapter === null) {
       this.projectAdapter = new ProjectAsyncAdapter({
         name: this.name,
@@ -424,6 +434,9 @@ export class Ts7ApiAdapter implements Adapter {
           if (!isProjectApi(api)) throw new Error("TS7 API 客户端没有 createSnapshot；请使用 pinned async API");
           return api;
         },
+        recreateOnTimeout: this.injectedApi === undefined || this.apiFactory !== undefined,
+        retireApi: (api) => this.retireProjectApi(api),
+        ...this.projectExecution,
         // The shared adapter owns and closes the API session.
         manageApi: false,
         ownApi: false,
@@ -435,7 +448,29 @@ export class Ts7ApiAdapter implements Adapter {
     return this.projectAdapter.checkProject(id, input);
   }
 
+  private async retireProjectApi(api: ApiClientLike): Promise<void> {
+    if (this.api !== api) return;
+    this.api = null;
+    // An injected API belongs to its host. Never kill it, reacquire it, or
+    // overlap a new request with its timed-out work.
+    if (!this.ownedApi) {
+      this.projectSessionUnavailable = true;
+      return;
+    }
+    terminateApiTransport(api);
+    // SDK close may await snapshot disposal; teardown of JSON-RPC above first
+    // rejects those requests. Bound close even for custom factory transports.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => api.close()).catch(() => {}),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, this.closeGraceMs); }),
+      ]);
+    } finally { if (timer !== undefined) clearTimeout(timer); }
+  }
+
   async check(input: CaseInput): Promise<CaseOutcome> {
+    if (this.projectSessionUnavailable) return { id: input.id, status: "skip", diagnostics: [], executed: false, skipReason: "TS7 API 会话不可用" };
     if (this.closed) {
       return { id: input.id, status: "crash", diagnostics: [], skipReason: "TS7 API 适配器已关闭" };
     }
@@ -621,6 +656,12 @@ export class Ts7ApiAdapter implements Adapter {
     }
     const api = this.api;
     if (api === null) return;
+    // Project requests have their own bounded queue. Closing here must cancel
+    // that SDK transport before waiting for snapshot disposal.
+    if (this.projectAdapter !== null && this.ownedApi) {
+      await this.retireProjectApi(api);
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let clearGrace!: () => void;
     const grace = new Promise<boolean>((resolve) => {

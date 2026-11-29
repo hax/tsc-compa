@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { EventEmitter } from "node:events";
+import { Ts7ApiAdapter } from "../src/adapters/ts7-api.ts";
 import {
   ProjectAsyncAdapter,
   type ProjectApiClientLike,
@@ -302,4 +304,236 @@ describe("ProjectAsyncAdapter (real TS7 async API)", () => {
       rmSync(cwd, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+// These regressions exercise Ts7ApiAdapter's production project factory, not an
+// independently rotating ProjectAsyncAdapter test factory.
+describe("TS7 shared project session lifecycle", () => {
+  function transport(mode: "healthy" | "timeout" | "death" | "pending-death" | "client-error") {
+    const process = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null, signalCode: null as NodeJS.Signals | null,
+      stdin: { end() {} }, kills: 0, unrefs: 0,
+      kill(signal: NodeJS.Signals) { this.kills++; this.signalCode = signal; process.emit("exit", null, signal); return true; },
+      unref() { this.unrefs++; },
+    });
+    let closes = 0, disposals = 0;
+    const fake = fakeApi(() => ({}));
+    fake.api.createSnapshot = async (call) => {
+      if (mode === "timeout") return await new Promise<ProjectApiSnapshotLike>(() => {});
+      if (mode === "pending-death") {
+        setTimeout(() => { process.exitCode = 42; process.emit("exit", 42, null); }, 5);
+        return await new Promise<ProjectApiSnapshotLike>(() => {});
+      }
+      const root = dirname(call.openProjects![0]!);
+      const program = fakeProgram({});
+      program.getSemanticDiagnostics = async () => {
+        if (mode === "death") {
+          process.exitCode = 42;
+          process.emit("exit", 42, null);
+          throw new Error("connection disposed after backend exit");
+        }
+        if (mode === "client-error") throw new Error("client diagnostic decoder failed");
+        return [];
+      };
+      const p = { configFileName: call.openProjects![0], currentDirectory: root,
+        parsedCommandLine: { errors: [], fileNames: [], options: {} }, program };
+      return { getProjects: () => [p], getConfiguredProject: () => p, async dispose() { disposals++; } };
+    };
+    fake.api.close = async () => { closes++; };
+    const api = Object.assign(fake.api, { client: { process } });
+    return { api, process, closes: () => closes, disposals: () => disposals };
+  }
+
+  test("actual TS7 project factory retires the outer cached API after timeout", async () => {
+    const sessions = [transport("timeout"), transport("healthy")];
+    let created = 0;
+    const adapter = new Ts7ApiAdapter({ timeoutMs: 25, apiFactory: async () => sessions[created++]!.api });
+    try {
+      expect((await adapter.checkProject("first", project(files()))).status).toBe("timeout");
+      expect(await adapter.checkProject("second", project(files()))).toMatchObject({ status: "ok", executed: true });
+      expect(created).toBe(2);
+      expect(sessions[0]!.process.kills).toBe(1);
+    } finally { await adapter.close(); }
+  });
+
+  for (const mode of ["death", "pending-death"] as const) {
+    test(`observed backend ${mode} is crash evidence and the actual factory recovers`, async () => {
+      const sessions = [transport(mode), transport("healthy")];
+      let created = 0;
+      const adapter = new Ts7ApiAdapter({ timeoutMs: 200, apiFactory: async () => sessions[created++]!.api });
+      try {
+        expect(await adapter.checkProject("first", project(files()))).toMatchObject({
+          status: "crash", executed: true, processFailure: { kind: "exit", exitCode: 42 },
+        });
+        expect(await adapter.checkProject("second", project(files()))).toMatchObject({ status: "ok", executed: true });
+        expect(created).toBe(2);
+      } finally { await adapter.close(); }
+    });
+  }
+
+  test("a live client's decoding exception is uncovered, not a candidate crash", async () => {
+    const live = transport("client-error");
+    const adapter = new Ts7ApiAdapter({ apiFactory: async () => live.api });
+    try {
+      expect(await adapter.checkProject("case", project(files()))).toMatchObject({ status: "skip", executed: true });
+      expect(live.process.kills).toBe(0);
+    } finally { await adapter.close(); }
+  });
+
+  test("a timed-out injected API is not killed or reacquired through the outer factory", async () => {
+    const shared = transport("timeout");
+    const adapter = new Ts7ApiAdapter({ api: shared.api, timeoutMs: 25 });
+    try {
+      expect((await adapter.checkProject("first", project(files()))).status).toBe("timeout");
+      expect(await adapter.checkProject("second", project(files()))).toMatchObject({ status: "skip", executed: false });
+      expect(shared.process.kills).toBe(0);
+    } finally { await adapter.close(); }
+  });
+});
+
+const nestedProjectWithRelated: ProjectInput = {
+  cwd: "project", invocation: { kind: "project", configPath: "project/tsconfig.json" },
+  files: [
+    { path: "project/tsconfig.json", text: '{"compilerOptions":{"noEmit":true,"types":[]},"include":["src/**/*.ts"]}' },
+    { path: "shared/types.ts", text: 'export interface Required { key: string; }\n' },
+    { path: "project/src/main.ts", text: 'import type { Required } from "../../shared/types";\nexport const value: Required = {};\n' },
+  ],
+};
+
+describe("real TS7 project factory regressions", () => {
+  test("nested main and sibling related diagnostics use full input tree paths", async () => {
+    const adapter = new Ts7ApiAdapter();
+    try {
+      const result = await adapter.checkProject("nested", nestedProjectWithRelated);
+      expect(result.status).toBe("ok");
+      const d = result.diagnostics.find((d) => d.code === 2741)!;
+      expect(d).toMatchObject({ file: "project/src/main.ts", line: 1, col: 13 });
+      expect(d.related).toContainEqual(expect.objectContaining({ file: "shared/types.ts", code: 2728 }));
+      expect(d.fullText).toContain("project/src/main.ts(2,14)");
+      expect(d.raw).toHaveProperty("fileName");
+    } finally { await adapter.close(); }
+  }, 30_000);
+
+  test("real SDK session is recreated after a pending snapshot exceeds the deadline", async () => {
+    const { API } = await import("typescript-7-1/async");
+    const original = API.prototype.createSnapshot;
+    const seen = new Set<unknown>();
+    API.prototype.createSnapshot = async function (this: InstanceType<typeof API>, ...args: Parameters<typeof original>) {
+      seen.add(this);
+      const result = await original.apply(this, args);
+      if (seen.size === 1) await new Promise(() => {});
+      return result;
+    } as typeof original;
+    const adapter = new Ts7ApiAdapter({ timeoutMs: 2_000 });
+    try {
+      expect((await adapter.checkProject("timeout", project(files()))).status).toBe("timeout");
+      expect((await adapter.checkProject("next", project(files()))).status).toBe("ok");
+      expect(seen.size).toBe(2);
+    } finally { API.prototype.createSnapshot = original; await adapter.close(); }
+  }, 30_000);
+});
+
+
+describe("project session edge cases", () => {
+  test("late factory resolution after close cannot leave a running backend", async () => {
+    let release!: (api: ProjectApiClientLike) => void;
+    const pending = new Promise<ProjectApiClientLike>((resolve) => { release = resolve; });
+    let kills = 0;
+    const fake = Object.assign(fakeApi().api, { client: { process: {
+      stdin: { end() {} }, kill() { kills++; return true; }, unref() {},
+    } } });
+    const adapter = new Ts7ApiAdapter({ apiFactory: async () => pending, timeoutMs: 100 });
+    const work = adapter.checkProject("late", project(files()));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await adapter.close();
+    release(fake);
+    expect(await work).toMatchObject({ status: "skip", executed: false });
+    expect(kills).toBe(1);
+  });
+
+  test("unresolved factory is a bounded invocation gap, never candidate timeout", async () => {
+    const adapter = new Ts7ApiAdapter({ apiFactory: async () => new Promise(() => {}), timeoutMs: 20 });
+    try {
+      const result = await adapter.checkProject("init", project(files()));
+      expect(result).toMatchObject({ status: "skip", executed: false });
+      expect(result.message).toContain("初始化超时");
+      expect(await adapter.checkProject("next", project(files()))).toMatchObject({ status: "skip", executed: false });
+    } finally { await adapter.close(); }
+  });
+
+  test("factory returning an already-retired API is not silently executed again", async () => {
+    let calls = 0;
+    const fake = fakeApi();
+    fake.api.createSnapshot = async () => { calls++; return new Promise(() => {}); };
+    const adapter = new Ts7ApiAdapter({ apiFactory: async () => fake.api, timeoutMs: 20 });
+    try {
+      expect((await adapter.checkProject("first", project(files()))).status).toBe("timeout");
+      expect(await adapter.checkProject("next", project(files()))).toMatchObject({ status: "skip", executed: false });
+      expect(calls).toBe(1);
+    } finally { await adapter.close(); }
+  });
+
+  test("real SDK launch failure is not a crash even when Node reports exitCode -2", async () => {
+    const adapter = new Ts7ApiAdapter({ tsserverPath: "/nonexistent/tsc-compa-backend", timeoutMs: 500 });
+    try {
+      expect(await adapter.checkProject("launch", project(files()))).toMatchObject({ status: "skip", executed: false });
+    } finally { await adapter.close(); }
+  });
+
+  test("parallel callers wait for each bounded snapshot rather than timing out in queue", async () => {
+    let active = 0, max = 0;
+    const fake = fakeApi();
+    const original = fake.api.createSnapshot.bind(fake.api);
+    fake.api.createSnapshot = async (args) => {
+      active++; max = Math.max(max, active);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active--; return original(args);
+    };
+    const adapter = new Ts7ApiAdapter({ apiFactory: async () => fake.api, timeoutMs: 100 });
+    try {
+      const results = await Promise.all([adapter.checkProject("a", project(files())), adapter.checkProject("b", project(files()))]);
+      expect(results.map((r) => r.status)).toEqual(["ok", "ok"]);
+      expect(max).toBe(1);
+    } finally { await adapter.close(); }
+  });
+});
+
+
+test("real TS7 factory observes fatal death before deadline and rotates the backend", async () => {
+  const { API } = await import("typescript-7-1/async");
+  const original = API.prototype.createSnapshot;
+  const seen = new Set<InstanceType<typeof API>>();
+  API.prototype.createSnapshot = async function (this: InstanceType<typeof API>, ...args: Parameters<typeof original>) {
+    seen.add(this);
+    const snapshot = await original.apply(this, args);
+    if (seen.size === 1) {
+      (this as unknown as { client: { process: { kill(signal: string): boolean } } }).client.process.kill("SIGKILL");
+      await new Promise(() => {});
+    }
+    return snapshot;
+  } as typeof original;
+  const adapter = new Ts7ApiAdapter({ timeoutMs: 2_000 });
+  try {
+    expect(await adapter.checkProject("dies", project(files()))).toMatchObject({
+      status: "crash", executed: true, processFailure: { kind: "signal", signal: "SIGKILL" },
+    });
+    expect((await adapter.checkProject("next", project(files()))).status).toBe("ok");
+    expect(seen.size).toBe(2);
+  } finally { API.prototype.createSnapshot = original; await adapter.close(); }
+}, 30_000);
+
+test("timeout cancels a snapshot's temporary root even if a custom request never settles", async () => {
+  const { existsSync } = await import("node:fs");
+  let root = "";
+  const fake = fakeApi();
+  fake.api.createSnapshot = async (params) => {
+    root = dirname(params.openProjects![0]!);
+    return new Promise(() => {});
+  };
+  const adapter = new Ts7ApiAdapter({ apiFactory: async () => fake.api, timeoutMs: 20 });
+  try {
+    expect((await adapter.checkProject("hang", project(files()))).status).toBe("timeout");
+    expect(root).not.toBe("");
+    expect(existsSync(root)).toBe(false);
+  } finally { await adapter.close(); }
 });

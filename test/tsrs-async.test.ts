@@ -101,3 +101,75 @@ test.skipIf(!installed)("tsrs-async：独立后端、结构化诊断与报告来
     rmSync(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+// Patch only the pinned SDK request boundary; factory, backend selection, VFS,
+// ownership and restart are the actual createTsrsAsyncAdapter implementation.
+async function tsrsApiModule() {
+  const { createRequire } = await import("node:module");
+  const { pathToFileURL } = await import("node:url");
+  const packageFile = realpathSync(join(REPO_ROOT, "config/tsrs-async/node_modules/tsrs/package.json"));
+  return await import(pathToFileURL(createRequire(packageFile).resolve("tsrs/async")).href) as typeof import("typescript-7-1/async");
+}
+
+test.skipIf(!installed)("tsrs-async actual SDK factory replaces a timed-out backend and still uses its own libraries", async () => {
+  const { API } = await tsrsApiModule();
+  const original = API.prototype.createSnapshot;
+  const seen = new Set<InstanceType<typeof API>>();
+  API.prototype.createSnapshot = async function (this: InstanceType<typeof API>, ...args: Parameters<typeof original>) {
+    seen.add(this);
+    const snapshot = await original.apply(this, args);
+    if (seen.size === 1) await new Promise(() => {});
+    return snapshot;
+  } as typeof original;
+  const adapter = await createTsrsAsyncAdapter({ timeoutMs: 2_000 });
+  try {
+    expect((await adapter.checkProject!("first", calibrationProject())).status).toBe("timeout");
+    const next = await adapter.checkProject!("next", calibrationProject());
+    expect(next).toMatchObject({ status: "ok", executed: true });
+    expect(next.diagnostics.map((d) => d.code)).toEqual([2322]);
+    expect(seen.size).toBe(2);
+  } finally { API.prototype.createSnapshot = original; await adapter.close?.(); }
+}, 30_000);
+
+test.skipIf(!installed)("tsrs-async actual SDK backend fatal exit is crash evidence and next case succeeds", async () => {
+  const { API } = await tsrsApiModule();
+  const original = API.prototype.createSnapshot;
+  const seen = new Set<InstanceType<typeof API>>();
+  API.prototype.createSnapshot = async function (this: InstanceType<typeof API>, ...args: Parameters<typeof original>) {
+    seen.add(this);
+    const snapshot = await original.apply(this, args);
+    if (seen.size === 1) {
+      const { client } = this as unknown as { client: { process: { kill(signal: string): boolean } } };
+      client.process.kill("SIGKILL");
+      await new Promise(() => {});
+    }
+    return snapshot;
+  } as typeof original;
+  const adapter = await createTsrsAsyncAdapter({ timeoutMs: 2_000 });
+  try {
+    const failure = await adapter.checkProject!("first", calibrationProject());
+    expect(failure).toMatchObject({ status: "crash", executed: true, processFailure: { kind: "signal", signal: "SIGKILL" } });
+    expect((await adapter.checkProject!("next", calibrationProject())).status).toBe("ok");
+    expect(seen.size).toBe(2);
+  } finally { API.prototype.createSnapshot = original; await adapter.close?.(); }
+}, 30_000);
+
+test.skipIf(!installed)("tsrs-async nested main and sibling related paths stay relative to the entire file tree", async () => {
+  const adapter = await createTsrsAsyncAdapter();
+  const input: ProjectInput = {
+    cwd: "project", invocation: { kind: "project", configPath: "project/tsconfig.json" },
+    files: [
+      { path: "project/tsconfig.json", text: '{"compilerOptions":{"noEmit":true,"types":[]},"include":["src/**/*.ts"]}' },
+      { path: "shared/types.ts", text: 'export interface Required { key: string; }\n' },
+      { path: "project/src/main.ts", text: 'import type { Required } from "../../shared/types";\nexport const value: Required = {};\n' },
+    ],
+  };
+  try {
+    const result = await adapter.checkProject!("nested", input);
+    expect(result.status).toBe("ok");
+    const d = result.diagnostics.find((d) => d.code === 2741)!;
+    expect(d).toMatchObject({ file: "project/src/main.ts", line: 1, col: 13 });
+    expect(d.related).toContainEqual(expect.objectContaining({ file: "shared/types.ts", code: 2728 }));
+    expect(d.fullText).toContain("project/src/main.ts(2,14)");
+  } finally { await adapter.close?.(); }
+}, 30_000);
