@@ -592,3 +592,37 @@ API 或批量接口可以直接提供范围、消息链等结构化信息；CLI 
 
 更新参考版本、测试范围或保护档时，审阅变化并明确更新基准。
 已纳入回归的用例要继续检查，未完成或被移出执行范围时需给出处理记录。
+
+### 旧版 JavaScript ProjectRunner 的输入证据
+
+此探针独立于 compiler/conformance 的 Program 捕获。它加载指定检出的原始
+`built/local/run.js` 和该检出的 Mocha，只选中 ProjectRunner 的「Correct errors」测试。
+省略 `--grep` 即执行全部诊断测试；下例只执行两个源用例的 CommonJS 和 AMD 配置：
+
+```sh
+node scripts/fixtures/official-js-project-capture.mjs capture 5.9.3 \
+  /private/tmp/ts-js-runner-5.9.3-git /tmp/project-5.9.3.json \
+  --grep '(projectOptionTest|declareVariableCollision)\.json'
+node scripts/fixtures/official-js-project-capture.mjs verify 5.9.3 \
+  /private/tmp/ts-js-runner-5.9.3-git /tmp/project-5.9.3.json
+```
+
+也可传入 `6.0.3` 和相应的固定检出。`capture` 要求输出路径不存在；`verify` 会校验
+提交、包版本、runner 哈希、用例 ID 和文件证据，并按记录的筛选条件重跑官方诊断测试。
+检出的 `tests` 和 `package.json` 必须与固定提交一致，且不能包含未跟踪文件，包括被 Git 忽略的文件。
+`built/local` 不受 Git 跟踪，但会挂载给编译器，因此探针另外固定整个构建目录的文件树和内容哈希，
+而不只检查 `run.js`。
+
+- `input` 保存用例 JSON 原始字节、ProjectRunner 读取的主 `tsconfig.json` 原始字节、
+  编译时的工作目录、挂载和 Program 的有序入口。`harnessCompilerOptions` 是 ProjectRunner
+  生成的选项（读取配置前）；`effectiveCompilerOptions` 是实际传给 `createProgram` 的选项
+  （已应用配置解析结果，但不代表编译器内部推导出的默认值）。选项中的配置文件 AST 不写入 JSON。
+- 探针先确认编译 VFS 继承了 ProjectRunner 实际挂载的只读 VFS，并确认挂载节点的身份未变，
+  再用编译 VFS 自身读出的目录列表和文件字节逐项对照原始检出。`hostSha256` 是原始字节哈希，`vfsSha256` 是 VFS
+  提供的字节哈希；原始链接和模式与 VFS 模式分开记录。探针不复制测试集，也不修改
+  检出目录；本地基线输出转到临时目录，参考基线仍从原检出读取。
+- `reference` 区分官方诊断方法是否进入、是否到达诊断基线的内容比较以及 Mocha 结果。零诊断时
+  官方方法可以通过而不比较基线。校验命令重跑诊断，不以证据文件自报的通过状态为准。
+  `gap` 表示未选中、执行准备失败、无法核实输入或缺少诊断运行证据；
+  例如只有 VFS 创建了目录、宿主检出中没有对应项目根时，不把它报告成检出中的文件树。
+  这些记录不是候选检查器的通过或失败结果。
