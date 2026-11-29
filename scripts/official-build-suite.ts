@@ -313,7 +313,10 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
 
 async function main(args: string[]): Promise<void> {
   if (args.length !== 3) throw new Error("用法：bun scripts/official-build-suite.ts <inventory.json> <tsc-bin> <out.json>");
-  const [path, bin, out] = args as [string, string, string];
+  const [path, executable, out] = args as [string, string, string];
+  // The input tree gets its own cwd. Resolve the caller's binary path before
+  // entering that directory so a relative workflow path is not looked up there.
+  const bin = executable.includes("/") ? resolve(executable) : executable;
   const inventory: CliInventoryEvidence = verifyCliInventory(JSON.parse(readFileSync(path, "utf8")));
   const identity = identifyTool(bin);
   const results = inventory.captured.filter((capture) => capture.build === true).map((capture) => runOne(capture, bin, 120_000));
