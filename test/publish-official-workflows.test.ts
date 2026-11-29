@@ -44,19 +44,22 @@ test("publisher downloads fixed producer artifacts by ID, never a PR artifact UR
 });
 
 
-test("the trusted producer is read-only and does not build or invoke the Go TS7 worker", () => {
+test("the trusted producer reuses cached TS7 evidence without a Go build", () => {
   const workflow = read(".github/workflows/official-coverage-evidence.yml");
   expect(workflow).toContain("name: Collect official coverage evidence");
   expect(workflow).not.toContain("pull_request");
   expect(workflow).not.toContain("secrets:");
   expect(workflow).not.toContain("write");
-  const children = ["official-js-reference", "official-ts71-cli", "official-project-coverage"];
+  const children = ["official-js-reference", "official-ts71-cli", "official-project-coverage", "official-ts71-transpile"];
   for (const child of children) {
     expect(workflow).toContain(`uses: ./.github/workflows/${child}.yml`);
     expect(read(`.github/workflows/${child}.yml`)).toMatch(/^  workflow_call:/m);
   }
-  expect(workflow.match(/github.ref == format/g)).toHaveLength(3);
-  expect(workflow).not.toContain("official-ts71-transpile.yml");
+  expect(workflow.match(/github.ref == format/g)).toHaveLength(4);
+  expect(workflow).toContain("uses: ./.github/workflows/official-ts71-transpile.yml");
+  const transpile = read(".github/workflows/official-ts71-transpile.yml");
+  expect(transpile).toContain("scripts/reuse-official-ts71-reference.ts transpile");
+  expect(transpile).not.toMatch(/setup-go|go test/);
   expect(workflow).toContain("adapter: ts7-api");
   expect(workflow).not.toContain("inputs.adapter");
 });
