@@ -1,15 +1,11 @@
 import { expect, test } from "bun:test";
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
 import { runProjectCase } from "../src/project-runner.ts";
 import { sha256 } from "../src/provenance.ts";
 import { officialProjectCase, officialTestLibDirOf } from "../scripts/official-project-suite.ts";
 import type { OfficialInventoryEntry } from "../src/official-inventory.ts";
-
-const TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
-const hasRealTsc = lstatSync(TSC, { throwIfNoEntry: false }) !== undefined;
 
 const SOURCE = [
   "/// <reference path=\"/.lib/react16.d.ts\" />",
@@ -36,22 +32,23 @@ function entry(sourceSha256: string): OfficialInventoryEntry {
   };
 }
 
-test("pinned official project case receives the mounted test library and reports a real source diagnostic", async () => {
+test("pinned official Program input receives the mounted test library without falling back to CLI", async () => {
   const corpus = checkout();
   try {
     const planned = officialProjectCase(corpus.root, entry(sha256(SOURCE)));
     const restored = await planned.restore();
     expect(restored.status).toBe("ok");
     if (restored.status !== "ok") return;
-    expect(restored.input.invocation).toMatchObject({ kind: "files", files: [".src/lib.tsx"] });
+    expect(restored.input.invocation).toEqual({ kind: "files", files: [".src/lib.tsx"], args: [] });
+    expect(restored.input.program).toMatchObject({ programPasses: "independent-pre-post" });
     expect(restored.input.files.map((file) => file.path)).toContain(".lib/react16.d.ts");
-
-    if (!hasRealTsc) return;
-    const adapter = new TscCliAdapter({ bin: TSC });
-    const row = await runProjectCase("compiler/lib.tsx#default", restored, await planned.reference(), adapter.checkProject.bind(adapter));
-    expect(row.coverage).toMatchObject({ result: "uncovered", stage: "reference", restored: true, executed: true });
-    expect(row.actual?.some((diagnostic) => diagnostic.code === 6053)).toBe(false);
-    expect(row.actual).toContainEqual(expect.objectContaining({ file: ".src/lib.tsx", line: 2, code: 2322, severity: "error" }));
+    let invoked = false;
+    const row = await runProjectCase("compiler/lib.tsx#default", restored, await planned.reference(), async (id) => {
+      invoked = true;
+      return { id, status: "ok", diagnostics: [] };
+    });
+    expect(invoked).toBe(false);
+    expect(row.coverage).toMatchObject({ result: "uncovered", stage: "invocation", restored: true, executed: false });
   } finally { corpus.cleanup(); }
 });
 
