@@ -26,7 +26,7 @@ export interface ProjectCliOptions {
 }
 
 export type ProjectCliParse =
-  | { status: "ok"; diagnostics: Diagnostic[]; fullText?: string; checkMs?: number; disposition?: "configuration-rejected" }
+  | { status: "ok"; diagnostics: Diagnostic[]; fullText?: string; checkMs?: number; disposition?: "configuration-rejected"; configurationRejection?: CaseOutcome["configurationRejection"] }
   | { status: "skip"; diagnostics?: Diagnostic[]; reason: string; message?: string }
   | { status: "crash"; diagnostics?: Diagnostic[]; reason: string; message?: string };
 
@@ -214,6 +214,7 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
         ...base,
         status: "ok",
         ...(parsed.disposition !== undefined && { disposition: parsed.disposition }),
+        ...(parsed.configurationRejection !== undefined && { configurationRejection: parsed.configurationRejection }),
         ...(parsed.fullText !== undefined && { fullText: parsed.fullText }),
         ...(parsed.checkMs !== undefined && { checkMs: parsed.checkMs }),
       };

@@ -129,6 +129,12 @@ export interface OptionRejection {
 
 export type OutcomeStatus = "ok" | "skip" | "crash" | "timeout";
 
+/** A native CLI rejection with no TypeScript diagnostic code. */
+export interface CliConfigurationRejection {
+  kind: "cli-option-error";
+  message: string;
+}
+
 /** 适配器对一个用例的答复。非 ok 状态按 SKIP 分类统计，不进入兼容性分母。 */
 export interface CaseOutcome {
   id: string;
@@ -138,6 +144,7 @@ export interface CaseOutcome {
   executed?: boolean;
   /** The checker reported a configuration rejection; compare to the reference before treating it as incompatibility. */
   disposition?: "configuration-rejected";
+  configurationRejection?: CliConfigurationRejection;
   skipReason?: string;
   message?: string;
   optionRejection?: OptionRejection;

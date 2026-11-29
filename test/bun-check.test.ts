@@ -351,6 +351,29 @@ describe("Bun project CLI parser evidence completeness", () => {
 });
 
 describe("Bun project CLI end-to-end evidence", () => {
+  test("native CLI option rejection is a candidate result without fabricating a TS diagnostic", async () => {
+    const bin = projectFakeBin(["echo 'error: --target must be one of es2025, esnext' >&2", "exit 1"]);
+    try {
+      const { runProjectCase } = await import("../src/project-runner.ts");
+      const adapter = new BunCheckAdapter({ bin });
+      const input = { files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+        invocation: { kind: "cli" as const, args: ["--target", "es2026", "a.ts"] } };
+      const check = adapter.checkProject.bind(adapter);
+      const baseline = { diagnostics: [], fullText: "" };
+      const row = await runProjectCase("target", { status: "ok", input }, { status: "ok", outcome: baseline }, check);
+      expect(row).toMatchObject({
+        coverage: { result: "configuration-rejected", executed: true },
+        actual: [], actualOutput: null, actualExitCode: 1, comparison: null,
+        configurationRejection: { kind: "cli-option-error", message: expect.stringContaining("--target must be one of") },
+        actualRawOutput: { stderr: expect.stringContaining("--target must be one of") },
+      });
+      const expectedRejection = await runProjectCase("expected-rejection", { status: "ok", input }, { status: "ok", outcome: {
+        diagnostics: [{ code: 6046, location: null, severity: "error" }], disposition: "configuration-rejected",
+      } }, check);
+      expect(expectedRejection.coverage).toMatchObject({ result: "uncovered", stage: "diagnostics", executed: true });
+    } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
+  });
+
   test("positionless config diagnostics and stream-deduplicated config lines survive project execution", async () => {
     const bin = projectFakeBin([
       "echo \"error TS6046: Argument for '--module' option must be: commonjs.\"",
