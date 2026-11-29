@@ -84,6 +84,13 @@ jobs:
             jq -r '"ProjectRunner: \(.coverage.official) enumerated; \(.referenceChecks.passed) official diagnostic checks passed; \(.coverage.uncovered) not executed against a candidate."' official-js/projects-inventory.json
           } >> "$GITHUB_STEP_SUMMARY"
           jq -e --argjson count "$PROJECTS" '.referenceChecks.passed == $count and .referenceChecks.failed == 0 and .referenceChecks["not-verified"] == 0 and (.referenceChecks.otherFailures | length) == 0' official-js/projects-inventory.json
+      - name: Check the official TranspileRunner separately
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          bun scripts/official-js-transpile.ts "$VERSION" reference/js-corpus official-js/transpile-inventory.json
+          jq -e '.coverage.sources == 22 and .coverage.official == 37 and .coverage.compared == 0 and .referenceChecks.passed == 37' official-js/transpile-inventory.json
+          echo 'TranspileRunner: 37 official output baseline checks passed; no candidate replay.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
