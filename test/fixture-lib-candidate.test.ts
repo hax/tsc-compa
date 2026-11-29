@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,6 +55,20 @@ describe.skipIf(!haveCorpus)("official synthetic lib source", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("the production delivery command creates exactly the files accepted by its loader", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fixture-lib-command-"));
+    try {
+      const command = new URL("../scripts/official-cli-fixture-libs.ts", import.meta.url).pathname;
+      const child = spawnSync(process.execPath, [command, "--corpus", CORPUS, "--out", dir], { encoding: "utf8", timeout: 20_000 });
+      expect(child.stderr).toBe("");
+      expect(child.status).toBe(0);
+      const delivery = loadFixtureLibDelivery(join(dir, "fixture-libs.json"), CORPUS);
+      expect(delivery.manifest.delivered.length).toBe(116);
+      writeFileSync(join(dir, "extra.json"), "{}");
+      expect(() => loadFixtureLibDelivery(join(dir, "fixture-libs.json"), CORPUS)).toThrow("contains undeclared entries");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 25_000);
 
   test("a wrapper path or unrelated binary is refused as fixture source", () => {
     const dir = mkdtempSync(join(tmpdir(), "fixture-lib-delivery-unrelated-"));
