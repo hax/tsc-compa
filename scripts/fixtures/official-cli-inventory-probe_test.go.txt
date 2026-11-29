@@ -297,10 +297,17 @@ func recordCliProgram(sys *TestSys, program *compiler.Program, pass string) {
 	}
 	sort.Slice(defaultLibs, func(i, j int) bool { return defaultLibs[i].Path < defaultLibs[j].Path })
 	sort.Slice(testLibs, func(i, j int) bool { return testLibs[i].Path < testLibs[j].Path })
-	cliInventoryMu.Lock()
-	cliProgramSeen[id] = append(cliProgramSeen[id], cliProgramReceipt{
+	receipt := cliProgramReceipt{
 		ID: id, Pass: pass, SourceFileCount: len(files), DefaultLibs: defaultLibs, TestLibs: testLibs,
-	})
+	}
+	if len(files) == 0 && len(defaultLibs) == 0 && len(testLibs) == 0 {
+		// A real Program that loaded nothing is possible (the config was
+		// rejected before any file or library resolved). Record that fact so a
+		// fabricated empty receipt cannot be mistaken for genuine observation.
+		receipt.Reason = "official Program constructed with no source files and no libraries"
+	}
+	cliInventoryMu.Lock()
+	cliProgramSeen[id] = append(cliProgramSeen[id], receipt)
 	cliInventoryMu.Unlock()
 }
 

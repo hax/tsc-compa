@@ -19,8 +19,19 @@ const capture = {
   postFiles: [{ path: "/work/solution/tsconfig.json", content: "{}" }],
   output: "", status: 0,
 };
+const PROBE_KEY = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
+const authority = {
+  observedPasses: ["non-incremental", "incremental", "build"],
+  sources: [
+    { path: "tsc/internal/execute/tsctests/runner.go", sha256: sha },
+    { path: "tsc/internal/execute/tsctests/testmain_test.go", sha256: sha },
+    { path: "tsc/internal/execute/tsc.go", sha256: sha },
+    { path: "tsc/internal/execute/build/buildtask.go", sha256: sha },
+    { path: PROBE_KEY, sha256: sha },
+  ],
+};
 const verify = (overrides: Record<string, unknown> = {}) => verifyCliInventory({
-  runnerCommit: RUNNER, records: [buildRecord], captured: [capture], ...overrides,
+  runnerCommit: RUNNER, records: [buildRecord], captured: [capture], ...authority, ...overrides,
 });
 
 describe("build Program receipts", () => {
@@ -52,6 +63,38 @@ describe("build Program receipts", () => {
       { id: buildRecord.id, pass: "build", sourceFileCount: 2, defaultLibs: [], testLibs: [] },
     ] });
     expect(verified.programs).toHaveLength(2);
+  });
+
+  test("not-created is refused for a build invocation; unobserved is the only valid claim", () => {
+    // Independent review counterexample: relabel a build receipt as not-created.
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "not-created", sourceFileCount: 0,
+      defaultLibs: [], testLibs: [], reason: "claimed early exit" }] }))
+      .toThrow(/not-created is not provable for a build invocation/);
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "unobserved", sourceFileCount: 0,
+      defaultLibs: [], testLibs: [], reason: "no observer" }] })).not.toThrow();
+  });
+
+  test("an empty build receipt must state why it observed nothing", () => {
+    // A fabricated empty Program receipt would satisfy the environment check
+    // vacuously, so a real one must carry its producer-recorded reason.
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 0,
+      defaultLibs: [], testLibs: [] }] })).toThrow(/its reason must say why/);
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 0,
+      defaultLibs: [], testLibs: [], reason: "official Program constructed with no source files and no libraries" }] }))
+      .not.toThrow();
+  });
+
+  test("build receipts without a declared build observer are not authority", () => {
+    const lib = { path: "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts", sha256: sha, bytes: 651 };
+    expect(() => verify({ observedPasses: ["non-incremental", "incremental"],
+      programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 2, defaultLibs: [lib], testLibs: [] }] }))
+      .toThrow(/build receipts require observedPasses/);
+  });
+
+  test("a partial sources list is refused", () => {
+    expect(() => verify({ sources: [
+      { path: "tsc/internal/execute/tsctests/runner.go", sha256: sha },
+    ] })).toThrow(/missing a required observer source/);
   });
 
   test("observedPasses must name real observer passes", () => {
@@ -96,7 +139,9 @@ describe("checked-in receipt fixture is regenerated from the pinned probe", () =
     const verified = verifyCliInventory(fixture);
     const probe = readFileSync(join(import.meta.dir, "..", "scripts", "fixtures", "official-cli-inventory-probe_test.go.txt"));
     const probeHash = createHash("sha256").update(probe).digest("hex");
-    expect(verified.sources?.some(({ path }) => path === "scripts/fixtures/official-cli-inventory-probe_test.go.txt")).toBe(false);
+    // The producer appends its own probe hash after inventory verification, so
+    // the stored evidence names the probe explicitly.
+    expect(verified.sources?.some(({ path }) => path === "scripts/fixtures/official-cli-inventory-probe_test.go.txt")).toBe(true);
     expect(verified.observedPasses).toEqual(["non-incremental", "incremental", "build"]);
     // The probe file itself is pinned by the TypeScript wrapper; the fixture
     // records its own hash so consumers can compare without self-reference.

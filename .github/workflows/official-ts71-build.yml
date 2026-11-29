@@ -3,22 +3,11 @@
 # diagnostics / emit / orchestrator-text axes are reported independently.
 name: official-ts71-build
 
+# Full-corpus build replay is expensive. It must never start from a push or a
+# pull request; only an explicit dispatch or an explicit workflow_call.
 on:
   workflow_dispatch:
   workflow_call:
-  pull_request:
-    paths:
-      - '.github/workflows/official-ts71-build.yml'
-      - 'scripts/official-build-*.ts'
-      - 'scripts/official-cli-*.ts'
-      - 'scripts/fixture-lib-candidate.ts'
-      - 'test/official-build*.test.ts'
-      - 'test/official-cli-build*.test.ts'
-      - 'scripts/fixtures/official-cli-*'
-      - 'src/project-*.ts'
-      - 'src/adapters/**'
-      - 'bun.lock'
-      - 'package.json'
 
 permissions:
   contents: read

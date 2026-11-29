@@ -20,6 +20,8 @@ import { sha256 } from "../src/provenance.ts";
 
 const fixtures = new URL("./fixtures/", import.meta.url).pathname;
 export const PROBE_SOURCE = join(fixtures, "official-cli-inventory-probe_test.go.txt");
+/** Checkout-relative key of the capture probe in the evidence `sources` list. */
+const PROBE_RELATIVE = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
 export const DEFAULT_OUTPUT = ".cache/official-cli-inventory.json";
 
 export const CLI_INVENTORY_KINDS = ["check", "build", "watch"] as const;
@@ -203,7 +205,7 @@ function programFileOf(value: unknown, field: string): CliProgramFile {
 
 export const PROGRAM_PASSES = ["non-incremental", "incremental", "build", "unobserved", "not-created"] as const;
 
-function programReceiptOf(value: unknown, index: number): CliProgramReceipt {
+function programReceiptOf(value: unknown, index: number, kinds: ReadonlyMap<string, CliInventoryKind>): CliProgramReceipt {
   const item = object(value, `programs[${index}]`);
   const pass = string(item.pass, `programs[${index}].pass`);
   if (!(PROGRAM_PASSES as readonly string[]).includes(pass)) fail(`programs[${index}].pass is unknown`);
@@ -214,6 +216,16 @@ function programReceiptOf(value: unknown, index: number): CliProgramReceipt {
   const sourceFileCount = count(item.sourceFileCount, `programs[${index}].sourceFileCount`);
   const defaultLibs = (defaultRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].defaultLibs[${fileIndex}]`));
   const testLibs = (testRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].testLibs[${fileIndex}]`));
+  if (pass === "not-created") {
+    // Build invocations cannot prove "no Program": the orchestrator creates a
+    // Program per buildKindProgram and a failed early exit is only
+    // "unobserved". Accepting this claim let stored evidence assert a false
+    // environment for builds that did produce Programs.
+    const kind = kinds.get(string(item.id, `programs[${index}].id`));
+    if (kind === "build" || kind === "watch") {
+      fail(`programs[${index}] not-created is not provable for a ${kind} invocation; record unobserved instead`);
+    }
+  }
   if (pass === "not-created" || pass === "unobserved") {
     // Neither claim may carry files a Program would have loaded; that
     // combination would let a consumer skip the default-lib gap while claiming
@@ -224,6 +236,13 @@ function programReceiptOf(value: unknown, index: number): CliProgramReceipt {
     if (defaultLibs.length !== 0 || testLibs.length !== 0) {
       fail(`programs[${index}] ${pass} receipt cannot carry loaded libraries`);
     }
+  }
+  if (pass === "build" && sourceFileCount === 0 && defaultLibs.length === 0 && testLibs.length === 0 && reason === undefined) {
+    // A real build can legitimately observe an empty Program (config rejected
+    // before any file or library was loaded). That must be labelled, otherwise
+    // a fabricated empty receipt is indistinguishable from it and would make
+    // the environment check pass vacuously.
+    fail(`programs[${index}] build receipt observed no sources and no libraries; its reason must say why`);
   }
   return {
     id: string(item.id, `programs[${index}].id`),
@@ -287,8 +306,21 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
       return { path, sha256 };
     });
     if (new Set(parsed.map(({ path }) => path)).size !== parsed.length) fail("sources paths contain duplicates");
+    // The upstream observer files are fixed inputs of the build recipe. The
+    // capture probe is appended by the producer after this verification, so it
+    // is checked by the build authority, not here.
+    const observers = ["tsc/internal/execute/tsctests/runner.go", "tsc/internal/execute/tsctests/testmain_test.go",
+      "tsc/internal/execute/tsc.go", "tsc/internal/execute/build/buildtask.go"];
+    for (const path of observers) {
+      if (!parsed.some((entry) => entry.path === path)) fail(`sources is missing a required observer source: ${path}`);
+    }
+    const extra = parsed.filter((entry) => !observers.includes(entry.path) && entry.path !== PROBE_RELATIVE);
+    if (extra.length > 0) fail(`sources names files outside the capture recipe: ${extra[0]!.path}`);
     return parsed;
   })();
+  // Build receipts below must be backed by a declared build observer; defer the
+  // check until receipts are parsed.
+  const observedDeclared = new Set<string>();
   const observedRaw = root.observedPasses;
   const observedPasses = observedRaw === undefined ? undefined : stringArray(observedRaw, "observedPasses");
   if (observedPasses !== undefined) {
@@ -296,10 +328,13 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
     for (const pass of observedPasses) {
       if (!known.has(pass) || pass === "unobserved" || pass === "not-created") fail(`observedPasses contains an invalid observer pass: ${pass}`);
     }
+    // Build comparability depends on the build observer existing; a list that
+    // omits it while build receipts are present is not authority.
+    for (const pass of observedPasses) observedDeclared.add(pass);
   }
   const programsRaw = root.programs;
   const programs = programsRaw === undefined ? [] : Array.isArray(programsRaw)
-    ? (programsRaw as unknown[]).map(programReceiptOf)
+    ? (programsRaw as unknown[]).map((entry, index) => programReceiptOf(entry, index, new Map(records.map((record) => [record.id, record.kind]))))
     : fail("programs must be an array");
   // Multiple created-Program receipts are legitimate (a case with edits builds
   // several Programs). `not-created` is a single factual claim for the whole
@@ -320,10 +355,20 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
       if (programs.filter((program) => program.id === id).length !== 1) fail(`duplicate ${exclusive} receipt for ${id}`);
     }
   }
+  if (programsForKinds(programs, records, "build").length > 0 && !observedDeclared.has("build")) {
+    fail("build receipts require observedPasses to include the build observer");
+  }
   return { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured,
     ...(sources === undefined ? {} : { sources }),
     ...(observedPasses === undefined ? {} : { observedPasses }),
     ...(programsRaw === undefined ? {} : { programs }) };
+}
+
+/** Receipts that belong to invocations of the given kinds. */
+function programsForKinds(programs: readonly CliProgramReceipt[], records: readonly CliInventoryRecord[],
+  ...kinds: readonly CliInventoryKind[]): CliProgramReceipt[] {
+  const ids = new Set(records.filter((record) => kinds.includes(record.kind)).map((record) => record.id));
+  return programs.filter((program) => ids.has(program.id));
 }
 
 function sameArgs(a: readonly string[] | null, b: readonly string[] | null): boolean {

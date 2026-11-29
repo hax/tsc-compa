@@ -21,9 +21,13 @@
     {
       "path": "tsc/internal/execute/build/buildtask.go",
       "sha256": "f1b669797478cf6b2b1da1493c4049534701eb3a6e2652956d6c01b2bd1dd18c"
+    },
+    {
+      "path": "scripts/fixtures/official-cli-inventory-probe_test.go.txt",
+      "sha256": "0a99193704022e2e8d07b7088a8f1c2f79f5015b6136bbb671915da3e9fd5018"
     }
   ],
-  "probeSha256": "38249e358808e71c315d115ea41750fbf4cab0b8aaf97354b87ed1f65fe95a18",
+  "probeSha256": "0a99193704022e2e8d07b7088a8f1c2f79f5015b6136bbb671915da3e9fd5018",
   "records": [
     {
       "test": "TestBuildCommandLine",
@@ -330,33 +334,33 @@
     {
       "id": "TestBuildSample/tsbuild/builds_correctly_when_outDir_is_specified",
       "pass": "build",
-      "sourceFileCount": 4,
-      "defaultLibs": [
-        {
-          "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
-          "sha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
-          "bytes": 651
-        }
-      ],
-      "testLibs": []
-    },
-    {
-      "id": "TestBuildSample/tsbuild/builds_correctly_when_outDir_is_specified",
-      "pass": "build",
-      "sourceFileCount": 4,
-      "defaultLibs": [
-        {
-          "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
-          "sha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
-          "bytes": 651
-        }
-      ],
-      "testLibs": []
-    },
-    {
-      "id": "TestBuildSample/tsbuild/builds_correctly_when_outDir_is_specified",
-      "pass": "build",
       "sourceFileCount": 5,
+      "defaultLibs": [
+        {
+          "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
+          "sha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
+          "bytes": 651
+        }
+      ],
+      "testLibs": []
+    },
+    {
+      "id": "TestBuildSample/tsbuild/builds_correctly_when_outDir_is_specified",
+      "pass": "build",
+      "sourceFileCount": 4,
+      "defaultLibs": [
+        {
+          "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
+          "sha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
+          "bytes": 651
+        }
+      ],
+      "testLibs": []
+    },
+    {
+      "id": "TestBuildSample/tsbuild/builds_correctly_when_outDir_is_specified",
+      "pass": "build",
+      "sourceFileCount": 4,
       "defaultLibs": [
         {
           "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",

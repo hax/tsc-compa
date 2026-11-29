@@ -19,7 +19,10 @@ const capture = { test: "captured-official-cli", id: oneShot.id, baselineId: one
 const noDefaultLibProgram = (id: string) => ({ id, pass: "non-incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] });
 
 function plan(records: readonly unknown[], captured: readonly unknown[] = [capture], programs: readonly unknown[] = records.map((entry) => noDefaultLibProgram((entry as { id: string }).id))) {
-  return plannedOfficialCliCases(verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured, programs }));
+  // Declare the observers this synthetic evidence is meant to represent; a
+  // build record backed by a receipt requires the build observer.
+  return plannedOfficialCliCases(verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured, programs,
+    observedPasses: ["non-incremental", "incremental", "build"] }));
 }
 
 test("CLI suite preserves captured argv and trees; reports unsupported IDs individually", async () => {
