@@ -59,11 +59,19 @@ export function expectedIds(root, count) {
   check(sources.length === count, `Expected ${count} project sources, found ${sources.length}`);
   return new Set(sources.flatMap(source => ['commonjs', 'amd'].map(module => `${source}#module=${module}`)));
 }
+function mountedProjectRoot(projectRoot) {
+  check(typeof projectRoot === 'string', `Invalid projectRoot: ${projectRoot}`);
+  // Permit the official spelling with a single trailing slash.
+  const normalized = projectRoot.replace(/\/$/, '');
+  check(normalized.startsWith(projectPrefix) && !normalized.includes('\\') && !normalized.includes('\0') &&
+    !normalized.split('/').some(component => !component || component === '.' || component === '..'), `Unsafe projectRoot: ${projectRoot}`);
+  // projectRoot is checkout-relative, while the mount source is checkout/tests.
+  return posix.join(testsMount, projectRoot.slice('tests/'.length));
+}
 export function projectLocation(root, projectRoot) {
-  check(typeof projectRoot === 'string' && projectRoot.startsWith(projectPrefix) && !projectRoot.includes('\\') &&
-    !projectRoot.split('/').some(component => !component || component === '.' || component === '..'), `Unsafe projectRoot: ${projectRoot}`);
+  const cwd = mountedProjectRoot(projectRoot);
   const hostRoot = safePath(join(root, 'tests/cases/projects'), join(root, projectRoot));
-  return { hostRoot, cwd: '/.src/' + projectRoot };
+  return { hostRoot, cwd };
 }
 // The resolver exposes host links as their referent kind and assigns synthetic
 // mode bits. Keep host metadata separate from what the VFS actually returned.
@@ -121,10 +129,11 @@ export function verifyCapture(data, { authority, ids }) {
     seen.add(id);
     const raw = caseBytes(root, source);
     const testCase = JSON.parse(decode(raw));
+    mountedProjectRoot(testCase.projectRoot); // also check the registered but unselected cases
     const title = `Compiling project for ${testCase.scenario}: testcase ${sourcePrefix}${source} (@module: ${module})`;
     check(diagnostic === `projects tests ${title} ${diagnosticTitle(source)}`, `Incorrect diagnostic title: ${id}`);
     if (row.gap) {
-      check(['selection', 'setup', 'input'].includes(row.gap.stage) && typeof row.gap.reason === 'string' && row.gap.reason.length > 0 &&
+      check(['selection', 'setup', 'input', 'diagnostic'].includes(row.gap.stage) && typeof row.gap.reason === 'string' && row.gap.reason.length > 0 &&
         !Object.hasOwn(row, 'reference') && !Object.hasOwn(row, 'input') &&
         (row.gap.stage === 'selection') === (grep !== null && !grep.test(diagnostic)), `Invalid gap: ${id}`);
       continue;
@@ -148,6 +157,7 @@ export function verifyCapture(data, { authority, ids }) {
     check(ref && ref.methodEntered === true && (ref.result === 'passed' || ref.result === 'failed') &&
       (ref.result === 'passed' ? ref.mocha === 'pass' && ref.reason === null : ref.mocha === 'fail' && typeof ref.reason === 'string' && ref.reason.length > 0) &&
       Number.isInteger(ref.diagnostics) && ref.diagnostics >= 0 && typeof ref.baselineCompared === 'boolean' &&
+      (!ref.baselineCompared || ref.diagnostics > 0) &&
       (ref.result !== 'passed' || ref.baselineCompared === (ref.diagnostics > 0)), `Diagnostic check did not run or has inconsistent evidence: ${id}`);
   }
   check(seen.size === ids.size, `Missing official IDs: ${[...ids].filter(id => !seen.has(id)).join(', ')}`);

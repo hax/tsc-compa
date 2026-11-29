@@ -611,12 +611,15 @@ node scripts/fixtures/official-js-project-capture.mjs verify 5.9.3 \
 提交、包版本、runner 哈希、用例 ID 和文件证据，并按记录的筛选条件重跑官方诊断测试。
 
 - `input` 保存用例 JSON 原始字节、ProjectRunner 读取的主 `tsconfig.json` 原始字节、
-  编译时的工作目录、挂载和 Program 的有序入口，并分别记录用例设置、读取配置前的
-  编译器选项及传给 Program 的选项。选项中的配置文件 AST 不写入 JSON。
-- 文件树逐项对照编译 VFS 与原始检出。`hostSha256` 是原始字节哈希，`vfsSha256` 是 VFS
+  编译时的工作目录、挂载和 Program 的有序入口。`harnessCompilerOptions` 是 ProjectRunner
+  生成的选项（读取配置前）；`effectiveCompilerOptions` 是实际传给 `createProgram` 的选项
+  （已应用配置解析结果，但不代表编译器内部推导出的默认值）。选项中的配置文件 AST 不写入 JSON。
+- 探针先确认编译 VFS 继承了 ProjectRunner 实际挂载的只读 VFS，并确认挂载节点的身份未变，
+  再用编译 VFS 自身读出的目录列表和文件字节逐项对照原始检出。`hostSha256` 是原始字节哈希，`vfsSha256` 是 VFS
   提供的字节哈希；原始链接和模式与 VFS 模式分开记录。探针不复制测试集，也不修改
   检出目录；本地基线输出转到临时目录，参考基线仍从原检出读取。
-- `reference` 区分官方诊断方法是否进入、是否调用诊断基线比较以及 Mocha 结果。零诊断时
-  官方方法可以通过而不调用基线比较。`gap` 表示未选中、执行准备失败或无法核实输入；
+- `reference` 区分官方诊断方法是否进入、是否到达诊断基线的内容比较以及 Mocha 结果。零诊断时
+  官方方法可以通过而不比较基线。校验命令重跑诊断，不以证据文件自报的通过状态为准。
+  `gap` 表示未选中、执行准备失败、无法核实输入或缺少诊断运行证据；
   例如只有 VFS 创建了目录、宿主检出中没有对应项目根时，不把它报告成检出中的文件树。
   这些记录不是候选检查器的通过或失败结果。

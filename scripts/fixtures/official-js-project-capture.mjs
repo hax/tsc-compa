@@ -42,7 +42,7 @@ const observer = {
     return false;
   },
   options(options, moduleKind, vfs) {
-    if (active) Object.assign(active, { harnessCompilerOptions: jsonOptions(options), moduleKind, originalMount: mounts.get(vfs) });
+    if (active) Object.assign(active, { harnessCompilerOptions: jsonOptions(options), moduleKind, projectVfs: vfs });
     return false;
   },
   config(requested, result) {
@@ -60,8 +60,21 @@ const observer = {
       const { projectRoot } = testCase;
       const { hostRoot, cwd } = projectLocation(root, projectRoot);
       const vfs = host.sys.vfs;
-      const mount = active.originalMount;
-      check(host.getCurrentDirectory() === cwd && vfs.cwd() === cwd && same(mount, { source: join(root, 'tests'), target: testsMount }), 'Compiler VFS cwd or ProjectRunner tests mount did not match');
+      // System shadows the readonly configuration VFS. Require the compiler
+      // VFS to inherit from that exact mounted object, not an unrelated mount
+      // observed earlier. projectTree below also checks listings and bytes
+      // through the compiler's own shadow, where overrides would be visible.
+      const projectVfs = active.projectVfs;
+      const mount = mounts.get(projectVfs);
+      let ancestor = vfs;
+      while (ancestor && ancestor !== projectVfs) ancestor = ancestor.shadowRoot;
+      check(ancestor && same(mount, { source: join(root, 'tests'), target: testsMount }),
+        'Compiler VFS did not inherit the observed ProjectRunner tests mount');
+      const mounted = projectVfs.statSync(testsMount);
+      const effectiveMount = vfs.statSync(testsMount);
+      check(Number.isInteger(mounted.dev) && Number.isInteger(mounted.ino) &&
+        mounted.dev === effectiveMount.dev && mounted.ino === effectiveMount.ino &&
+        host.getCurrentDirectory() === cwd && vfs.cwd() === cwd, 'Compiler VFS mount identity or cwd did not match');
       const config = active.config ? configBytes(root, cwd, active.config.requested) : null;
       check(config === null || decode(Buffer.from(config.base64, 'base64')) === active.config.text, 'Config bytes do not match the original config read by ProjectRunner');
       check(Array.isArray(roots) && active.harnessCompilerOptions, 'Missing actual compile arguments');
@@ -71,6 +84,10 @@ const observer = {
         invocation: { operation: config ? 'project' : 'inputFiles', config, roots: [...roots], moduleKind: active.moduleKind,
           harnessCompilerOptions: active.harnessCompilerOptions, effectiveCompilerOptions: jsonOptions(options) } };
     } catch (error) { active.inputError = errorText(error); }
+    return false;
+  },
+  compared(name) {
+    if (runningDiagnostic && name.endsWith('.errors.txt')) runningDiagnostic.baselineCompared = true;
     return false;
   },
   diagnostics(count) {
@@ -110,7 +127,11 @@ try {
   bind((line, n) => n > projectClass && line.includes('this.sys = new System'), 'options(this.compilerOptions, moduleKind, vfs2)');
   bind((line, n) => n > projectClass && line.includes('configFileSourceFiles.push(result);'), 'config(configFileName, result)');
   bind((_, n) => n > projectClass && sourceLines[n - 1]?.includes('verifyDiagnostics() {'), 'diagnostics(this.compilerResult.errors.length)');
-  bind((line, n) => n > projectClass && line.includes('const program = createProgram(getInputFiles(), compilerOptions, compilerHost);'), 'program(getInputFiles(), compilerOptions, compilerHost)');
+  bind(line => line.includes('if (expected !== encodedActual) {'), 'compared(relativeFileName)');
+  // Read back the ordered roots of the actual Program without invoking the
+  // runner's inputFiles callback a second time.
+  bind((_, n) => n > projectClass && sourceLines[n - 1]?.includes('const program = createProgram(getInputFiles()'),
+    'program(program.getRootFileNames(), compilerOptions, compilerHost)');
   mocha.suite.emit('pre-require', globalThis, entry, mocha);
   process.chdir(root);
   process.argv = [process.execPath, entry, `--config=${config}`];
@@ -165,11 +186,6 @@ try {
       return original.call(this, target, ...args);
     };
   }
-  const baseline = Harness.Baseline.runBaseline;
-  Harness.Baseline.runBaseline = function (name, ...args) {
-    if (runningDiagnostic && name.endsWith('.errors.txt')) runningDiagnostic.baselineCompared = true;
-    return baseline.call(this, name, ...args);
-  };
   const selected = new Map([...states.values()].filter(state => state.test).map(state => [state.test, state]));
   // Exact title match, independent of diagnostic substrings in the scenario.
   const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -185,9 +201,11 @@ try {
   const records = [...states.values()].map(state => {
     const { row } = state;
     if (row.gap) return row;
-    if (state.setupError || state.inputError || !state.captured || !state.mocha || state.diagnostics === undefined) {
-      return { ...row, gap: { stage: state.inputError ? 'input' : 'setup', reason: state.inputError ?? state.setupError ??
-        (!state.captured ? 'No official createProgram call observed' : 'Official diagnostic method and Mocha result were not both observed') } };
+    if (state.setupError) return { ...row, gap: { stage: 'setup', reason: state.setupError } };
+    if (state.inputError || !state.captured) return { ...row, gap: { stage: 'input', reason: state.inputError ?? 'No official createProgram call observed' } };
+    if (!state.mocha || state.diagnostics === undefined ||
+      (state.mocha === 'pass' && (state.baselineCompared === true) !== (state.diagnostics > 0))) {
+      return { ...row, gap: { stage: 'diagnostic', reason: 'Official diagnostic entry, comparison and Mocha result did not reconcile' } };
     }
     return { ...row, input: state.captured, reference: { methodEntered: true, diagnostics: state.diagnostics,
       baselineCompared: state.baselineCompared === true, mocha: state.mocha,

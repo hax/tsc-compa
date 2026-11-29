@@ -25,6 +25,7 @@ test('project evidence reconciles all official IDs and rejects bad authority, pa
     writeFileSync(join(root, projectRoot, 'b.ts'), 'let b = 2;');
     symlinkSync('a.ts', join(root, projectRoot, 'link.ts'));
     const { hostRoot, cwd } = projectLocation(root, projectRoot);
+    expect(projectLocation(root, `${projectRoot}/`).cwd).toBe(`${cwd}/`);
     const tree = projectTree(root, hostRoot, cwd);
     expect(tree.find(entry => entry.path.endsWith('link.ts'))?.hostLink).toBe('a.ts');
     const authority = { root, packageVersion: 'fixture', commit: 'test commit', runnerSha256: 'test hash' };
@@ -78,7 +79,7 @@ for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3
     withScratch(scratch => {
       const evidence = join(scratch, 'evidence.json');
       const run = (mode: string, args: string[] = []) => execFileSync('node', [probe, mode, version, root, evidence, ...args],
-        { encoding: 'utf8', timeout: 35_000 });
+        { encoding: 'utf8', timeout: 35_000, stdio: 'pipe' });
       const selected = '(projectOptionTest|declareVariableCollision)\\.json';
       const official = Number(pins[version][2]) * 2;
       expect(run('capture', ['--grep', selected])).toContain(`4 complete, ${official - 4} unselected, 0 selected gaps`);
@@ -106,6 +107,13 @@ for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3
           expect(input.invocation.config).toBeNull();
           expect(reference.diagnostics).toBeGreaterThan(0);
         }
+      }
+      if (version === '5.9.3') {
+        // This edited result is internally consistent. Only replay against the
+        // pinned runner can reject the invented diagnostic count.
+        complete.find((row: any) => row.id.includes('declareVariableCollision')).reference.diagnostics += 1;
+        writeFileSync(evidence, JSON.stringify(data));
+        expect(() => run('verify')).toThrow('Fresh official runner replay did not match capture');
       }
     });
   }, 75_000);
