@@ -33,6 +33,40 @@ export function expectedProgramDelivery(input: ProjectInput) {
     preOptions: programWireOptions(input.program.preCompilerOptions, cwd), postOptions: programWireOptions(input.program.compilerOptions, cwd) };
 }
 
+/** Normalize fixture text to the SDK source representation; observed SDK text is hashed verbatim. */
+export function programSourceHash(text: string): string {
+  return sha256(text.replace(/^\uFEFF/, ""));
+}
+
+/**
+ * Resolve only files owned by the case, including its explicit virtual links.
+ * This never reads the host, infers directory ownership, or fetches SDK files.
+ */
+export function programOwnedSourceLookup(files: Readonly<Record<string, string>>, links: Readonly<Record<string, string>>,
+  caseSensitive = true): (path: string) => { path: string; text: string } | undefined {
+  const key = (path: string) => caseSensitive ? path : path.toLowerCase();
+  const owned = new Map<string, { path: string; text: string }>();
+  for (const [path, text] of Object.entries(files)) {
+    const canonical = posix.normalize(path);
+    const existing = owned.get(key(canonical));
+    if (existing !== undefined && existing.path !== canonical) throw new Error("官方文件树在当前大小写规则下有重名文件");
+    owned.set(key(canonical), { path: canonical, text });
+  }
+  const symlinks = Object.entries(links).map(([path, target]) => ({ path: posix.normalize(path), target: posix.normalize(target) }))
+    .sort((a, b) => b.path.length - a.path.length);
+  return (path) => {
+    // In particular bundled:/// SDK identities are not case-owned POSIX paths.
+    if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return undefined;
+    let current = posix.normalize(path);
+    for (let depth = 0; depth < 40; depth++) {
+      const match = symlinks.find((link) => key(current) === key(link.path) || key(current).startsWith(`${key(link.path)}/`));
+      if (match === undefined) return owned.get(key(current));
+      current = posix.normalize(match.target + current.slice(match.path.length));
+    }
+    return undefined; // Cycles cannot establish a case-owned file identity.
+  };
+}
+
 export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["programEvidence"]): string | undefined {
   const expected = expectedProgramDelivery(input);
   const receipt = proof?.delivery;
@@ -40,13 +74,33 @@ export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["p
   if (receipt.vfsSha256 !== programReceiptHash({ files: expected.files, symlinks: expected.symlinks })) {
     return "交付给检查器的虚拟文件树与官方输入不一致";
   }
+  if (receipt.pre === undefined || receipt.post === undefined || receipt.pre === null || receipt.post === null) return "缺少两遍 Program 输入证据";
   if (receipt.pre.snapshotId === receipt.post.snapshotId) return "两次 Program 使用了同一个快照";
+  const lookup = programOwnedSourceLookup(expected.files, expected.symlinks, input.program?.caseSensitive ?? true);
+  const sourceKey = (path: string) => input.program?.caseSensitive === false ? path.toLowerCase() : path;
   const check = (pass: ProgramPassReceipt, options: Record<string, unknown>): boolean => {
     if (typeof pass.id !== "string" || pass.id.length === 0 || !Number.isSafeInteger(pass.snapshotId) || pass.snapshotId < 0) return false;
     const optionsHash = programReceiptHash(options);
     if (pass.cwd !== expected.cwd || programReceiptHash(pass.roots) !== programReceiptHash(expected.roots) ||
         pass.requestedOptionsSha256 !== optionsHash || pass.observedOptionsSha256 !== optionsHash) return false;
-    return expected.roots.every((path) => expected.files[path] !== undefined && pass.observedRootHashes[path] === sha256(expected.files[path]!.replace(/^\uFEFF/, "")));
+    if (!Array.isArray(pass.loadedOwnedFiles) || pass.observedOwnedFileHashes === undefined ||
+        pass.observedOwnedFileHashes === null || typeof pass.observedOwnedFileHashes !== "object") return false;
+    const seen = new Set<string>();
+    const loadedHashes = new Map<string, string>();
+    for (const path of pass.loadedOwnedFiles) {
+      if (typeof path !== "string" || posix.normalize(path) !== path || seen.has(sourceKey(path))) return false;
+      seen.add(sourceKey(path));
+      const owned = lookup(path);
+      const hash = pass.observedOwnedFileHashes[path];
+      if (owned === undefined || hash !== programSourceHash(owned.text)) return false;
+      loadedHashes.set(sourceKey(owned.path), hash);
+    }
+    if (Object.keys(pass.observedOwnedFileHashes).length !== seen.size) return false;
+    return expected.roots.every((path) => {
+      const owned = lookup(path);
+      return owned !== undefined && loadedHashes.get(sourceKey(owned.path)) === programSourceHash(owned.text) &&
+        pass.observedRootHashes?.[path] === programSourceHash(owned.text);
+    });
   };
   return check(receipt.pre, expected.preOptions) && check(receipt.post, expected.postOptions) ? undefined : "检查器读取的 Program 入口、文件内容或选项与官方输入不一致";
 }

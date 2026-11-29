@@ -198,6 +198,10 @@ export interface ProgramPassReceipt {
   requestedOptionsSha256: string;
   observedOptionsSha256: string;
   observedRootHashes: Readonly<Record<string, string>>;
+  /** Actual loaded case-owned source paths from this Program's getSourceFileNames(). */
+  loadedOwnedFiles?: readonly string[];
+  /** Actual SDK getSourceFile text hashes for those paths only, not unread files or host SDK libraries. */
+  observedOwnedFileHashes?: Readonly<Record<string, string>>;
 }
 
 export interface ToolIdentity {

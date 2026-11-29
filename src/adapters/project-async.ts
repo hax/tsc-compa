@@ -20,7 +20,7 @@ import type {
 } from "./ts7-api.ts";
 import { validateProjectInput, type ProjectInput } from "../project-input.ts";
 import { sha256 } from "../provenance.ts";
-import { programReceiptHash, programWireOptions } from "../program-receipt.ts";
+import { programReceiptHash, programWireOptions, programOwnedSourceLookup } from "../program-receipt.ts";
 import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, ProgramPassReceipt, RelatedDiagnostic } from "../types.ts";
 
 export interface ProjectApiSnapshotLike {
@@ -525,6 +525,11 @@ export async function executeOfficialProgramInput(
       symlinks: Object.fromEntries(Object.entries(fileSystem.symlinks ?? {}).filter(([, link]) => !("host" in link && link.host === true))
         .map(([path, link]) => [path, link.target])) });
     const vfsSha256 = deliveredVfs();
+    // Ownership comes from the case, not the SDK's loaded file list or a host mount.
+    const ownedSource = programOwnedSourceLookup(Object.fromEntries(files),
+      Object.fromEntries(Object.entries(symlinks).map(([path, link]) => [path, link.target])), input.program.caseSensitive ?? true);
+    const sourceKey = (path: string) => input.program?.caseSensitive === false ? path.toLowerCase() : path;
+    const sdkFiles = new Set((options.sdkLibraryFiles ?? []).map(sourceKey));
     // Synthetic Program project directory is the SDK session cwd, not a
     // compilerOptions.cwd field (which RawCompilerOptions does not have).
     //
@@ -549,21 +554,41 @@ export async function executeOfficialProgramInput(
         try { await programSnapshot.dispose(); } catch {}
         throw new Error("official Program snapshot 没有返回一个 createdProgram");
       }
-      const program = created[0] as ApiProgramLike & { id?: string; getSourceFile?(path: string): Promise<{ text: string } | undefined> };
+      const program = created[0] as ApiProgramLike & { id?: string; getSourceFile?(path: string): Promise<{ text: string } | undefined>; getSourceFileNames?(): Promise<readonly string[]> };
       try {
         if (vfsSha256 !== deliveredVfs()) throw new Error("official Program VFS changed during delivery");
         const project = program.id === undefined ? undefined : programSnapshot.getProject?.(program.id);
         let receipt: ProgramPassReceipt | undefined;
-        if (project !== undefined && program.id !== undefined && programSnapshot.id !== undefined && program.getSourceFile !== undefined) {
-          const observedRootHashes: Record<string, string> = {};
-          for (const path of project.parsedCommandLine.fileNames) {
+        if (project !== undefined && program.id !== undefined && programSnapshot.id !== undefined && program.getSourceFile !== undefined && program.getSourceFileNames !== undefined) {
+          const loadedOwnedFiles: string[] = [];
+          const observedOwnedFileHashes: Record<string, string> = {};
+          const hashesByKey = new Map<string, string>();
+          const hashesByOwnedPath = new Map<string, string>();
+          // One enumeration per pass, then one cached SDK read per distinct loaded
+          // owned source. Never fetch SDK libraries, unknown files, or unread fixtures.
+          for (const name of await program.getSourceFileNames()) {
             if (aborted()) throw new Error("official Program 请求已取消");
-            const source = await program.getSourceFile(path);
-            if (source !== undefined) observedRootHashes[path] = sha256(source.text);
+            const owned = ownedSource(name);
+            if (sdkFiles.has(sourceKey(name)) || owned === undefined) continue;
+            const path = resolve(name);
+            if (hashesByKey.has(sourceKey(path))) continue;
+            const source = await program.getSourceFile(name);
+            if (source === undefined) throw new Error(`official Program 没有返回已加载用例文件：${name}`);
+            const hash = sha256(source.text);
+            loadedOwnedFiles.push(path);
+            observedOwnedFileHashes[path] = hash;
+            hashesByKey.set(sourceKey(path), hash);
+            hashesByOwnedPath.set(sourceKey(owned.path), hash);
           }
+          const observedRootHashes = Object.fromEntries(project.parsedCommandLine.fileNames.flatMap((path) => {
+            const owned = ownedSource(path);
+            const hash = owned === undefined ? undefined : hashesByOwnedPath.get(sourceKey(owned.path));
+            return hash === undefined ? [] : [[path, hash]];
+          }));
           receipt = { id: program.id, snapshotId: programSnapshot.id, cwd: project.currentDirectory, roots: project.parsedCommandLine.fileNames,
             requestedOptionsSha256: programReceiptHash(requested.compilerOptions),
-            observedOptionsSha256: programReceiptHash(project.parsedCommandLine.options ?? {}), observedRootHashes };
+            observedOptionsSha256: programReceiptHash(project.parsedCommandLine.options ?? {}), observedRootHashes,
+            loadedOwnedFiles, observedOwnedFileHashes };
         }
         return { program, dispose: () => programSnapshot.dispose(), receipt };
       } catch (error) {
