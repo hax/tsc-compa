@@ -96,11 +96,16 @@ export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["p
       loadedHashes.set(sourceKey(owned.path), hash);
     }
     if (Object.keys(pass.observedOwnedFileHashes).length !== seen.size) return false;
+    // The backend must confirm the entire *requested* root list above. It may
+    // legitimately not load some roots (e.g. a .js with allowJs:false). Treat
+    // its load decision as candidate behavior, not missing harness input.
+    // For each root that it did load through any alias, require its exact hash.
     return expected.roots.every((path) => {
       const owned = lookup(path);
-      return owned !== undefined && loadedHashes.get(sourceKey(owned.path)) === programSourceHash(owned.text) &&
-        pass.observedRootHashes?.[path] === programSourceHash(owned.text);
-    });
+      if (owned === undefined) return false;
+      const observed = loadedHashes.get(sourceKey(owned.path));
+      return pass.observedRootHashes?.[path] === observed;
+    }) && Object.keys(pass.observedRootHashes ?? {}).every((path) => expected.roots.includes(path));
   };
   return check(receipt.pre, expected.preOptions) && check(receipt.post, expected.postOptions) ? undefined : "检查器读取的 Program 入口、文件内容或选项与官方输入不一致";
 }

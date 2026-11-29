@@ -188,3 +188,21 @@ test("real fixed TS7: symlink entry is verified against its loaded target withou
   expect(verifyProgramDelivery(source, result.outcome.programEvidence)).toBeUndefined();
   expect(result.reads).toHaveLength(2);
 }, 30_000);
+
+test("real fixed TS7 can reject a delivered root without the harness calling it missing input", async () => {
+  const checker = new Ts7ApiAdapter({ programRoot: "/", useCaseSensitiveFileNames: true });
+  try {
+    const rejected: ProjectInput = {
+      cwd: ".src", invocation: { kind: "files", files: [".src/a.js"], args: [] },
+      files: [{ path: ".src/a.js", text: "var x;" }],
+      program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+        compilerOptions: { target: 2, allowJs: false, checkJs: true, noEmit: true },
+        preCompilerOptions: { target: 2, allowJs: false, checkJs: true, noEmit: true, traceResolution: false } },
+    };
+    const result = await checker.checkProject("unloaded-root", rejected);
+    expect(result.status).toBe("ok");
+    expect(result.diagnostics.some(({ code }) => code === 6504)).toBe(true);
+    expect(result.programEvidence?.delivery?.pre.observedRootHashes).toEqual({});
+    expect(verifyProgramDelivery(rejected, result.programEvidence)).toBeUndefined();
+  } finally { await checker.close(); }
+});
