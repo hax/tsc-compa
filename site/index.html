@@ -47,6 +47,15 @@
       <p id="candidate-overview-status" class="note" role="status">正在读取候选版本资料…</p>
       <div id="candidate-overview-content"></div>
     </section>
+    <section id="official-coverage" class="panel" aria-labelledby="official-coverage-heading">
+      <h2 id="official-coverage-heading">官方测试覆盖进度</h2>
+      <p><strong>覆盖不完整。</strong> 官方运行器的校准与清单对账不是候选兼容性排名，不与上面的公开报告混算。</p>
+      <ul>
+        <li>TS 5.9.3／6.0.3：已核对官方 <code>compiler</code> 和 <code>conformance</code> 注册清单；这不是候选已运行的用例数。</li>
+        <li>TS 7.1.0-beta：分开记录 Program 检查和真实 CLI 调用；尚未覆盖所有项目、构建和 watch 用例。</li>
+      </ul>
+      <p><a href="https://github.com/hax/tsc-compa/actions/workflows/official-project-coverage.yml">查看固定版本的 CI 核对与逐案工件</a> · <a href="https://github.com/hax/tsc-compa/issues/37">查看覆盖缺口</a></p>
+    </section>
     <p class="note"><a href="./reports/curated-difference-v1/index.html">查看兼容性差异样本 v1（草案）</a>：用于复现差异，不代表整体兼容性。</p>
     <aside class="panel" aria-labelledby="maintainer-heading">
       <h2 id="maintainer-heading">缺少一份报告？</h2>

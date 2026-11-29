@@ -29,6 +29,7 @@
   不增加 token 权限，也不运行 fork 的代码作为全量入口。
 - **手动运行清单**：`workflow_dispatch` 可指定 `shards`（1–64，默认 8）和 Program 候选 `adapter`（默认官方 TS 7.1.0-beta 的 `ts7-api`）。
 - **真实 CLI**：`real-cli` 用固定官方 `tsc` 校准可还原的 `tsctests` 调用，工件 `official-real-cli-ts71` 分开保存清单及逐案结果。
+- **TS 5.9／6.0 清单**：`js-inventory` 构建两版固定官方 JS 运行器并对账其注册的实例；这个任务不执行候选，不发布覆盖率。
 - **产物布局**：每个分片上传为 `official-project-<N>`（从 1 开始），内含 `metrics.json`、`details.json`、
   `report.md` 和 `report.html`。aggregate 下载到 `shard-artifacts/official-project-<N>/`，再按清单逐案核对。
 - **最终汇总**：`aggregate` job 执行

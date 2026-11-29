@@ -29,18 +29,16 @@ bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibra
 [`official-cli-inventory.ts`](../scripts/official-cli-inventory.ts) 是独立的真实命令行清单工具：
 它在同一固定版本的官方运行器中记录 check、build、watch 调用，不从文件名推断调用。清单中的
 `one-shot-check-candidate` 仅表示调用可继续尝试还原，**不表示已执行或已比较**。`real-cli` 任务独立保存一份清单和报告；
-对能核实输入和零诊断结果的单次调用，按原参数运行。同一结果文件对应多个调用时，按官方子测试名分别记账；
+对能核实输入和诊断结果的单次调用，按原参数运行。同一结果文件对应多个调用时，按官方子测试名分别记账；
 build 和 watch 等无法还原的调用逐条保留原因。
 
+`js-inventory` 用锁定的 TS 5.9.3、6.0.3 源码构建并加载各自的官方 JS 运行器，记录它实际注册的
+`compiler` / `conformance` 实例，分别上传 `official-js-inventory-5.9.3` 和 `official-js-inventory-6.0.3`。
+这个任务只统计注册，不执行候选；没有 `.errors.txt` 的案不据此算零诊断。
+
 评测检出必须包含 `tsc/testdata/tests/lib`。固定官方运行器在直接入口文件内容出现 `/.lib/` 时，
-会把该目录整体挂到虚拟根 `/.lib`；项目输入不能表达绝对虚拟根，因此测试器只把可核实的
-triple-slash `reference path="/.lib/..."` 重写为项目内 `.lib/...`，并逐案记录挂载与重写。
-固定库缺失、目标不在该目录，或还有其他形式的 `/.lib` 绝对路径时，实例记为未覆盖，
-不把测试器缺文件导致的 TS6053 当成候选缺文件。
-以 2026-11-29 的首批固定 CI 工件中 184 个含 `/.lib` 的实例复核，本实现可在固定
-`testdata/tests/lib` 存在时全部还原；按原配置抽查 20 例执行后均不再出现 TS6053
-（10 例无诊断，10 例保留其他源码诊断）。这不代表其余差异已消失，也不替代远端重跑，
-仍以 Actions 产物为准。
+会把该目录整体挂到虚拟根 `/.lib`。Program 路径保留这个绝对虚拟根，不改写源码。固定库缺失时，
+需要该挂载的实例记为未覆盖，不把测试器缺文件导致的 TS6053 当成候选缺文件。
 
 ## CI 兼容性门禁（`smoke.yml`）
 
