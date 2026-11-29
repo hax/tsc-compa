@@ -5,7 +5,11 @@ import { describe, expect, test } from "bun:test";
 import type { ProjectFile, ProjectInput } from "../src/project-input.ts";
 import { materializeProjectInput } from "../src/project-input.ts";
 import { isConfigurationRejection, projectInvocationArgv, runProjectCli } from "../src/adapters/project-cli.ts";
-import { tscPartialProjectParse, tscProjectParse } from "../src/adapters/tsc-cli.ts";
+import { TscCliAdapter, tscPartialProjectParse, tscProjectParse } from "../src/adapters/tsc-cli.ts";
+import { CheckerCliAdapter } from "../src/adapters/checker-cli.ts";
+import { CliAdapter } from "../src/adapters/cli.ts";
+import { BunCheckAdapter } from "../src/adapters/bun-check.ts";
+import { runProjectCase } from "../src/project-runner.ts";
 import { parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
 
 const REAL_TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
@@ -280,4 +284,48 @@ test("subdirectory CLI coordinates and unpositioned continuation use the project
     { file: ".src/file.ts", line: 1, col: 3, code: 2391 }, { location: null, code: 5055 },
   ]);
   expect(result.fullText).toBe(".src/file.ts(2,4): error TS2391: Missing implementation.\nerror TS5055: Cannot write file.\n  Add a tsconfig.json for more context.");
+});
+
+
+test("JSON project adapters preserve cwd paths and never claim clean after discarding a row", async () => {
+  const sample = { file: "a.ts", line: 1, col: 1, severity: "error", code: 2322, message: "bad" };
+  const restored = input([{ path: "sub/a.ts", text: "export {};" }], { kind: "cli", args: ["a.ts"] }, "sub");
+  for (const { rows, exit, expectedStatus } of [
+    { rows: [{ code: 2322, message: "position absent, schema invalid" }], exit: 0, expectedStatus: "skip" },
+    { rows: [sample, { ...sample, file: "../../outside/a.ts" }], exit: 0, expectedStatus: "skip" },
+    { rows: [sample, { ...sample, severity: "other" }], exit: 0, expectedStatus: "skip" },
+    { rows: [sample], exit: 1, expectedStatus: "ok" },
+    { rows: [{ ...sample, file: null, line: null, col: null }], exit: 1, expectedStatus: "ok" },
+  ]) {
+    const stdout = JSON.stringify(rows);
+    const bin = fakeBin(`printf '%s\n' '${stdout}'
+exit ${exit}`);
+    try {
+      for (const adapter of [new CliAdapter({ name: "generic-json", bin }), new CheckerCliAdapter({ bin })]) {
+        const result = await adapter.checkProject("json", restored);
+        expect(result).toMatchObject({ status: expectedStatus, rawOutput: { stdout: `${stdout}\n` } });
+        if (rows[0]?.file === "a.ts") expect(result.diagnostics).toMatchObject([{ file: "sub/a.ts", line: 0, col: 0 }]);
+        if (rows[0]?.file === null) expect(result.diagnostics).toMatchObject([{ location: null, code: 2322 }]);
+        if (result.status === "skip") expect(result).toMatchObject({ executed: true });
+      }
+    } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
+  }
+});
+
+test("CLI summaries cannot report errors while the project is recorded as clean", async () => {
+  const restored = input([{ path: "a.ts", text: "export {};" }], { kind: "cli", args: ["a.ts"] });
+  for (const { stdout, make } of [
+    { stdout: "Found 1 error: missing diagnostic block", make: (bin: string) => new TscCliAdapter({ bin }) },
+    { stdout: "Found 1 error.", make: (bin: string) => new TscCliAdapter({ bin }) },
+    { stdout: "Found 1 error, checked 1 file [1ms]", make: (bin: string) => new BunCheckAdapter({ bin }) },
+  ]) {
+    const bin = fakeBin(`echo '${stdout}'\nexit 0`);
+    try {
+      const checker = make(bin);
+      const row = await runProjectCase("missing", { status: "ok", input: restored },
+        { status: "ok", outcome: { diagnostics: [], fullText: "" } }, checker.checkProject.bind(checker));
+      expect(row.coverage).toMatchObject({ result: "uncovered", stage: "diagnostics", executed: true });
+      expect(row.actualRawOutput?.stdout).toContain(stdout);
+    } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
+  }
 });

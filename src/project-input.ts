@@ -17,7 +17,7 @@
 // - `target` 不得是绝对路径。官方用例里的绝对虚拟链接在还原阶段重基；
 //   只有重基后目标仍在项目根内、语义不变时才作为可交付输入。
 
-import { lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve, sep } from "node:path";
 
 export type ProjectFile =
@@ -205,6 +205,7 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
     let current = posix.dirname(path);
     if (current === ".") current = "";
     let ambiguous = false;
+    let escapes = false;
     for (const part of file.target.split("/")) {
       if (part === "" || part === ".") continue;
       if (part === "..") {
@@ -212,13 +213,20 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
           ambiguous = true;
           break;
         }
-        current = posix.dirname(current === "" ? "." : current);
+        if (current === "") {
+          escapes = true;
+          break;
+        }
+        current = posix.dirname(current);
         if (current === ".") current = "";
       } else {
         current = current.length === 0 ? part : `${current}/${part}`;
       }
     }
-    if (ambiguous) {
+    if (escapes) {
+      issues.push(pathIssue("symlink-target-escape",
+        `符号链接 ${path} 的 target ${file.target} 越出项目根`, path));
+    } else if (ambiguous) {
       issues.push(pathIssue("symlink-traversal-ambiguous",
         `符号链接 ${path} 的 target ${file.target} 在 '..' 前经过项目内链接，不能安全词法解释`, path));
     }
@@ -310,6 +318,20 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
       throw new Error(`无法创建符号链接 ${file.path} -> ${file.target}：${error instanceof Error ? error.message : String(error)}`);
     }
     symlinks.push({ path: file.path, target: file.target, lexicalTarget: lexicalSymlinkTarget(file) });
+  }
+
+  // Check the native resolution after all links are installed. A native
+  // volume can resolve aliases differently from the case-sensitive input map.
+  // Do not run a checker if a link cannot be verified against this tree.
+  const physicalRoot = realpathSync.native(root);
+  const physicalPrefix = physicalRoot.endsWith(sep) ? physicalRoot : `${physicalRoot}${sep}`;
+  for (const { path, target } of symlinks) {
+    let destination: string;
+    try { destination = realpathSync.native(absolute(path)); }
+    catch { throw new Error(`无法核实符号链接目标：${path} -> ${target}`); }
+    if (destination !== physicalRoot && !destination.startsWith(physicalPrefix)) {
+      throw new Error(`符号链接目标越出项目根：${path} -> ${target}`);
+    }
   }
 
   let invocation: MaterializedProjectInvocation;

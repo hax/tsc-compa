@@ -111,6 +111,46 @@ const KNOWN_AUXILIARY_LINES: RegExp[] = [
   /^\s*$/,
 ];
 
+export interface ProjectCliErrorSummary {
+  counts: number[];
+  malformed: number;
+  text: string;
+}
+
+/** Strip only recognized summary lines, retaining the declared totals for verification. */
+export function projectCliErrorSummary(text: string, flavor: "tsc" | "bun"): ProjectCliErrorSummary {
+  const counts: number[] = [];
+  let malformed = 0;
+  const body: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    let match: RegExpExecArray | null = null;
+    if (flavor === "bun") {
+      if (/^✓ No type errors in \d+ files? \[\d+(?:\.\d+)?ms\]$/.test(trimmed)) {
+        counts.push(0);
+        continue;
+      }
+      match = /^Found (\d+) (errors?)(?: in \d+ files?)?, checked \d+ files? \[\d+(?:\.\d+)?ms\]$/.exec(trimmed);
+    } else {
+      match = /^Found (\d+) (errors?)(?:\.| in \d+ files\.| in the same file, starting at: .+:\d+| in .+:\d+)$/.exec(trimmed);
+    }
+    if (match !== null) {
+      const count = Number(match[1]);
+      if (!Number.isSafeInteger(count) || (match[2] === "error") !== (count === 1)) malformed++;
+      else counts.push(count);
+    } else if (/^Found\s+\d+\s+errors?\b|^✓\s+No type errors\b/i.test(trimmed)) {
+      malformed++;
+    } else body.push(line);
+  }
+  return { counts, malformed, text: body.join("\n") };
+}
+
+export function projectCliSummaryGap(summary: ProjectCliErrorSummary, diagnostics: readonly Diagnostic[]): string | null {
+  if (summary.malformed !== 0) return "诊断汇总格式无法核实";
+  const errors = diagnostics.filter((diagnostic) => diagnostic.severity === "error").length;
+  return summary.counts.every((count) => count === errors) ? null : "诊断汇总与采集到的错误数不一致";
+}
+
 /** 是否为已知的诊断辅助输出（计时、计数、检查器明细统计）。 */
 export function isKnownAuxiliaryLine(line: string): boolean {
   return KNOWN_AUXILIARY_LINES.some((pattern) => pattern.test(line));

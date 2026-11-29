@@ -6,11 +6,12 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { materializeCase } from "../case.ts";
 import { formatDiagnosticHeader } from "../diagnostic.ts";
 import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic } from "../types.ts";
 import type { ProjectInput } from "../project-input.ts";
+import { caseRelativePath } from "./plain-diagnostics.ts";
 import { projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 /** 已解析诊断的摘要流；空数组给出明确空串。 */
@@ -43,6 +44,47 @@ export function utf16Width(item: JsonDiagnostic): number | undefined {
       !Number.isSafeInteger(item.end_line) || !Number.isSafeInteger(item.end_col)) return undefined;
   if (item.line !== item.end_line || item.end_col < item.col) return undefined;
   return item.end_col - item.col;
+}
+
+/** Parse the JSON CLI's diagnostics without dropping unclassified output. */
+export function parseJsonProjectOutput(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
+  const diagnostics: Diagnostic[] = [];
+  const gap = (reason: string): ProjectCliParse => ({ status: "skip", diagnostics, reason });
+  let raw: unknown;
+  try { raw = JSON.parse(stdout); }
+  catch { return gap("实现 stdout 不是 JSON 诊断数组"); }
+  if (!Array.isArray(raw)) return gap("实现 stdout 不是 JSON 诊断数组");
+  const positive = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  let unclassified = 0;
+  for (const entry of raw as unknown[]) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) { unclassified++; continue; }
+    const row = entry as Record<string, unknown>;
+    const { code, severity, message, file, line, col, end_line: endLine, end_col: endCol } = row;
+    if (!positive(code) || (severity !== "error" && severity !== "warning") || typeof message !== "string") {
+      unclassified++;
+      continue;
+    }
+    if (file === null && line === null && col === null && endLine == null && endCol == null) {
+      diagnostics.push({ code, severity, message, location: null, raw: entry });
+      continue;
+    }
+    const hasEnd = endLine !== undefined || endCol !== undefined;
+    if (typeof file !== "string" || file.length === 0 || /[\u0000-\u001f\\]/u.test(file) ||
+        /^[a-z]:/i.test(file) || !positive(line) || !positive(col) ||
+        (hasEnd && (!positive(endLine) || !positive(endCol) || endLine < line || (endLine === line && endCol < col)))) {
+      unclassified++;
+      continue;
+    }
+    const path = caseRelativePath(root, resolve(cwd, file));
+    if (path === undefined) { unclassified++; continue; }
+    const end = positive(endLine) && positive(endCol) ? { line: endLine - 1, col: endCol - 1 } : undefined;
+    diagnostics.push({ file: path, line: line - 1, col: col - 1, code, severity, message, raw: entry,
+      ...(end === undefined ? {} : { end, ...(end.line === line - 1 ? { width: end.col - col + 1 } : {}) }) });
+  }
+  if (unclassified > 0) return gap(`实现 JSON 输出有 ${unclassified} 项诊断无法完整解析或位于项目目录外`);
+  if (stderr.trim() !== "") return gap("实现 stderr 包含未分类输出");
+  if (diagnostics.length === 0 && exitCode !== 0) return gap(`实现退出状态 ${exitCode} 且没有可比较诊断`);
+  return { status: "ok", diagnostics, fullText: renderDiagnostics(diagnostics) };
 }
 
 export interface CliAdapterOptions {
@@ -82,22 +124,8 @@ export class CliAdapter implements Adapter {
         timeoutMs: this.timeoutMs,
         lastNormalExit: 1,
       }),
-      parse: (root, _cwd, stdout, stderr, exitCode) => this.parseProjectOutput(root, stdout, stderr, exitCode),
+      parse: parseJsonProjectOutput,
     });
-  }
-
-  private parseProjectOutput(tmp: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
-    if (exitCode < 0 || exitCode > 1) {
-      return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: stderr.slice(0, 200) };
-    }
-    const parsed = this.parseDiagnostics(tmp, stdout);
-    if (parsed === null) {
-      return { status: "crash", diagnostics: [], reason: "实现输出不是 JSON", message: stdout.slice(0, 200) };
-    }
-    if (parsed.length === 0 && exitCode !== 0) {
-      return { status: "crash", diagnostics: [], reason: `实现退出状态 ${exitCode} 且没有诊断`, message: `stdout=${stdout.slice(0, 200)} stderr=${stderr.slice(0, 200)}` };
-    }
-    return { status: "ok", diagnostics: parsed, fullText: renderDiagnostics(parsed) };
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {

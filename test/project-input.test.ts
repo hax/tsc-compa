@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializeProjectInput, validateProjectInput, type ProjectInput } from "../src/project-input.ts";
@@ -133,6 +133,27 @@ test("cwd 祖先不能被文件占用，但 cwd 下普通文件合法", () => {
   const conflict = validateProjectInput({ ...input, files: [{ path: "project", text: "not a dir" }, ...input.files] });
   expect(conflict.ok).toBe(false);
 });
+
+test("symlink cannot escape the project, even if a host target exists or a path re-enters", () => fixture((dir) => {
+  const root = join(dir, "project");
+  mkdirSync(root);
+  writeFileSync(join(dir, "host-only.ts"), "throw 1;");
+  for (const target of ["../host-only.ts", "../project/safe.ts", "nested/../../host-only.ts"]) {
+    const input: ProjectInput = { cwd: ".", invocation: { kind: "cli", args: [] }, files: [
+      { path: "safe.ts", text: "export {};" }, { path: "nested/x.ts", text: "" },
+      { kind: "symlink", path: "link.ts", target },
+    ] };
+    expect(validateProjectInput(input)).toMatchObject({ ok: false, issues: [{ code: "symlink-target-escape" }] });
+    expect(() => materializeProjectInput(root, input)).toThrow("symlink-target-escape");
+    expect(lstatSync(join(root, "link.ts"), { throwIfNoEntry: false })).toBeUndefined();
+  }
+}));
+
+test("a native link with an unresolved target is not silently used as verified input", () => fixture((dir) => {
+  expect(() => materializeProjectInput(dir, { cwd: ".", invocation: { kind: "cli", args: [] }, files: [
+    { kind: "symlink", path: "link.ts", target: "missing.ts" },
+  ] })).toThrow("无法核实符号链接目标");
+}));
 
 test("绝对 target 和路径越界仍显式拒绝", () => {
   const input: ProjectInput = {

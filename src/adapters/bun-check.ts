@@ -22,7 +22,7 @@ import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic } fro
 import type { ProjectInput } from "../project-input.ts";
 import { processFailure } from "./process-failure.ts";
 import { formatDiagnosticHeader } from "../diagnostic.ts";
-import { parsePlainDiagnostics } from "./plain-diagnostics.ts";
+import { parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "./plain-diagnostics.ts";
 import { isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 /** 只控制 harness/输出、不属于 tsconfig 的 CLI 选项。 */
@@ -233,24 +233,31 @@ export function bunProjectParse(root: string, cwd: string, stdout: string, stder
   if (exitCode < 0 || exitCode > 1) {
     return { status: "crash", diagnostics: [], reason: `Bun check 异常退出（status=${exitCode}）`, message: text.slice(0, 300) };
   }
-  const merged = mergeDiagnostics(root, stdout, stderr, cwd);
-  const { diagnostics } = merged;
+  const summaries = [projectCliErrorSummary(stdout, "bun"), projectCliErrorSummary(stderr, "bun")] as const;
   const optionError = exitCode === 1 ? cliOptionError(stdout, stderr) : null;
+  const stripOptionError = (body: string): string => optionError === null ? body : body.split("\n")
+    .filter((line) => !OPTION_CLI_ERROR.test(line) || CLI_ERROR.exec(line)?.[1]?.trim() !== optionError)
+    .join("\n");
+  const merged = mergeDiagnostics(root, stripOptionError(summaries[0].text), stripOptionError(summaries[1].text), cwd);
+  const { diagnostics } = merged;
+
+  // Unknown headers or a contradictory summary are collection gaps, even if
+  // the checker also returned a configuration rejection that we recognize.
+  const gaps: string[] = [];
+  for (const summary of summaries) {
+    const gap = projectCliSummaryGap(summary, diagnostics);
+    if (gap !== null && !gaps.includes(gap)) gaps.push(gap);
+  }
+  if (merged.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
+  if (merged.unknownLines.length > 0) gaps.push(`含 ${merged.unknownLines.length} 行无法分类的输出`);
+  if (gaps.length > 0) {
+    return { status: "skip", diagnostics, reason: `Bun 输出未完整解析：${gaps.join("；")}`, message: text.slice(0, 500) };
+  }
   if (optionError !== null) {
     return { status: "ok", diagnostics, disposition: "configuration-rejected",
       configurationRejection: { kind: "cli-option-error", message: optionError },
       ...(diagnostics.length > 0 ? { fullText: renderedOf(diagnostics) } : {}),
     };
-  }
-
-  // A parsed diagnostic is not complete evidence if the checker also printed
-  // an out-of-project header or an unclassifiable line. Keep the parsed
-  // diagnostics attached, but let the shared executor record skip + executed.
-  const gaps: string[] = [];
-  if (merged.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
-  if (merged.unknownLines.length > 0) gaps.push(`含 ${merged.unknownLines.length} 行无法分类的输出`);
-  if (gaps.length > 0) {
-    return { status: "skip", diagnostics, reason: `Bun 输出未完整解析：${gaps.join("；")}`, message: text.slice(0, 500) };
   }
 
   // Positionless configuration diagnostics must survive and be compared just

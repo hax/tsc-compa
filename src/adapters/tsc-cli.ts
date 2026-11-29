@@ -16,7 +16,7 @@ import { processFailure } from "./process-failure.ts";
 import { parseExtendedDiagnostics } from "../perf.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
 import type { ProjectInput } from "../project-input.ts";
-import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
 import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 export interface ParsedTscOutput {
@@ -65,11 +65,12 @@ export function parseTscOutput(tmp: string, text: string): Diagnostic[] {
 }
 
 export function tscProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
-  const text = `${stdout}${stderr}`;
+  const text = `${stdout}\n${stderr}`;
   if (exitCode < 0 || exitCode > 2) {
     return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: text.slice(0, 200) };
   }
-  const parsedRoot = parsePlainDiagnostics(root, cwd, text, { preserveProject: true });
+  const summary = projectCliErrorSummary(text, "tsc");
+  const parsedRoot = parsePlainDiagnostics(root, cwd, summary.text, { preserveProject: true });
   if (parsedRoot.headerLines === 0 && parsedRoot.diagnostics.length === 0 && looksLikePrettyDiagnostics(text)) {
     return { status: "skip", diagnostics: [], reason: "实现输出为 pretty 诊断（暂不支持可靠解析）", message: text.slice(0, 500) };
   }
@@ -82,6 +83,8 @@ export function tscProjectParse(root: string, cwd: string, stdout: string, stder
   // they are never candidate crashes. The diagnostics we did parse stay attached.
   const unsupported = unsupportedCliDiagnostics(exitCode, parsedRoot, text);
   const gaps: string[] = [];
+  const summaryGap = projectCliSummaryGap(summary, diagnostics);
+  if (summaryGap !== null) gaps.push(summaryGap);
   if (parsedRoot.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
   if (unsupported !== null) gaps.push(unsupported);
   if (parsedRoot.unknownLines.length > 0) gaps.push(`含 ${parsedRoot.unknownLines.length} 行无法分类的输出`);
