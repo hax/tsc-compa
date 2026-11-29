@@ -45,3 +45,15 @@ test("rejects duplicate or cross-mode, cross-source and cross-configuration evid
   expect(() => checked([source, run])).toThrow("Duplicate Go test");
   expect(() => overlayTranspileSource("package testrunner")).toThrow("not the pinned version");
 });
+
+test("a panic or incomplete Go stream cannot certify a mode as passed", () => {
+  const started = [run, source, message(`begin ${js}`), message(`finish ${js} pass`)];
+  const interrupted = reconcileTs71Transpile(plan, started.join("\n"), corpus);
+  expect(interrupted.records.map(({ referenceCheck }) => referenceCheck)).toEqual(["not-verified", "not-verified"]);
+  expect(interrupted.records[0]!.referenceReason).toContain("缺少完整结束记录");
+  const panicBeforeBaselineReturn = checked([source, message(`begin ${js}`)], "fail");
+  expect(panicBeforeBaselineReturn.records.map(({ referenceCheck }) => referenceCheck)).toEqual(["not-verified", "not-verified"]);
+  const laterFailure = checked([source, message(`begin ${js}`), message(`finish ${js} pass`),
+    message(`begin ${declaration}`), message(`finish ${declaration} fail`)], "fail");
+  expect(laterFailure.records.map(({ referenceCheck }) => referenceCheck)).toEqual(["passed", "failed"]);
+});

@@ -26,6 +26,7 @@ export function overlayTranspileSource(source: string): string {
   const plan = JSON.stringify(`${prefix}plan %q %t`);
   const began = JSON.stringify(`${prefix}begin %q %t`);
   const finished = JSON.stringify(`${prefix}finish %q %t %s`);
+  const baselineCall = 'baseline.Run(t, "transpile/"+baselineName, result.String(), baseline.Options{})';
   return source.replace('t.Run(configuredName, func(t *testing.T) {', `t.Run(configuredName, func(t *testing.T) {
         t.Logf(${JSON.stringify(`${prefix}source %q`)}, fileName)`)
     .replace(originalTail, "")
@@ -36,12 +37,23 @@ export function overlayTranspileSource(source: string): string {
         }
         t.Logf(${began}, baselineName, declaration)
         alreadyFailed := t.Failed()
+        completedBaseline := false
         defer func() {
+            if !completedBaseline {
+                if t.Skipped() {
+                    t.Logf(${finished}, baselineName, declaration, "not-verified")
+                } else if !alreadyFailed && t.Failed() {
+                    t.Logf(${finished}, baselineName, declaration, "fail")
+                }
+                return
+            }
             status := "pass"
-            if alreadyFailed || t.Skipped() { status = "not-verified" } else if t.Failed() { status = "fail" }
+            if alreadyFailed { status = "not-verified" } else if t.Failed() { status = "fail" }
             t.Logf(${finished}, baselineName, declaration, status)
         }()
-        var result strings.Builder`);
+        var result strings.Builder`)
+    .replace(baselineCall, `${baselineCall}
+       completedBaseline = true`);
 }
 
 type Outcome = "pass" | "fail" | "skip";
@@ -132,9 +144,13 @@ export function reconcileTs71Transpile(planLog: string, runLog: string, corpusRo
       if (baselines.has(baseline)) throw new Error(`Duplicate official baseline ${baseline}`);
       baselines.add(baseline);
       const finished = observed?.modes.get(baseline)?.finished;
-      const referenceCheck = finished === "fail" ? "failed" : finished === "pass" ? "passed" : "not-verified";
+      // A mode receipt alone cannot establish that its owning Go test ended.
+      // If a later mode failed, an earlier normal baseline return may still be
+      // verified. A missing owner/parent end means there is no such proof.
+      const owningTestEnded = (observed?.final === "pass" || observed?.final === "fail") && actual.end !== undefined && actual.end !== "skip";
+      const referenceCheck = finished === "fail" ? "failed" : finished === "pass" && owningTestEnded ? "passed" : "not-verified";
       const referenceReason = referenceCheck === "passed" ? null : referenceCheck === "failed" ? "官方转译或输出基线检查失败"
-        : observed?.final === "skip" ? "官方测试跳过" : finished === "not-verified" ? "同一官方配置已失败，本模式结果无法独立核实" : "未收到该模式完成的证据";
+        : observed?.final === "skip" ? "官方测试跳过" : finished === "pass" ? "官方 Go 测试缺少完整结束记录" : finished === "not-verified" ? "同一官方配置已失败，本模式结果无法独立核实" : "未收到该模式完成的证据";
       return { id: `${expected.source}#${test.slice(parent.length + 1)}:${declaration ? "declaration" : "js"}`,
         source: expected.source!, officialTest: test, baseline, kind: declaration ? "declaration" : "js", referenceCheck, referenceReason,
         coverage: { result: "uncovered", stage: "input", restored: false, executed: false,
