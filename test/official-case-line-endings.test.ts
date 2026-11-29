@@ -140,3 +140,16 @@ test("lone CR does not create an official directive boundary or change the legac
     { path: "legacy.ts", text: "export const x = 1;\nexport const y = 2;" },
   ]);
 });
+
+test("runner-bound drive directives normalize file names but leave Windows references intact", () => {
+  const text = ["// @filename: C:\\a\\b\\dep.ts", "const x = 5;", "// @filename: C:\\a\\b\\main.ts",
+    '/// <reference path="C:\\a\\b\\dep.ts" />', "const y = x + 3;"].join("\r\n");
+  const source = { sourceId: "compiler/windowsRefs.ts", text };
+  expect(restoreOfficialCompilerCase(source).status).toBe("unsupported");
+  expect(restoreOfficialCompilerCase({ ...source, preserveVirtualRoot: true, runnerProvidesProgramOptions: true })).toMatchObject({
+    status: "ok",
+    project: { files: [{ path: "C:/a/b/dep.ts", text: "const x = 5;" },
+      { path: "C:/a/b/main.ts", text: '/// <reference path="C:\\a\\b\\dep.ts" />\nconst y = x + 3;' }],
+      invocation: { kind: "files", files: ["C:/a/b/main.ts"], args: [] } },
+  });
+});

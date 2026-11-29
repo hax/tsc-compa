@@ -2,7 +2,10 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { OfficialRunnerInput } from "./official-inventory.ts";
 import type { OfficialCompilerRunnerPlan } from "./case-model.ts";
-import { validateProjectInput, type ProjectInput } from "./project-input.ts";
+import { isVirtualDrivePath, programOptionsUseVirtualDrive, projectUsesVirtualDrive, validateProjectInput, type ProjectInput } from "./project-input.ts";
+
+import { virtualProgramPath } from "./program-receipt.ts";
+import { sha256 } from "./provenance.ts";
 
 const pathOptions = new Set(["baseUrl", "declarationDir", "outDir", "outFile", "rootDir", "tsBuildInfoFile"]);
 const pathLists = new Set(["rootDirs", "typeRoots"]);
@@ -23,7 +26,19 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
   if (input.invocation.kind !== "files") return gap("官方 Program 需要原始项目配置及官方运行器条件；当前调用未还原");
   try {
     if (input.cwd !== rootRelative(receipt.cwd)) return gap("还原的工作目录与官方运行器不一致");
-    if (!isDeepStrictEqual(input.invocation.files, receipt.rootFiles.map(rootRelative))) return gap("还原的入口文件与官方运行器不一致");
+    if (!isDeepStrictEqual(input.invocation.files.map(virtualProgramPath), receipt.rootFiles)) {
+      return gap("还原的入口文件与官方运行器不一致");
+    }
+    if (projectUsesVirtualDrive(input) || programOptionsUseVirtualDrive(receipt.compilerOptions)) {
+      if (receipt.fixtureFiles === undefined || receipt.fixtureLinks === undefined) {
+        return gap("含独立盘符的官方输入缺少运行器的原始文件与符号链接记录");
+      }
+      for (const file of input.files) {
+        if (isVirtualDrivePath(file.path) && (file.kind === "symlink" || receipt.fixtureFiles[file.path] !== sha256(file.text))) {
+          return gap(`盘符文件与官方运行器的原始内容不一致：${file.path}`);
+        }
+      }
+    }
     if (receipt.fixtureFiles !== undefined && !isDeepStrictEqual(fixture?.fixtureFiles, receipt.fixtureFiles)) {
       return gap("还原的原始文件路径或内容与官方运行器不一致");
     }
@@ -32,9 +47,11 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
     }
     const relocated = (path: unknown): string => {
       if (typeof path !== "string") throw new Error("官方路径选项不是字符串");
-      if (path === "") return path;
+      if (path === "" || isVirtualDrivePath(path)) return path;
       const relative = rootRelative(path);
-      return posix.relative(input.cwd, relative) || ".";
+      const fromCwd = posix.relative(input.cwd, relative) || ".";
+      // A POSIX component containing a colon must not become a distinct drive.
+      return isVirtualDrivePath(fromCwd) ? `./${fromCwd}` : fromCwd;
     };
     const compilerOptions = Object.fromEntries(Object.entries(receipt.compilerOptions).map(([name, value]) => {
       if (pathOptions.has(name)) return [name, relocated(value)];

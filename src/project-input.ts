@@ -5,7 +5,8 @@
 //
 // 路径语义（CLI 与 TypeScript async API 必须一致）：
 // - `ProjectFile.path`、`ProjectInput.cwd`、`project.configPath` 和
-//   `files.files` 都使用以项目根为基准的 POSIX 相对路径；分隔符只能是 `/`。
+//   `files.files` 默认使用项目根相对的 POSIX 路径；分隔符只能是 `/`。
+//   仅官方 direct-Program 的完整 VFS 可含独立盘符根，例如 `A:/src/a.ts`，不可落盘。
 // - `cwd` 必须是目录，允许 `"."`；它表示进程或 API 项目会话的工作目录。
 // - `cli.args` / `files.args` 是真实命令行参数。其中的相对路径由调用方
 //   按 `cwd` 解释，不能改写成项目根相对路径。
@@ -135,7 +136,31 @@ export interface MaterializedProjectProgramOptions {
   emitOn: "post-emit";
 }
 
+/** A canonical drive path is a separate virtual root, never a host path. */
+export function isVirtualDrivePath(path: string): boolean {
+  return /^[A-Za-z]:\//.test(path) && !/[\\\0]/.test(path) && posix.normalize(path) === path &&
+    !path.slice(3).split("/").some((part) => part === ".." || part === ".");
+}
+
 const PROGRAM_PATH_OPTIONS = new Set(["outdir", "outfile", "rootdir", "declarationdir", "tsbuildinfofile", "baseurl"]);
+const PROGRAM_PATH_LIST_OPTIONS = new Set(["rootdirs", "typeroots"]);
+
+export function programOptionsUseVirtualDrive(options: Readonly<Record<string, unknown>>): boolean {
+  const drive = (value: unknown) => typeof value === "string" && isVirtualDrivePath(value);
+  return Object.entries(options).some(([name, value]) => {
+    const key = name.toLowerCase();
+    return (PROGRAM_PATH_OPTIONS.has(key) && drive(value)) ||
+      (PROGRAM_PATH_LIST_OPTIONS.has(key) && Array.isArray(value) && value.some(drive));
+  });
+}
+
+export function projectUsesVirtualDrive(input: ProjectInput): boolean {
+  return input.files.some(({ path }) => isVirtualDrivePath(path)) ||
+    (input.invocation.kind === "files" && input.invocation.files.some(isVirtualDrivePath)) ||
+    (input.program !== undefined && (programOptionsUseVirtualDrive(input.program.compilerOptions) ||
+      programOptionsUseVirtualDrive(input.program.preCompilerOptions)));
+}
+
 
 function isFile(file: ProjectFile): file is { path: string; text: string; kind?: "file" } {
   return file.kind !== "symlink";
@@ -192,7 +217,10 @@ export function lexicalSymlinkTarget(file: Extract<ProjectFile, { kind: "symlink
  * 归一成真实目标；target 中含 `..` 且路径祖先本身是链接时，词法归一可能改变
  * `..` 深度。目标是否存在、是否越界由落盘或 API 使用方按真实语义检查。
  */
-export function validateProjectInput(input: ProjectInput): ProjectInputValidation {
+export function validateProjectInput(input: ProjectInput, options: { stagedOfficialProgram?: boolean } = {}): ProjectInputValidation {
+  const drives = input.invocation.kind === "files" && (input.program !== undefined || options.stagedOfficialProgram === true);
+  const projectPath = (value: string, what: string) => drives && isVirtualDrivePath(value) && !value.endsWith("/")
+    ? { path: value } : normalizeRelativePath(value, what, false);
   const issues: ProjectInputIssue[] = [];
   const cwd = normalizeRelativePath(input.cwd, "cwd", true);
   const cwdValid = !("issue" in cwd);
@@ -214,7 +242,7 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
   }
 
   for (const file of input.files) {
-    const normalized = normalizeRelativePath(file.path, "ProjectFile.path", false);
+    const normalized = projectPath(file.path, "ProjectFile.path");
     if ("issue" in normalized) {
       issues.push(normalized.issue);
       continue;
@@ -226,6 +254,7 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
     seen.set(normalized.path, file);
     addAncestors(normalized.path);
     if (!isFile(file)) {
+      if (isVirtualDrivePath(file.path)) issues.push(pathIssue("invalid-path", "带盘符的虚拟符号链接尚不可交付", file.path));
       const target = validateSymlinkTargetSyntax(file.target);
       if ("issue" in target) issues.push(target.issue);
     }
@@ -286,7 +315,7 @@ export function validateProjectInput(input: ProjectInput): ProjectInputValidatio
 
   const invocation = input.invocation;
   const checkInvocationPath = (path: string, what: string): void => {
-    const normalized = normalizeRelativePath(path, what, false);
+    const normalized = projectPath(path, what);
     if ("issue" in normalized) issues.push(normalized.issue);
   };
   if (invocation.kind === "project") checkInvocationPath(invocation.configPath, "invocation.configPath");
@@ -348,6 +377,9 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
     throw new Error(`项目输入无效：${details}`);
   }
 
+  if (projectUsesVirtualDrive(input)) {
+    throw new Error("带盘符的官方虚拟文件只允许通过完整 API VFS 交付，不能落盘");
+  }
   const root = resolve(dir);
   const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
   const absolute = (path: string): string => {
