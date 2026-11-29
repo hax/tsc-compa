@@ -11,21 +11,17 @@
 
 ## 官方清单和候选评测分别运行
 
-- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 先从固定的 TS 7.1 官方运行器取得 `compiler`／`conformance` Program 清单，再按清单分片执行。手动在 Actions 运行时默认使用同版本 `ts7-api` 校准；全量仅由显式手动执行或默认分支证据收集任务启动；PR 更新不启动分片。上限为 8 片；清单和汇总分别限 15 分钟与 5 分钟；所有分片共用 80 分钟的超时额度，按片数均分（此工作流配置的 job 超时总计最多 100 分钟，不含其他工作流）。汇总工件 `official-project-summary` 对账每个 ID；即使缺片也会列出未覆盖并让 CI 失败。
-- [`official-js-reference`](../.github/workflows/official-js-reference.yml) 构建固定 TS 5.9.3、6.0.3 的官方运行器，核对 `compiler`、`conformance`、ProjectRunner 的参考诊断，以及 TranspileRunner 的输出基线。工件为 `official-js-inventory-<版本>`。该工作流不运行外部候选。
-- [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 按固定 Go 官方运行器取得各配置的 JS／声明输出模式，单独运行输出基线。工件为 `official-ts71-transpile`，不执行候选。
+- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 读取已固定的 TS 7.1 `compiler`／`conformance` Program 清单，再使用发布版后端分片执行。默认用同版本 `ts7-api` 校准；全量仅由显式手动执行或默认分支证据收集任务启动。最多 8 片；分片共用 80 分钟的超时额度。汇总工件 `official-project-summary` 对账每个 ID，即使缺片也会列出未覆盖并让 CI 失败。
+- [`official-js-reference`](../.github/workflows/official-js-reference.yml) 核对固定 TS 5.9.3、6.0.3 的 `compiler`、`conformance`、ProjectRunner 参考诊断，以及 TranspileRunner 的输出基线。工件为 `official-js-inventory-<版本>`，不运行外部候选。
+- [`official-ts71-cli`](../.github/workflows/official-ts71-cli.yml) 和 [`official-ts71-build`](../.github/workflows/official-ts71-build.yml) 复用固定的官方调用记录，再用发布版原生程序回放可还原的检查与构建。
+- [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 校验已留存的官方 TranspileBaselineRunner 参考工件；核对时不运行候选，也不重新构建上游。
 - `public-evaluation` 评估选定候选和已登记测试集；报告不代表整个官方范围。官方覆盖情况见[实现状态](STATUS.md#官方测试覆盖不完整)。
 
-### 本地核对 TS 7.1 watch／build-watch 官方参考
+### TS 7.1 的发布版和官方参考数据
 
-在干净的固定 TypeScript checkout 中，用 Go 1.27.4 运行探针。先用 `scripts/official-cli-inventory.ts` 准备逐调用清单，再运行：
+[参考工件清单](../config/evidence/ts71/README.md)保留了官方运行器先前实际执行留下的数据。新评测校验、读取这些记录，不编译 Go，也不修改发布版后端。检查器收到的输入仍须与对应的官方记录对账。如果参考工件没有证明调用，或者发布版无法收到同样的输入，就按 ID 记录缺口。
 
-```sh
-bun scripts/official-ts71-watch.ts /path/to/pinned-TypeScript \
-  /path/to/official-cli-inventory.json .cache/official-ts71-watch.json
-```
-
-探针在官方 runner 正常执行时记录初始命令和后续 watch 周期，不把编辑后的周期当作新命令。文件快照保存精确内容和链接目标，不记录修改时间或写入标记；输出是官方基线规范化文本，注册记录是模拟宿主的活动目录摘要。报告以固定清单中的 107 个 `tscInput.run` watch／build-watch ID 为分母（不含走其他入口的 Watch 单测），并校验完整官方基线。可附加 Go `-run` 过滤表达式试跑；报告仍保留全分母并列出未观察项。过滤未命中或观测结果与清单、基线不一致时命令失败。此命令不会触发 Actions，也不代表候选已执行或可比较。
+Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-watch ID；它记录模拟文件事件、文件快照与官方基线，并不包括候选 watch 执行，也不定义其他 Watch 测试的分母。
 
 ### 公开官方覆盖证据
 

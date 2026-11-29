@@ -28,10 +28,6 @@ jobs:
           path: reference/corpus
           sparse-checkout: tsc
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.4"
-          cache: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -40,10 +36,10 @@ jobs:
         run: |
           set -euo pipefail
           bun scripts/official-cli-fixture-libs.ts --corpus reference/corpus --out official-build/fixture-libs
-      - name: Enumerate one-shot build invocations and replay them
+      - name: Replay one-shot builds from the pinned reference
         run: |
           set -euo pipefail
-          bun scripts/official-cli-inventory.ts generate reference/corpus official-build/inventory.json
+          bun scripts/reuse-official-ts71-reference.ts build official-build/inventory.json
           bun scripts/official-build-suite.ts official-build/inventory.json \
             official-build/fixture-libs/fixture-libs.json reference/corpus official-build/replay.json
       - name: Reconcile every enumerated build and never claim unverified coverage
