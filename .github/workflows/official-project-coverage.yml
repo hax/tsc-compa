@@ -375,6 +375,13 @@ jobs:
         env:
           SHARDS: ${{ needs.inventory.outputs.shards }}
         run: bun scripts/official-project-aggregate.ts inventory/official-inventory.json shard-artifacts official-project-summary "$SHARDS"
+      - name: Require evidence from the official Program calibration
+        env:
+          ADAPTER: ${{ inputs.adapter || 'ts7-api' }}
+        run: |
+          if [ "$ADAPTER" = ts7-api ]; then
+            jq -e '.coverage.compared > 0' official-project-summary/summary.json
+          fi
       - name: Upload aggregate summary
         if: always()
         uses: actions/upload-artifact@v4
