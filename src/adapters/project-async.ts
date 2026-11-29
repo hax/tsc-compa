@@ -20,13 +20,16 @@ import type {
 } from "./ts7-api.ts";
 import { validateProjectInput, type ProjectInput } from "../project-input.ts";
 import { sha256 } from "../provenance.ts";
-import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, RelatedDiagnostic } from "../types.ts";
+import { programReceiptHash, programWireOptions } from "../program-receipt.ts";
+import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, ProgramPassReceipt, RelatedDiagnostic } from "../types.ts";
 
 export interface ProjectApiSnapshotLike {
+  readonly id?: number;
   getProjects(): readonly ProjectApiProjectLike[];
   /** Present for snapshots created with createPrograms; order matches the request. */
   operation?: { createdPrograms?: readonly ApiProgramLike[] };
   getConfiguredProject?(configFileName: string): ProjectApiProjectLike | undefined;
+  getProject?(id: string): ProjectApiProjectLike | undefined;
   dispose(): Promise<void> | void;
 }
 
@@ -499,7 +502,7 @@ export async function executeOfficialProgramInput(
     return { id, status: "skip", diagnostics: [], executed: false,
       skipReason: `official Program 的 API --cwd 与用例 cwd 不一致（${fixedCwd} != ${cwdRoot}）；需要按 cwd 独立会话` };
   }
-  type ProgramPass = { program: ApiProgramLike; dispose(): Promise<void> | void };
+  type ProgramPass = { program: ApiProgramLike; dispose(): Promise<void> | void; receipt?: ProgramPassReceipt };
   const aborted = () => options.signal?.aborted === true;
   let prePass: ProgramPass | undefined;
   let postPass: ProgramPass | undefined;
@@ -517,21 +520,11 @@ export async function executeOfficialProgramInput(
       ? options.createFileSystem([...files], fsOptions)
       : (await import("typescript-7-1/fs")).createFileSystemWithLib([...files], fsOptions);
     const rootFileNames = input.invocation.files.map((file) => anchoredPath(root, file));
-    const rebase = (value: unknown): unknown => typeof value === "string"
-      ? (isAbsolute(value) ? value : resolve(cwdRoot, value)) : value;
-    const rebasedProgramOptions = (programOptions: Readonly<Record<string, unknown>>): Record<string, unknown> =>
-      Object.fromEntries(Object.entries(programOptions).map(([name, value]) => {
-        if (["outDir", "outFile", "rootDir", "declarationDir", "tsBuildInfoFile", "baseUrl"].includes(name)) {
-          return [name, rebase(value)];
-        }
-        if (["rootDirs", "typeRoots"].includes(name) && Array.isArray(value)) {
-          return [name, value.map((item) => typeof item === "string" ? rebase(item) : item)];
-        }
-        // jsxImportSource is a module specifier. Absolute virtual module
-        // names must retain their leading slash so VFS resolution stays at
-        // the official root; bare package and relative forms stay unchanged.
-        return [name, value];
-      }));
+    if (fileSystem.kind !== "full") throw new Error("official Program requires an isolated full VFS");
+    const deliveredVfs = () => programReceiptHash({ files: fileSystem.files,
+      symlinks: Object.fromEntries(Object.entries(fileSystem.symlinks ?? {}).filter(([, link]) => !("host" in link && link.host === true))
+        .map(([path, link]) => [path, link.target])) });
+    const vfsSha256 = deliveredVfs();
     // Synthetic Program project directory is the SDK session cwd, not a
     // compilerOptions.cwd field (which RawCompilerOptions does not have).
     //
@@ -540,9 +533,10 @@ export async function executeOfficialProgramInput(
     // snapshots on the same full VFS to preserve that boundary.
     const createProgram = async (compilerOptions: Readonly<Record<string, unknown>>): Promise<ProgramPass> => {
       if (aborted()) throw new Error("official Program 请求已取消");
+      const requested = { rootFiles: rootFileNames, compilerOptions: programWireOptions(compilerOptions, cwdRoot) };
       const programSnapshot = await api.createSnapshot({
         fileSystem,
-        createPrograms: [{ rootFiles: rootFileNames, compilerOptions: rebasedProgramOptions(compilerOptions) }],
+        createPrograms: [requested],
         ensurePrograms: true,
       });
       executed = true;
@@ -555,7 +549,27 @@ export async function executeOfficialProgramInput(
         try { await programSnapshot.dispose(); } catch {}
         throw new Error("official Program snapshot 没有返回一个 createdProgram");
       }
-      return { program: created[0], dispose: () => programSnapshot.dispose() };
+      const program = created[0] as ApiProgramLike & { id?: string; getSourceFile?(path: string): Promise<{ text: string } | undefined> };
+      try {
+        if (vfsSha256 !== deliveredVfs()) throw new Error("official Program VFS changed during delivery");
+        const project = program.id === undefined ? undefined : programSnapshot.getProject?.(program.id);
+        let receipt: ProgramPassReceipt | undefined;
+        if (project !== undefined && program.id !== undefined && programSnapshot.id !== undefined && program.getSourceFile !== undefined) {
+          const observedRootHashes: Record<string, string> = {};
+          for (const path of project.parsedCommandLine.fileNames) {
+            if (aborted()) throw new Error("official Program 请求已取消");
+            const source = await program.getSourceFile(path);
+            if (source !== undefined) observedRootHashes[path] = sha256(source.text);
+          }
+          receipt = { id: program.id, snapshotId: programSnapshot.id, cwd: project.currentDirectory, roots: project.parsedCommandLine.fileNames,
+            requestedOptionsSha256: programReceiptHash(requested.compilerOptions),
+            observedOptionsSha256: programReceiptHash(project.parsedCommandLine.options ?? {}), observedRootHashes };
+        }
+        return { program, dispose: () => programSnapshot.dispose(), receipt };
+      } catch (error) {
+        try { await programSnapshot.dispose(); } catch {}
+        throw error;
+      }
     };
     const formatter = options.formatter ?? fallbackFormatDiagnostics;
     const host: ApiFormatHost = {
@@ -581,6 +595,7 @@ export async function executeOfficialProgramInput(
     }, {
       emitDeclarations: declarationRequested(input.program.compilerOptions),
       captureSuggestions: input.program.captureSuggestions === true,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
       mapDiagnostic: (d: ApiDiagnosticResponse, raw: ApiDiagnosticResponse) => {
         const mapped = mapDiagnostic(d, root, raw, options.sdkLibraryFiles ?? []);
         mapped.fullText = formatBlock(d, root, formatter, host);
@@ -595,10 +610,13 @@ export async function executeOfficialProgramInput(
       executed,
       ...(outcome.evidence.pre.groups.length === 0 || outcome.evidence.post.groups.length === 0 ? {} : {
         programEvidence: {
-          pre: outcome.evidence.pre.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length })),
-          post: outcome.evidence.post.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length })),
+          pre: outcome.evidence.pre.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length, sha256: programReceiptHash(diagnostics) })),
+          post: outcome.evidence.post.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length, sha256: programReceiptHash(diagnostics) })),
           preDistinct: outcome.evidence.pre.sortedDeduplicatedCount, postDistinct: outcome.evidence.post.sortedDeduplicatedCount,
           selected: outcome.evidence.selectedPass, diagnosticsSha256: sha256(JSON.stringify(outcome.diagnostics)),
+          ...(prePass?.receipt === undefined || postPass?.receipt === undefined ? {} : {
+            delivery: { vfsSha256, pre: prePass.receipt, post: postPass.receipt },
+          }),
         },
       }),
       ...(outcome.fullText === undefined ? {} : { fullText: outcome.fullText }),

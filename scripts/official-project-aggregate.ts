@@ -8,6 +8,8 @@ import { sha256 } from "../src/provenance.ts";
 import type { Diagnostic } from "../src/types.ts";
 import { officialDiagnosticCollectionPlan } from "../src/official-harness-conditions.ts";
 import { projectInputEvidence } from "../src/project-runner.ts";
+import { verifyProgramDelivery } from "../src/program-receipt.ts";
+import type { CaseOutcome } from "../src/types.ts";
 import { officialProjectCase } from "./official-project-suite.ts";
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
@@ -164,10 +166,13 @@ function verifyAgainstRunner(checkout: string, row: Record<string, unknown>, cov
       proof.selected !== "post-emit" || proof.diagnosticsSha256 !== sha256(JSON.stringify(row.actual))) {
     throw new Error(`${entry.id} lacks a complete Program diagnostic receipt`);
   }
+  const deliveryGap = verifyProgramDelivery(restored.input, proof as CaseOutcome["programEvidence"]);
+  if (deliveryGap !== undefined) throw new Error(`${entry.id}: ${deliveryGap}`);
   for (const [field, pass] of [["pre", plan.passes[0]], ["post", plan.passes[1]]] as const) {
     const groups = proof[field];
     if (!Array.isArray(groups) || groups.length !== pass.groups.length || groups.some((group, i) =>
-      !isObject(group) || group.group !== pass.groups[i] || typeof group.count !== "number" || !Number.isSafeInteger(group.count) || group.count < 0) ||
+      !isObject(group) || group.group !== pass.groups[i] || typeof group.count !== "number" || !Number.isSafeInteger(group.count) || group.count < 0 ||
+      typeof group.sha256 !== "string" || !HASH.test(group.sha256)) ||
       groups.reduce((total, group) => total + group.count, 0) < row.actual.length) {
       throw new Error(`${entry.id} has incomplete ${field} Program diagnostic groups`);
     }

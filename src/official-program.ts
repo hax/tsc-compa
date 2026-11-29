@@ -197,9 +197,11 @@ async function collectPass<T>(
   source: OfficialProgramDiagnosticSource<T>,
   stage: "pre-emit" | "post-emit",
   plan: OfficialDiagnosticCollectionPlan["passes"][number],
+  signal?: AbortSignal,
 ): Promise<{ stage: "pre-emit" | "post-emit"; groups: OfficialDiagnosticGroupResult<T>[]; diagnostics: T[] }> {
   const groups: OfficialDiagnosticGroupResult<T>[] = [];
   for (const group of plan.groups) {
+    signal?.throwIfAborted();
     let diagnostics: readonly T[];
     switch (group) {
       case "config-file": diagnostics = await source.getConfigFileParsingDiagnostics(); break;
@@ -266,23 +268,27 @@ export function sortAndDeduplicateObservableDiagnostics(diagnostics: readonly Di
 export async function collectOfficialProgramDiagnostics<T>(
   programs: { pre: OfficialProgramDiagnosticSource<T>; post: OfficialPostProgramDiagnosticSource<T> } |
     OfficialProgramPassFactory<T>,
-  options: { emitDeclarations: boolean; captureSuggestions: boolean; sortAndDeduplicate: (diagnostics: readonly T[]) => readonly T[] },
+  options: { emitDeclarations: boolean; captureSuggestions: boolean; sortAndDeduplicate: (diagnostics: readonly T[]) => readonly T[]; signal?: AbortSignal },
 ): Promise<OfficialProgramDiagnosticResult<T> & { deduplication: "structural-callback" }> {
   const plan = officialDiagnosticCollectionPlan(options);
+  options.signal?.throwIfAborted();
   const factory = "pre" in programs && typeof programs.pre === "function";
   const preSource = factory
     ? await (programs as OfficialProgramPassFactory<T>).pre()
     : (programs as { pre: OfficialProgramDiagnosticSource<T> }).pre;
-  const preRaw = await collectPass(preSource, "pre-emit", plan.passes[0]);
+  const preRaw = await collectPass(preSource, "pre-emit", plan.passes[0], options.signal);
   const preSorted = [...options.sortAndDeduplicate(preRaw.diagnostics)];
   // The post Program is distinct, created only after the pre diagnostics, and
   // Emit runs on it before any post query.
+  options.signal?.throwIfAborted();
   const postSource = factory
     ? await (programs as OfficialProgramPassFactory<T>).post()
     : (programs as { post: OfficialPostProgramDiagnosticSource<T> }).post;
   if (preSource === postSource) throw new Error("official Program pre/post must be independent instances");
+  options.signal?.throwIfAborted();
   await postSource.emit();
-  const postRaw = await collectPass(postSource, "post-emit", plan.passes[1]);
+  const postRaw = await collectPass(postSource, "post-emit", plan.passes[1], options.signal);
+  options.signal?.throwIfAborted();
   const postSorted = [...options.sortAndDeduplicate(postRaw.diagnostics)];
   // Equal counts always select post. Only a strictly shorter side wins.
   const selectedPass = postSorted.length <= preSorted.length ? "post-emit" as const : "pre-emit" as const;
@@ -386,6 +392,7 @@ export async function executeOfficialProgramCase(
   options: {
     emitDeclarations: boolean;
     captureSuggestions: boolean;
+    signal?: AbortSignal;
     mapDiagnostic: (d: ApiDiagnosticResponse, raw: ApiDiagnosticResponse) => Diagnostic | null;
     formatDiagnostic: (d: ApiDiagnosticResponse) => string;
   },

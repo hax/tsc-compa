@@ -206,6 +206,7 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
   const { officialProjectCase } = await import("../scripts/official-project-suite.ts");
   const { projectInputEvidence } = await import("../src/project-runner.ts");
   const { officialDiagnosticCollectionPlan } = await import("../src/official-harness-conditions.ts");
+  const { expectedProgramDelivery, programReceiptHash } = await import("../src/program-receipt.ts");
   const checkout = mkdtempSync(join(tmpdir(), "tsc-pinned-aggregate-"));
   try {
     const source = 'const n: string = 3;';
@@ -229,10 +230,19 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
     const input = projectInputEvidence(restored.input);
     const expected = official.outcome.diagnostics;
     const { fullText } = official.outcome;
-    const passes = officialDiagnosticCollectionPlan({ emitDeclarations: false }).passes.map(({ groups }) => groups.map((group) => ({ group, count: Number(group === "semantic") })));
+    const passes = officialDiagnosticCollectionPlan({ emitDeclarations: false }).passes.map(({ groups }) => groups.map((group) => ({
+      group, count: Number(group === "semantic"), sha256: programReceiptHash(group === "semantic" ? expected : []),
+    })));
+    const delivery = expectedProgramDelivery(restored.input);
+    const pass = (snapshotId: number, options: Record<string, unknown>) => ({ id: "/dev/null/synthetic/1", snapshotId,
+      cwd: delivery.cwd, roots: delivery.roots, requestedOptionsSha256: programReceiptHash(options), observedOptionsSha256: programReceiptHash(options),
+      observedRootHashes: { "/.src/a.ts": hash(source) },
+    });
+    const actualDelivery = { vfsSha256: programReceiptHash({ files: delivery.files, symlinks: delivery.symlinks }),
+      pre: pass(1, delivery.preOptions), post: pass(2, delivery.postOptions) };
     const record = { ...compared(entry.id, input), expected, actual: expected, expectedOutput: fullText, actualOutput: fullText,
       comparison: compareDiagnostics(expected, expected, { expectedOutput: fullText, actualOutput: fullText }),
-      programEvidence: { pre: passes[0], post: passes[1], preDistinct: 1, postDistinct: 1, selected: "post-emit", diagnosticsSha256: hash(JSON.stringify(expected)) } };
+      programEvidence: { pre: passes[0], post: passes[1], preDistinct: 1, postDistinct: 1, selected: "post-emit", diagnosticsSha256: hash(JSON.stringify(expected)), delivery: actualDelivery } };
     fixture((root, write) => {
       const result = (row: unknown) => {
         write(1, metaFor([entry.id]), [row]);
@@ -243,6 +253,8 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
       const wrong = [{ ...expected[0]!, code: 1234 }];
       expect(result({ ...record, expected: wrong, comparison: compareDiagnostics(wrong, expected, { expectedOutput: fullText, actualOutput: fullText }) }).errors[0]).toContain("reference disagrees");
       expect(result({ ...record, programEvidence: undefined }).errors[0]).toContain("complete Program diagnostic receipt");
+      const afterMutation = { ...actualDelivery, post: { ...actualDelivery.post, observedRootHashes: { "/.src/a.ts": hash("export {};") } } };
+      expect(result({ ...record, programEvidence: { ...record.programEvidence, delivery: afterMutation } }).errors[0]).toContain("文件内容或选项");
       expect(result({ ...record, programEvidence: { ...record.programEvidence, post: [] } }).errors[0]).toContain("incomplete post Program diagnostic groups");
     });
   } finally { rmSync(checkout, { recursive: true, force: true }); }

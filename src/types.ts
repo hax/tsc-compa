@@ -152,12 +152,17 @@ export interface CaseOutcome {
   processFailure?: CandidateProcessFailure;
   /** Ordered query groups from both completed Program passes. */
   programEvidence?: {
-    pre: readonly { group: string; count: number }[];
-    post: readonly { group: string; count: number }[];
+    pre: readonly { group: string; count: number; sha256?: string }[];
+    post: readonly { group: string; count: number; sha256?: string }[];
     preDistinct: number;
     postDistinct: number;
     selected: "pre-emit" | "post-emit";
     diagnosticsSha256: string;
+    delivery?: {
+      vfsSha256: string;
+      pre: ProgramPassReceipt;
+      post: ProgramPassReceipt;
+    };
   };
   /**
    * 完整诊断输出流（严格比较的 output 字段）：
@@ -183,6 +188,16 @@ export interface CaseOutcome {
   checkMs?: number;
   /** 实现原始输出的可保留附件（stdout/stderr），用于诊断采集问题，不参与比较。 */
   rawOutput?: { stdout?: string; stderr?: string };
+}
+
+export interface ProgramPassReceipt {
+  id: string;
+  snapshotId: number;
+  cwd: string;
+  roots: readonly string[];
+  requestedOptionsSha256: string;
+  observedOptionsSha256: string;
+  observedRootHashes: Readonly<Record<string, string>>;
 }
 
 export interface ToolIdentity {

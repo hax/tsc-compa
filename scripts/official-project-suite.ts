@@ -12,6 +12,7 @@ import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCompilerProgramInput } from ".
 import { applyOfficialRunnerReceipt } from "../src/official-runner-receipt.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
+import { verifyProgramDelivery } from "../src/program-receipt.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
 
 function localPath(root: string, path: string): string {
@@ -125,10 +126,16 @@ async function main(args: string[]) {
     console.log(OFFICIAL_PROGRAM_INVOCATION_GAP);
   }
   try {
+    const check = adapter.checkProject;
     // compiler/conformance is a verified category count, not the complete
     // official type-check inventory (project and real CLI suites still absent).
     await runProjectSuite({ cases, enumeratedCategories: inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances })) },
-      adapter.checkProject?.bind(adapter), meta, { dir: out, report: true }, undefined,
+      check === undefined ? undefined : async (id, input) => {
+        const result = await check.call(adapter, id, input);
+        if (result.status !== "ok" || input.program === undefined) return result;
+        const reason = verifyProgramDelivery(input, result.programEvidence);
+        return reason === undefined ? result : { ...result, status: "skip", executed: true, skipReason: reason };
+      }, meta, { dir: out, report: true }, undefined,
       { supportsProgramInput: adapter.supportsProgramInput === true });
   } finally {
     await adapter.close?.();
