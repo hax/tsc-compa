@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import { Ts7ApiAdapter } from "../src/adapters/ts7-api.ts";
 import {
   ProjectAsyncAdapter,
+  terminateApiTransport,
   type ProjectApiClientLike,
   type ProjectApiSnapshotLike,
 } from "../src/adapters/project-async.ts";
@@ -536,4 +537,153 @@ test("timeout cancels a snapshot's temporary root even if a custom request never
     expect(root).not.toBe("");
     expect(existsSync(root)).toBe(false);
   } finally { await adapter.close(); }
+});
+
+// Exercise the real SDK's connection/initialize boundary, not a fresh fake
+// factory that cannot reproduce races in the installed SDK.
+interface InjectedSdkClient {
+  process?: { pid?: number; exitCode: number | null; signalCode: NodeJS.Signals | null; kill(signal: NodeJS.Signals): boolean };
+  connection?: { dispose(): void };
+  connectViaSpawn(options: unknown): Promise<void>;
+  sendRequestWithTiming(type: { method: string }, params: unknown): Promise<unknown>;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function waitForExit(child: NonNullable<InjectedSdkClient["process"]>) {
+  for (let attempt = 0; attempt < 200 && child.exitCode === null && child.signalCode === null; attempt++) await sleep(5);
+  expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+}
+
+describe("real TS7 lifecycle follow-up", () => {
+  test("transport disposal before delayed exit belongs to the first case; next case succeeds", async () => {
+    const { API } = await import("typescript-7-1/async");
+    const original = API.prototype.createSnapshot;
+    const sessions = new Set<InstanceType<typeof API>>();
+    API.prototype.createSnapshot = async function (...args: Parameters<typeof original>) {
+      sessions.add(this);
+      const snapshot = await original.apply(this, args);
+      if (sessions.size === 1) {
+        const client = (this as unknown as { client: InjectedSdkClient }).client;
+        const child = client.process!;
+        snapshot.getProjects()[0]!.program.getSemanticDiagnostics = async () => {
+          client.connection!.dispose();
+          setTimeout(() => child.kill("SIGKILL"), 10);
+          throw new Error("transport closed before child exit");
+        };
+      }
+      return snapshot;
+    };
+    const adapter = new Ts7ApiAdapter({ timeoutMs: 2_000 });
+    try {
+      expect(await adapter.checkProject("first", project(files()))).toMatchObject({
+        id: "first", status: "crash", executed: true, processFailure: { kind: "signal", signal: "SIGKILL" },
+      });
+      // No arbitrary delay between cases: recovery is part of checkProject.
+      expect(await adapter.checkProject("next", project(files()))).toMatchObject({ id: "next", status: "ok", executed: true });
+      expect(sessions.size).toBe(2);
+    } finally { API.prototype.createSnapshot = original; await adapter.close(); }
+  }, 30_000);
+
+  test("a closed transport without exit evidence is uncovered and retired, not reused", async () => {
+    const { API } = await import("typescript-7-1/async");
+    const original = API.prototype.createSnapshot;
+    const sessions = new Set<InstanceType<typeof API>>();
+    API.prototype.createSnapshot = async function (...args: Parameters<typeof original>) {
+      sessions.add(this);
+      const snapshot = await original.apply(this, args);
+      if (sessions.size === 1) {
+        snapshot.getProjects()[0]!.program.getSemanticDiagnostics = async () => {
+          (this as unknown as { client: InjectedSdkClient }).client.connection!.dispose();
+          throw new Error("transport disposed without independently observed process exit");
+        };
+      }
+      return snapshot;
+    };
+    const adapter = new Ts7ApiAdapter({ timeoutMs: 2_000 });
+    try {
+      expect(await adapter.checkProject("closed", project(files()))).toMatchObject({ status: "skip", executed: true });
+      expect((await adapter.checkProject("next", project(files()))).status).toBe("ok");
+      expect(sessions.size).toBe(2);
+    } finally { API.prototype.createSnapshot = original; await adapter.close(); }
+  }, 30_000);
+
+  for (const mode of ["timeout", "explicit-close"] as const) {
+    test(`${mode} during delayed spawn and stalled initialize cannot leak a late child`, async () => {
+      const { API } = await import("typescript-7-1/async");
+      const original = API.prototype.createSnapshot;
+      const sessions: InstanceType<typeof API>[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let entered!: () => void;
+      const connecting = new Promise<void>((resolve) => { entered = resolve; });
+      let spawned!: (child: NonNullable<InjectedSdkClient["process"]>) => void;
+      const childCreated = new Promise<NonNullable<InjectedSdkClient["process"]>>((resolve) => { spawned = resolve; });
+      API.prototype.createSnapshot = async function (...args: Parameters<typeof original>) {
+        if (!sessions.includes(this)) {
+          sessions.push(this);
+          if (sessions.length === 1) {
+            const client = (this as unknown as { client: InjectedSdkClient }).client;
+            const originalSpawn = client.connectViaSpawn.bind(client);
+            client.connectViaSpawn = async (options) => {
+              entered();
+              await gate;
+              try { await originalSpawn(options); } finally { if (client.process) spawned(client.process); }
+            };
+            const send = client.sendRequestWithTiming.bind(client);
+            client.sendRequestWithTiming = async (type, params) => type.method === "initialize" ? new Promise(() => {}) : send(type, params);
+          }
+        }
+        return original.apply(this, args);
+      };
+      const adapter = new Ts7ApiAdapter({ timeoutMs: mode === "timeout" ? 500 : 2_000, closeGraceMs: 10 });
+      try {
+        const work = adapter.checkProject("first", project(files()));
+        await connecting;
+        if (mode === "explicit-close") await adapter.close();
+        expect((await work).status).toBe(mode === "timeout" ? "timeout" : "skip");
+        // The process does not yet exist at retirement. Release spawn afterward.
+        release();
+        const child = await childCreated;
+        await waitForExit(child);
+        if (mode === "timeout") {
+          expect((await adapter.checkProject("next", project(files()))).status).toBe("ok");
+          expect(sessions.length).toBe(2);
+        }
+        await adapter.close();
+        await waitForExit(child);
+      } finally {
+        release();
+        API.prototype.createSnapshot = original;
+        for (const api of sessions) terminateApiTransport(api as unknown as ProjectApiClientLike);
+        await adapter.close();
+      }
+    }, 30_000);
+  }
+
+  test("explicit close while snapshot is in flight cancels it, never reports our SIGKILL as crash", async () => {
+    const { API } = await import("typescript-7-1/async");
+    const original = API.prototype.createSnapshot;
+    let entered!: () => void;
+    const ready = new Promise<void>((resolve) => { entered = resolve; });
+    let root = "";
+    let child!: NonNullable<InjectedSdkClient["process"]>;
+    API.prototype.createSnapshot = async function (...args: Parameters<typeof original>) {
+      root = dirname((args as unknown as [SnapshotCall])[0].openProjects![0]!);
+      const snapshot = await original.apply(this, args);
+      child = (this as unknown as { client: InjectedSdkClient }).client.process!;
+      entered();
+      await new Promise(() => {});
+      return snapshot;
+    };
+    const adapter = new Ts7ApiAdapter({ timeoutMs: 2_000 });
+    try {
+      const work = adapter.checkProject("cancelled", project(files()));
+      await ready;
+      await adapter.close();
+      expect(await work).toMatchObject({ status: "skip", skipReason: expect.stringContaining("取消") });
+      expect((await import("node:fs")).existsSync(root)).toBe(false);
+      await waitForExit(child);
+    } finally { API.prototype.createSnapshot = original; await adapter.close(); }
+  }, 30_000);
 });

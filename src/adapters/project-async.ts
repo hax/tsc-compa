@@ -115,10 +115,15 @@ interface ApiProcessLike {
 }
 
 interface ApiClientInternals extends ProjectApiClientLike {
-  client?: { process?: ApiProcessLike | null; connection?: { dispose(): void } };
+  client?: {
+    process?: ApiProcessLike | null;
+    closed?: boolean;
+    connection?: { dispose(): void; onClose?(listener: () => void): { dispose(): void }; onDispose?(listener: () => void): { dispose(): void } };
+  };
 }
 const DEFAULT_TEMP_PREFIX = "tsc-compa-project-async-";
 const DEFAULT_TIMEOUT_MS = 30_000;
+const EXIT_EVIDENCE_GRACE_MS = 100;
 const PATH_OPTIONS = new Set([
   "baseUrl",
   "declarationDir",
@@ -546,16 +551,47 @@ export function backendDeath(api: ApiClientLike, id: string): CaseOutcome | unde
   return undefined;
 }
 
-/** Dispose JSON-RPC first: killing the SDK process alone leaves pending requests unresolved. */
+/**
+ * Retire the SDK transport, including resources created by an in-flight connect.
+ * SDK close waits for initialize; initialize itself may never settle. Guard the
+ * two resource slots rather than polling forever or forgetting a delayed spawn.
+ * This is only called by the transport owner, never for a host-owned client.
+ */
+const terminatedApis = new WeakSet<ApiClientLike>();
 export function terminateApiTransport(api: ApiClientLike): void {
   const client = (api as ApiClientInternals).client;
-  try { client?.connection?.dispose(); } catch {}
-  const process = client?.process;
-  try { process?.stdin?.end(); } catch {}
-  if (process?.exitCode == null && process?.signalCode == null) {
-    try { process?.kill?.("SIGKILL"); } catch {}
-  }
-  try { process?.unref?.(); } catch {}
+  if (client === undefined || terminatedApis.has(api)) return;
+  terminatedApis.add(api);
+  const stopProcess = (process: ApiProcessLike | null | undefined) => {
+    try { process?.stdin?.end(); } catch {}
+    if (process?.exitCode == null && process?.signalCode == null) {
+      try { process?.kill?.("SIGKILL"); } catch {}
+    }
+    try { process?.unref?.(); } catch {}
+  };
+  const stopConnection = (connection: typeof client.connection) => {
+    try { connection?.dispose(); } catch {}
+  };
+  // Both pinned SDKs use configurable own fields. A setter also catches spawn's
+  // internal await returning after retirement, even if initialize hangs forever.
+  type Client = NonNullable<ApiClientInternals["client"]>;
+  const guard = <K extends "process" | "connection">(key: K, stop: (value: Client[K]) => void) => {
+    let value = client[key];
+    const descriptor = Object.getOwnPropertyDescriptor(client, key);
+    if (descriptor?.configurable !== false && (descriptor === undefined || "value" in descriptor)) {
+      Object.defineProperty(client, key, {
+        configurable: true, enumerable: descriptor?.enumerable ?? true,
+        get: () => value,
+        set: (next: Client[K]) => { value = next; stop(next); },
+      });
+    }
+    stop(value);
+  };
+  client.closed = true;
+  // Reject pending RPCs before killing their process. Install both guards before
+  // invoking SDK close, which can itself await a still-in-progress connection.
+  guard("connection", stopConnection);
+  guard("process", stopProcess);
 }
 
 async function boundedClose(api: ApiClientLike, timeoutMs: number): Promise<void> {
@@ -570,6 +606,9 @@ async function boundedClose(api: ApiClientLike, timeoutMs: number): Promise<void
 
 function observeBackend(api: ProjectApiClientLike, id: string) {
   let process: ApiProcessLike | null | undefined;
+  let connection: NonNullable<ApiClientInternals["client"]>["connection"];
+  let subscriptions: { dispose(): void }[] = [];
+  let transportClosed = false;
   let resolve!: (outcome: CaseOutcome) => void;
   const result = new Promise<CaseOutcome>((done) => { resolve = done; });
   const exit = (code: number | null, signal: NodeJS.Signals | null) => resolve({
@@ -582,21 +621,51 @@ function observeBackend(api: ProjectApiClientLike, id: string) {
     if (process?.pid === undefined) resolve({ id, status: "skip", diagnostics: [], executed: false,
       skipReason: "API 后端未能启动", message: error.message });
   };
-  const detach = () => { process?.removeListener?.("exit", exit); process?.removeListener?.("error", error); };
+  const detachProcess = () => { process?.removeListener?.("exit", exit); process?.removeListener?.("error", error); };
+  const detachConnection = () => { for (const subscription of subscriptions) subscription.dispose(); subscriptions = []; };
   const inspect = () => {
-    const current = (api as ApiClientInternals).client?.process;
+    const client = (api as ApiClientInternals).client;
+    const current = client?.process;
     if (current !== process) {
-      detach();
+      detachProcess();
       process = current;
       process?.once?.("exit", exit);
       process?.once?.("error", error);
+    }
+    if (client?.connection !== connection) {
+      detachConnection();
+      connection = client?.connection;
+      const closed = connection?.onClose?.(() => {
+        transportClosed = true;
+        // JSON-RPC onClose alone does not reject its pending requests.
+        try { connection?.dispose(); } catch {}
+      });
+      const disposed = connection?.onDispose?.(() => { transportClosed = true; });
+      if (closed) subscriptions.push(closed);
+      if (disposed) subscriptions.push(disposed);
     }
     const death = backendDeath(api, id);
     if (death !== undefined) resolve(death);
   };
   inspect();
   const poll = setInterval(inspect, 5);
-  return { result, dispose() { clearInterval(poll); detach(); } };
+  return {
+    result,
+    get transportClosed() { return transportClosed; },
+    async confirmFailure(): Promise<CaseOutcome | undefined> {
+      inspect();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        // A rejected request may precede the child exit event. Keep evidence
+        // attached to this case; do not hand its broken session to the next one.
+        return await Promise.race([
+          result,
+          new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), EXIT_EVIDENCE_GRACE_MS); }),
+        ]);
+      } finally { if (timer !== undefined) clearTimeout(timer); }
+    },
+    dispose() { clearInterval(poll); detachProcess(); detachConnection(); },
+  };
 }
 
 export class ProjectAsyncAdapter {
@@ -621,6 +690,7 @@ export class ProjectAsyncAdapter {
   private closed = false;
   private closePromise: Promise<void> | null = null;
   private failedSession: Promise<void> | null = null;
+  private active: { cancel(): void } | null = null;
 
   constructor(options: ProjectAsyncOptions = {}) {
     this.name = options.name ?? "project-async";
@@ -724,8 +794,20 @@ export class ProjectAsyncAdapter {
       return { id, status: "skip", diagnostics: [], executed: false,
         skipReason: "Project async API 会话无法创建", message: String(error) };
     } finally { if (initTimer !== undefined) clearTimeout(initTimer); }
+    if (this.closed) return { id, status: "skip", diagnostics: [], executed: false,
+      skipReason: "本次 API 请求由适配器关闭而取消" };
     const observer = observeBackend(api, id);
     const abort = new AbortController();
+    let cancel!: (outcome: CaseOutcome) => void;
+    const cancelled = new Promise<CaseOutcome>((resolve) => { cancel = resolve; });
+    const active = { cancel() {
+      // Stop evidence collection BEFORE the owner sends an intentional SIGKILL.
+      observer.dispose();
+      abort.abort();
+      cancel({ id, status: "skip", diagnostics: [], executed: false,
+        skipReason: "本次 API 请求由适配器关闭而取消" });
+    } };
+    this.active = active;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeout = new Promise<CaseOutcome>((resolve) => {
@@ -734,12 +816,19 @@ export class ProjectAsyncAdapter {
           skipReason: `Project async API 超时（${this.timeoutMs}ms）；该会话不再复用`,
         }), this.timeoutMs);
       });
-      const outcome = await Promise.race([executeProject(api, id, input, { ...this.execution, signal: abort.signal }), observer.result, timeout]);
+      const execution = (async () => {
+        const outcome = await executeProject(api, id, input, { ...this.execution, signal: abort.signal });
+        if (outcome.status === "skip" && outcome.message !== undefined && !abort.signal.aborted) {
+          return await observer.confirmFailure() ?? outcome;
+        }
+        return outcome;
+      })();
+      const outcome = await Promise.race([execution, observer.result, timeout, cancelled]);
       // Detach before intentionally killing the process so our SIGKILL cannot
       // be mistaken for an independently observed candidate crash.
       observer.dispose();
       if (timer !== undefined) clearTimeout(timer);
-      if (outcome.status === "timeout" || outcome.status === "crash") {
+      if (!this.closed && (outcome.status === "timeout" || outcome.status === "crash" || observer.transportClosed)) {
         abort.abort();
         await this.retireSession(api);
       }
@@ -747,6 +836,7 @@ export class ProjectAsyncAdapter {
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       observer.dispose();
+      if (this.active === active) this.active = null;
     }
   }
 
@@ -771,6 +861,7 @@ export class ProjectAsyncAdapter {
 
   private async closeWorker(): Promise<void> {
     this.closed = true;
+    this.active?.cancel();
     const api = this.api;
     if (api === null) return;
     this.api = null;
