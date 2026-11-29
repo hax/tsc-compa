@@ -1,11 +1,33 @@
 # tsc-compa 实现状态
 
-整理日期：2026-11-27。本文描述本地工作区；本地实测与 GitHub Actions 的远程运行结论分开记录。
+整理日期：2026-11-30。能力以 `main` 为准，实测注明对应的 CI 运行。
 
 本文记录能力、配置、实现位置、已知缺口和待办。
 设计思路见 [DESIGN.md](DESIGN.md)，参数和规则见 [REFERENCE.md](REFERENCE.md)，
 演进背景见 [HISTORY.md](HISTORY.md)，
 实测结果及复现命令见 [RESULTS.md](RESULTS.md)，CI 操作见 [CI.md](CI.md)。
+
+## 官方测试覆盖：不完整
+
+公开候选评测的测试集与官方运行器的清单不是一回事。下表是已经独立核对的官方范围；同版本校准和官方参考检查都不算外部候选结果。
+
+| 固定版本与官方类别 | 官方清单 | 已核对结果 |
+| --- | ---: | --- |
+| 5.9.3 `compiler`／`conformance` | 13,737 | 官方参考诊断 13,737 条通过；外部候选未运行。 |
+| 5.9.3 ProjectRunner／TranspileRunner | 634／37 | 官方项目诊断基线与转译输出基线均通过；外部候选未运行。 |
+| 6.0.3 `compiler`／`conformance` | 14,973 | 官方参考诊断 14,973 条通过；外部候选未运行。 |
+| 6.0.3 ProjectRunner／TranspileRunner | 632／37 | 官方项目诊断基线与转译输出基线均通过；外部候选未运行。 |
+| 7.1.0-beta `compiler`／`conformance` Program | 13,728 个可执行配置 | 同版本校准还原、执行并比较 13,595 条：13,592 相符、3 条诊断不同；133 条输入未还原。 |
+| 7.1.0-beta TranspileBaselineRunner | 41 个输出模式 | 官方输出基线 41 条通过；外部候选未运行。 |
+
+旧版结果见[官方 JS 参考 CI][js-run]；TS 7.1 的逐案证据分别见 [Program CI][go-run] 和[转译 CI][transpile-run]。
+TS 7.1 另有 1,720 个配置因官方运行器限制不执行、42 个源被官方运行器排除，和 133 个测试器缺口分开记账。
+命令行、构建、watch，以及涉及类型诊断的语言服务场景还没有完整对照；持续跟踪见 [#37][coverage-issue]。
+
+[js-run]: https://github.com/hax/tsc-compa/actions/runs/46285343324
+[go-run]: https://github.com/hax/tsc-compa/actions/runs/46285191572
+[transpile-run]: https://github.com/hax/tsc-compa/actions/runs/46288892782
+[coverage-issue]: https://github.com/hax/tsc-compa/issues/37
 
 ## 1. 已实现能力
 
@@ -24,7 +46,7 @@
 | 性能附录 | 固定分层样本、平衡先后顺序、Check／实际耗时差分比值及告警 |
 | 外部实现接入 | 实现登记、npm／本地／cargo 获取、二进制分发 workflow |
 
-测试范围和官方测试框架的已知差异见第 3、5 节。
+本表也包括面向公开候选评测的用例列表。它的旧路径限制见第 3、5 节；不能用那些列表推算上表的官方清单。
 
 ## 2. 参考配置与测试集
 
@@ -76,7 +98,7 @@
 
 ## 3. 用例与参考结果来源的支持范围
 
-### 3.1 用例解析与选择
+### 3.1 公开候选评测的用例列表（`src/run.ts`）
 
 - 虚拟文件允许 `.ts`、`.mts`、`.cts`，因此虚拟 `.d.ts` 文件也可被解析；
   `.tsx`、`.js`、`.jsx`、`.json` 等虚拟文件跳过。
