@@ -138,7 +138,7 @@ function gateLabel(entry: Entry): string {
 
 function summaryTable(entries: Entry[]): string[] {
   const lines = [
-    "| 档位 | 基线 / 模式 | 用例（跑/总） | 兼容（通/败/未知） | 严格（通/败/未知） | 覆盖率 | 假阳性 | 漏报 | 错锚 | 跳过 | 门禁 |",
+    "| 档位 | 基线 / 模式 | 用例（跑/总） | 兼容（通/败/未知） | 严格（通/败/未知） | 诊断命中率 | 假阳性 | 漏报 | 错锚 | 跳过 | 门禁 |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   for (const entry of entries) {
@@ -238,7 +238,7 @@ function renderHtml(entries: Entry[], runUrl: string | null): string {
     runNote,
     `<p class="note">共 ${entries.length} 档。点每行的「HTML 报告」查看该档完整报告；兼容/严格两列是两档比较的用例数；没有比较数据时显示「未提供」。</p>`,
     "<table>",
-    "<thead><tr><th>档位</th><th>基线 / 模式</th><th>用例（跑/总）</th><th>兼容（通/败/未知）</th><th>严格（通/败/未知）</th><th>覆盖率</th><th>假阳性</th><th>漏报</th><th>错锚</th><th>跳过</th><th>门禁</th><th>报告</th></tr></thead>",
+    "<thead><tr><th>档位</th><th>基线 / 模式</th><th>用例（跑/总）</th><th>兼容（通/败/未知）</th><th>严格（通/败/未知）</th><th>诊断命中率</th><th>假阳性</th><th>漏报</th><th>错锚</th><th>跳过</th><th>门禁</th><th>报告</th></tr></thead>",
     `<tbody>\n${rows}\n</tbody>`,
     "</table>",
     "</main>",

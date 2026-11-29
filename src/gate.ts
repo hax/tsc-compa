@@ -6,7 +6,7 @@
 //    配置记录时按保护档阻断回归。严格档同时阻断 compatibility 回归：
 //    兼容退步会让严格一致性也退步，设计表要求两档都失败。所选档没有
 //    pass 历史时拒绝判绿，要求先验证；逐字段回归只报告；
-// 4. 阈值：多报错误 / 漏报 / 位置差异条数上限与覆盖率下限，可叠加。
+// 4. 阈值：多报错误 / 漏报 / 位置差异条数上限与诊断命中率下限，可叠加。
 
 import type { Verdict } from "./comparison.ts";
 import type { RatchetStateRegression } from "./ratchet.ts";
@@ -218,13 +218,13 @@ export function evaluateGate(input: GateInput): GateReport {
     const minCoverage = input.thresholds.minCoverage;
     if (totals.coverage === null) {
       checks.push({
-        name: "覆盖率",
+        name: "诊断命中率",
         ok: false,
         detail: `无期望诊断（分母 ${totals.expectTotal}），无法核对下限 ${formatPct(minCoverage)}`,
       });
     } else {
       checks.push({
-        name: "覆盖率",
+        name: "诊断命中率",
         ok: totals.coverage >= minCoverage,
         detail: `${formatPct(totals.coverage)}${totals.coverage >= minCoverage ? " ≥ " : " < "}下限 ${formatPct(minCoverage)}`,
       });
