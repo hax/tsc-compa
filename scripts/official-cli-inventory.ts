@@ -1,0 +1,523 @@
+// Enumerate the pinned runner's real CLI cases from its shared execution entry,
+// then classify what this prototype is allowed to call restored.
+//
+// This is a Go overlay probe, not source regex parsing. `runner.go` is replaced
+// in-memory (Go -overlay) with the pinned text plus one `recordCliInventory`
+// hook; `testmain_test.go` writes the evidence after all tests finish. The
+// checkout on disk is never modified.
+//
+// Prototype scope: ordinary one-shot check cases. Watch/build cases are
+// enumerated with their original argv/cwd, but remain explicitly unsupported;
+// neither is presented as a restored invocation. Cases with edits, env, TTY or
+// case-sensitivity controls are also held back until the fixture can express
+// them.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
+import { sha256 } from "../src/provenance.ts";
+
+const fixtures = new URL("./fixtures/", import.meta.url).pathname;
+export const PROBE_SOURCE = join(fixtures, "official-cli-inventory-probe_test.go.txt");
+export const DEFAULT_OUTPUT = ".cache/official-cli-inventory.json";
+
+export const CLI_INVENTORY_KINDS = ["check", "build", "watch"] as const;
+export type CliInventoryKind = typeof CLI_INVENTORY_KINDS[number];
+export const CLI_RESTORATIONS = ["one-shot-check-candidate", "not-supported"] as const;
+export type CliRestoration = typeof CLI_RESTORATIONS[number];
+
+export interface CliInventoryRecord {
+  /** Top-level Go test function that constructed this tscInput. */
+  test: string;
+  /** Third argument to tscInput.run (baseline folder group). */
+  scenario: string;
+  /** The runner's own baseline folder, e.g. tsc / tsbuild / tscWatch. */
+  baseline: string;
+  /** Stable ID: the official runner's Go invocation t.Name(). */
+  id: string;
+  /** Pre-existing baseline folder/scenario key, retained as a relation, not an ID. */
+  baselineId: string;
+  kind: CliInventoryKind;
+  /** Pristine argv; `null` means the runner field was nil (let the runner choose). */
+  args: readonly string[] | null;
+  /** Whether the runner supplied commandLineArgs at all; false keeps nil distinct from []. */
+  argsPresent: boolean;
+  /** Pristine tscInput.cwd; "" means the runner default was used. */
+  cwd: string;
+  edits: number;
+  envKeys: readonly string[];
+  outputIsTTY: boolean;
+  ignoreCase: boolean;
+  windowsStyleRoot: string;
+  restoration: CliRestoration;
+  reason?: string;
+}
+
+export interface CliCaptureFile {
+  /** Official virtual absolute path; the leading slash is rebased to project root. */
+  path: string;
+  content?: string;
+  symlink?: string;
+}
+
+export interface CliCaptureCase {
+  test: string;
+  id: string;
+  baselineId: string;
+  files: readonly CliCaptureFile[];
+  /** Effective runner cwd; the leading slash is rebased to project root. */
+  cwd: string;
+  /** Original argv as supplied by the runner. */
+  args: readonly string[] | null;
+  /** Official runner's observed output, before any comparison transformation. */
+  output: string;
+  /** Official exit status; 0..2 are normal CLI outcomes, 3+ are command failures. */
+  status: number;
+  /**
+   * Present only when the official runner completed with status 0 and an empty
+   * output; `0` is direct zero-diagnostic evidence. Other cases leave it absent.
+   */
+  diagnostics?: number;
+}
+
+export interface CliProgramFile {
+  path: string;
+  sha256: string;
+  bytes: number;
+}
+
+/**
+ * Read-only evidence of files loaded by a real compiler Program. The ordinary
+ * one-shot command-line path does not call CommandLineTesting.OnProgram, so the
+ * overlay also observes its Program directly after construction. `pass`
+ * records which pinned execution path produced the receipt; `not-created`
+ * records an official run that returned before a Program existed.
+ */
+export interface CliProgramReceipt {
+  id: string;
+  pass: "non-incremental" | "incremental" | "not-created";
+  sourceFileCount: number;
+  defaultLibs: readonly CliProgramFile[];
+  testLibs: readonly CliProgramFile[];
+  reason?: string;
+}
+
+export interface CliInventoryEvidence {
+  runnerCommit: typeof OFFICIAL_CLI_RUNNER_COMMIT;
+  records: readonly CliInventoryRecord[];
+  captured: readonly CliCaptureCase[];
+  programs?: readonly CliProgramReceipt[];
+}
+
+const fail = (message: string): never => { throw new Error(`Invalid official CLI inventory: ${message}`); };
+const object = (value: unknown, field: string): Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return fail(`${field} must be an object`);
+  return value as Record<string, unknown>;
+};
+const string = (value: unknown, field: string): string => typeof value === "string" ? value : fail(`${field} must be a string`);
+const count = (value: unknown, field: string): number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : fail(`${field} must be a non-negative integer`);
+const boolean = (value: unknown, field: string): boolean => typeof value === "boolean" ? value : fail(`${field} must be a boolean`);
+const stringArray = (value: unknown, field: string): string[] => {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) fail(`${field} must be a string array`);
+  return [...value as string[]];
+};
+
+function recordOf(value: unknown, index: number): CliInventoryRecord {
+  const item = object(value, `records[${index}]`);
+  const kind = string(item.kind, `records[${index}].kind`) as CliInventoryKind;
+  if (!(CLI_INVENTORY_KINDS as readonly string[]).includes(kind)) fail(`records[${index}].kind is unknown`);
+  const restoration = string(item.restoration, `records[${index}].restoration`) as CliRestoration;
+  if (!(CLI_RESTORATIONS as readonly string[]).includes(restoration)) fail(`records[${index}].restoration is unknown`);
+  const edits = count(item.edits, `records[${index}].edits`);
+  const envKeys = stringArray(item.envKeys, `records[${index}].envKeys`);
+  const outputIsTTY = boolean(item.outputIsTTY, `records[${index}].outputIsTTY`);
+  const ignoreCase = boolean(item.ignoreCase, `records[${index}].ignoreCase`);
+  const windowsStyleRoot = string(item.windowsStyleRoot, `records[${index}].windowsStyleRoot`);
+  if (restoration === "one-shot-check-candidate") {
+    if (kind !== "check") fail(`records[${index}] claims restoration for ${kind}`);
+    if (edits !== 0 || envKeys.length !== 0 || outputIsTTY || ignoreCase || windowsStyleRoot !== "") {
+      fail(`records[${index}] claims restoration without a plain one-shot check environment`);
+    }
+  }
+  const reason = item.reason === undefined ? undefined : string(item.reason, `records[${index}].reason`);
+  if (restoration === "not-supported" && reason === undefined) fail(`records[${index}].reason is required when not supported`);
+  const argsPresent = boolean(item.argsPresent, `records[${index}].argsPresent`);
+  if (!argsPresent && item.args !== null) fail(`records[${index}] says args absent but carries args`);
+  if (argsPresent && item.args === null) fail(`records[${index}] says args present but args are null`);
+  return {
+    test: string(item.test, `records[${index}].test`),
+    scenario: string(item.scenario, `records[${index}].scenario`),
+    baseline: string(item.baseline, `records[${index}].baseline`),
+    id: string(item.id, `records[${index}].id`),
+    baselineId: string(item.baselineId, `records[${index}].baselineId`),
+    kind,
+    args: argsPresent ? stringArray(item.args, `records[${index}].args`) : null,
+    argsPresent,
+    cwd: string(item.cwd, `records[${index}].cwd`),
+    edits, envKeys, outputIsTTY, ignoreCase, windowsStyleRoot, restoration,
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+function programFileOf(value: unknown, field: string): CliProgramFile {
+  const item = object(value, field);
+  const sha256 = string(item.sha256, `${field}.sha256`);
+  if (!/^[a-f0-9]{64}$/.test(sha256)) fail(`${field}.sha256 must be a lowercase SHA-256`);
+  const path = string(item.path, `${field}.path`);
+  if (!path.startsWith("/")) fail(`${field}.path must be absolute`);
+  return { path, sha256, bytes: count(item.bytes, `${field}.bytes`) };
+}
+
+const PROGRAM_PASSES = ["non-incremental", "incremental", "not-created"] as const;
+
+function programReceiptOf(value: unknown, index: number): CliProgramReceipt {
+  const item = object(value, `programs[${index}]`);
+  const pass = string(item.pass, `programs[${index}].pass`);
+  if (!(PROGRAM_PASSES as readonly string[]).includes(pass)) fail(`programs[${index}].pass is unknown`);
+  const defaultRaw = item.defaultLibs;
+  const testRaw = item.testLibs;
+  if (!Array.isArray(defaultRaw) || !Array.isArray(testRaw)) fail(`programs[${index}].defaultLibs/testLibs must be arrays`);
+  const reason = item.reason === undefined ? undefined : string(item.reason, `programs[${index}].reason`);
+  if (pass === "not-created" && reason === undefined) fail(`programs[${index}] not-created receipt needs a reason`);
+  return {
+    id: string(item.id, `programs[${index}].id`),
+    pass: pass as CliProgramReceipt["pass"],
+    sourceFileCount: count(item.sourceFileCount, `programs[${index}].sourceFileCount`),
+    defaultLibs: (defaultRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].defaultLibs[${fileIndex}]`)),
+    testLibs: (testRaw as unknown[]).map((file, fileIndex) => programFileOf(file, `programs[${index}].testLibs[${fileIndex}]`)),
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+export function verifyCliInventory(value: unknown): CliInventoryEvidence {
+  const root = object(value, "evidence");
+  if (root.runnerCommit !== OFFICIAL_CLI_RUNNER_COMMIT) fail("runnerCommit is not the pinned commit");
+  if (!Array.isArray(root.records)) fail("records must be an array");
+  const records = (root.records as unknown[]).map(recordOf);
+  const ids = new Set<string>();
+  for (const record of records) {
+    if (record.id.length === 0) fail("record ID is empty");
+    if (ids.has(record.id)) fail(`duplicate invocation ID ${record.id}`);
+    ids.add(record.id);
+    if (record.baselineId.length === 0) fail(`${record.id} has an empty baselineId`);
+  }
+  const capturedRaw = root.captured === undefined ? [] : root.captured;
+  if (!Array.isArray(capturedRaw)) fail("captured must be an array");
+  const captured = (capturedRaw as unknown[]).map(captureOf);
+  const captureIds = new Set<string>();
+  for (const capture of captured) {
+    if (captureIds.has(capture.id)) fail(`duplicate captured ID ${capture.id}`);
+    captureIds.add(capture.id);
+    const record = records.find(({ id }) => id === capture.id);
+    if (record === undefined || record.restoration !== "one-shot-check-candidate") {
+      return fail(`captured ID ${capture.id} is not a one-shot check candidate`);
+    }
+    // A capture must belong to exactly the record with the same invocation ID.
+    // Do not permit splicing another case's baseline relation or argv into it.
+    if (capture.baselineId !== record.baselineId) {
+      fail(`capture ${capture.id} baselineId ${capture.baselineId} does not match record ${record.baselineId}`);
+    }
+    if (!sameArgs(capture.args, record.args)) {
+      fail(`capture ${capture.id} args do not exactly match the record`);
+    }
+    if (record.cwd !== "" && capture.cwd !== record.cwd) {
+      fail(`capture ${capture.id} cwd ${capture.cwd} does not match record ${record.cwd}`);
+    }
+  }
+  const programsRaw = root.programs;
+  const programs = programsRaw === undefined ? [] : Array.isArray(programsRaw)
+    ? (programsRaw as unknown[]).map(programReceiptOf)
+    : fail("programs must be an array");
+  for (const program of programs) {
+    if (!ids.has(program.id)) fail(`program receipt ${program.id} has no invocation record`);
+  }
+  return { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured, ...(programsRaw === undefined ? {} : { programs }) };
+}
+
+function sameArgs(a: readonly string[] | null, b: readonly string[] | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((arg, index) => arg === b[index]);
+}
+
+function captureFileOf(value: unknown, index: number): CliCaptureFile {
+  const item = object(value, `captured.files[${index}]`);
+  const path = string(item.path, `captured.files[${index}].path`);
+  if (!path.startsWith("/") || path.includes("\\") || path.includes("\0")) fail(`captured file path must be an official absolute POSIX path: ${path}`);
+  const hasContent = typeof item.content === "string";
+  const hasSymlink = typeof item.symlink === "string";
+  if (hasContent === hasSymlink) fail(`captured file ${path} must be either regular content or a symlink`);
+  return {
+    path,
+    ...(hasContent ? { content: item.content as string } : { symlink: item.symlink as string }),
+  };
+}
+
+function captureOf(value: unknown, index: number): CliCaptureCase {
+  const item = object(value, `captured[${index}]`);
+  const filesRaw = item.files;
+  if (!Array.isArray(filesRaw)) fail(`captured[${index}].files must be an array`);
+  const files = (filesRaw as unknown[]).map(captureFileOf);
+  const paths = new Set(files.map(({ path }) => path));
+  if (paths.size !== files.length) fail(`captured[${index}] has duplicate file paths`);
+  const cwd = string(item.cwd, `captured[${index}].cwd`);
+  if (cwd !== "" && (!cwd.startsWith("/") || cwd.includes("\\"))) fail(`captured[${index}].cwd must be empty (runner default) or an absolute POSIX directory`);
+  const args = item.args === null ? null : stringArray(item.args, `captured[${index}].args`);
+  const output = string(item.output, `captured[${index}].output`);
+  const status = count(item.status, `captured[${index}].status`);
+  const diagnostics = item.diagnostics === undefined ? undefined : count(item.diagnostics, `captured[${index}].diagnostics`);
+  if (diagnostics !== undefined && (status !== 0 || output !== "" || diagnostics !== 0)) fail(`captured[${index}] zero-diagnostic evidence requires status 0, empty output, and count 0`);
+  return {
+    test: string(item.test, `captured[${index}].test`),
+    id: string(item.id, `captured[${index}].id`),
+    baselineId: string(item.baselineId, `captured[${index}].baselineId`),
+    files: files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+    cwd,
+    args,
+    output,
+    status,
+    ...(diagnostics === undefined ? {} : { diagnostics }),
+  };
+}
+
+export const CLI_CAPTURE_POLICIES = [
+  "restorable-now",
+  "needs-project-root-rebase",
+  "no-pre-execution-vfs",
+  "help-or-version-output",
+  "failed-promise-check",
+  "unsupported-command",
+] as const;
+export type CliCapturePolicy = typeof CLI_CAPTURE_POLICIES[number];
+
+/**
+ * Decide whether a captured official case is a complete ProjectInput now.
+ * The decision only uses captured evidence: files present before execution,
+ * raw cwd/argv/status. Help/version/init output is not a type check; absolute
+ * cwd or a project invocation under the official virtual root needs rebasing
+ * before it can be called complete.
+ */
+export function capturePolicy(capture: CliCaptureCase): { policy: CliCapturePolicy; reason?: string } {
+  if (capture.test !== "captured-official-cli") return { policy: "unsupported-command", reason: "capture test marker is not the official runner marker" };
+  if (capture.status < 0 || capture.status > 2) return { policy: "unsupported-command", reason: `official runner status ${capture.status} is not a completed check` };
+  if (capture.files.length === 0) return { policy: "no-pre-execution-vfs", reason: "official runner had no pre-execution VFS input; do not reuse generated outputs" };
+  const args = (capture.args ?? []).map((arg) => arg.toLowerCase());
+  if (args.some((arg) => arg === "--help" || arg === "--all" || arg === "-h" || arg === "--version" || arg === "--init" || arg === "--showconfig" || arg === "--build" || arg === "--watch")) {
+    return { policy: "help-or-version-output", reason: "official command requests help, version, init, showConfig, build or watch output, not a type check" };
+  }
+  if (!args.length) return { policy: "needs-project-root-rebase", reason: "official runner relies on its default cwd; project invocation needs an explicit rebased config path" };
+  if (args.some((arg) => arg === "-p" || arg === "--project")) return { policy: "needs-project-root-rebase", reason: "official project invocation uses the virtual root; rebase config path before materialization" };
+  if (!capture.cwd.startsWith("/")) return { policy: "needs-project-root-rebase", reason: "official cwd is not an absolute virtual path" };
+  if ((capture.args ?? []).some((arg) => arg.startsWith("/"))) {
+    return { policy: "needs-project-root-rebase", reason: "official argv contains an absolute virtual path; rebase it before materialization" };
+  }
+  if (capture.status !== 0 || capture.output !== "") {
+    return { policy: "failed-promise-check", reason: `official run ended with status ${capture.status} or nonempty output; it is not a clean pass fixture` };
+  }
+  if ((capture.args ?? []).some((arg) => arg === "--runExternalCode")) {
+    return { policy: "unsupported-command", reason: "official case needs the runner's in-process content-mapper host; the real CLI does not load it" };
+  }
+  if (capture.diagnostics !== 0) {
+    return { policy: "failed-promise-check", reason: "official runner did not supply direct zero-diagnostic evidence for this clean case" };
+  }
+  const cwdPrefix = capture.cwd.replace(/\/$/, "");
+  if (capture.files.some((file) => file.path !== cwdPrefix && !file.path.startsWith(`${cwdPrefix}/`))) {
+    return { policy: "needs-project-root-rebase", reason: "pre-execution VFS contains files outside the official cwd; rebase a wider root first" };
+  }
+  if (capture.files.some((file) => file.path.startsWith("/home/src/tslibs/") || file.path.startsWith("/.lib/"))) {
+    return { policy: "unsupported-command", reason: "pre-execution VFS includes a runner-provided library path that is not part of the case" };
+  }
+  return { policy: "restorable-now" };
+}
+
+export interface CliInventorySummary {
+  /** Actual Go subtest invocations, not unique baseline names. */
+  records: number;
+  /** Distinct baseline folder/scenario keys; fewer than records when shared. */
+  baselineIds: number;
+  /** Baseline keys used by more than one invocation; not coalesced. */
+  sharedBaselineIds: number;
+  /** Extra invocations beyond one per baseline key. */
+  sharedInvocationDelta: number;
+  restorable: number;
+  captured: number;
+  programs: number;
+  programsWithDefaultLibs: number;
+  programsNotCreated: number;
+  capturePolicies: Record<CliCapturePolicy, number>;
+  byKind: Record<CliInventoryKind, number>;
+  byRestoration: Record<CliRestoration, number>;
+  byUnrestoredReason: Record<string, number>;
+  notable: { test: string; id: string; kind: CliInventoryKind; reason: string }[];
+}
+
+export function summarizeCliInventory(evidence: CliInventoryEvidence): CliInventorySummary {
+  const byKind: Record<CliInventoryKind, number> = { check: 0, build: 0, watch: 0 };
+  const byRestoration: Record<CliRestoration, number> = { "one-shot-check-candidate": 0, "not-supported": 0 };
+  const byUnrestoredReason: Record<string, number> = {};
+  const notable: CliInventorySummary["notable"] = [];
+  for (const record of evidence.records) {
+    byKind[record.kind]++;
+    byRestoration[record.restoration]++;
+    if (record.restoration === "not-supported") {
+      const reason = record.reason ?? "unspecified";
+      byUnrestoredReason[reason] = (byUnrestoredReason[reason] ?? 0) + 1;
+      if (notable.length < 12) notable.push({ test: record.test, id: record.id, kind: record.kind, reason });
+    }
+  }
+  const baselineCounts = new Map<string, number>();
+  for (const record of evidence.records) baselineCounts.set(record.baselineId, (baselineCounts.get(record.baselineId) ?? 0) + 1);
+  const sharedBaselineIds = [...baselineCounts.values()].filter((count) => count > 1).length;
+  return {
+    records: evidence.records.length,
+    baselineIds: baselineCounts.size,
+    sharedBaselineIds,
+    sharedInvocationDelta: evidence.records.length - baselineCounts.size,
+    restorable: byRestoration["one-shot-check-candidate"],
+    captured: evidence.captured.length,
+    programs: (evidence.programs ?? []).length,
+    programsWithDefaultLibs: (evidence.programs ?? []).filter((program) => program.defaultLibs.length > 0).length,
+    programsNotCreated: (evidence.programs ?? []).filter((program) => program.pass === "not-created").length,
+    capturePolicies: Object.fromEntries(CLI_CAPTURE_POLICIES.map((policy) => [policy, evidence.captured.filter((capture) => capturePolicy(capture).policy === policy).length])) as Record<CliCapturePolicy, number>,
+    byKind, byRestoration, byUnrestoredReason, notable,
+  };
+}
+
+/** Child environment: deterministic pinned checkout cwd and no network modules. */
+export function probeEnv(corpusRoot: string, output: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GOTOOLCHAIN: "local",
+    GOWORK: "off",
+    GOCACHE: process.env.GOCACHE ?? join(tmpdir(), "tsc-compa-go-build"),
+    GOPATH: process.env.GOPATH ?? join(tmpdir(), "tsc-compa-go-path"),
+    PWD: join(corpusRoot, "tsc"),
+    TSC_CLI_INVENTORY_OUT: output,
+  };
+}
+
+/**
+ * Instrument the pinned tsctests package through Go -overlay. The hook is a
+ * single line in the shared `tscInput.run` method; scenario construction and
+ * filtering remain official runner code. Watch/build classification uses the
+ * runner's own baseline-folder logic, not a guessed test name pattern.
+ */
+export async function runCliProbe(
+  corpusRoot: string,
+  output = join(tmpdir(), `tsc-cli-inventory-${process.pid}.json`),
+  goBinary = process.env.GO_BIN ?? "go",
+): Promise<CliInventoryEvidence> {
+  const outputPath = resolve(output);
+  mkdirSync(dirname(outputPath), { recursive: true });
+  const head = spawnSync("git", ["-C", corpusRoot, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000 });
+  if (head.status !== 0 || head.stdout.trim() !== OFFICIAL_CLI_RUNNER_COMMIT) {
+    throw new Error(`corpus checkout HEAD ${head.stdout.trim()} is not pinned ${OFFICIAL_CLI_RUNNER_COMMIT}`);
+  }
+  const tsctests = join(corpusRoot, "tsc/internal/execute/tsctests");
+  const probe = join(tsctests, "zz_official_cli_inventory_probe_test.go");
+  const executeTsc = join(corpusRoot, "tsc/internal/execute/tsc.go");
+  const overlayDir = mkdtempSync(join(tmpdir(), "tsc-cli-inventory-overlay-"));
+  const overlayPath = join(overlayDir, "overlay.json");
+  const runnerSource = join(overlayDir, "runner.go");
+  const testmainSource = join(overlayDir, "testmain_test.go");
+  const executeSource = join(overlayDir, "execute-tsc.go");
+  const probeSource = join(overlayDir, "official_cli_inventory_probe_test.go");
+  try {
+    const runner = readFileSync(join(tsctests, "runner.go"), "utf8");
+    const testmain = readFileSync(join(tsctests, "testmain_test.go"), "utf8");
+    const execute = readFileSync(executeTsc, "utf8");
+    if ((runner.match(/func \(test \*tscInput\) run\(t \*testing\.T, scenario string\) \{/g) ?? []).length !== 1) {
+      throw new Error("pinned runner.go entry point changed");
+    }
+    if ((execute.match(/\bprogram := compiler\.NewProgram\(compiler\.ProgramOptions\{/g) ?? []).length !== 2) {
+      throw new Error("pinned execute/tsc.go Program construction count changed");
+    }
+    if ((testmain.match(/\bm\.Run\(\)/g) ?? []).length !== 1) throw new Error("pinned testmain_test.go entry point changed");
+    const hookedRunner = runner
+      .replace(
+        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n\tt.Run(test.getBaselineSubFolder()+\"/\"+test.subScenario, func(t *testing.T) {\n\t\tt.Parallel()\n",
+        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n\tt.Run(test.getBaselineSubFolder()+\"/\"+test.subScenario, func(t *testing.T) {\n\t\tt.Parallel()\n\t\trecordCliInventory(t, test, scenario)\n",
+      )
+      .replace(
+        "result := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)\n",
+        "recordCliInput(t, test, sys)\n\t\tresult := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)\n\t\trecordCliOutput(t, test, sys, result)\n",
+      );
+    if (hookedRunner === runner || (hookedRunner.match(/recordCliInventory\(t, test, scenario\)/g) ?? []).length !== 1 ||
+        (hookedRunner.match(/recordCliInput\(t, test, sys\)/g) ?? []).length !== 1 ||
+        (hookedRunner.match(/recordCliOutput\(t, test, sys, result\)/g) ?? []).length !== 1) throw new Error("runner.go hook insertion failed");
+    const hookedTestmain = testmain
+      .replace("import (\n", "import (\n\t\"os\"\n")
+      .replace(/\bm\.Run\(\)/, "code := m.Run()\n\twriteCliInventory()\n\tos.Exit(code)");
+    if (!hookedTestmain.includes("writeCliInventory()")) throw new Error("testmain_test.go hook insertion failed");
+    // The ordinary (non-incremental) command-line path never calls
+    // CommandLineTesting.OnProgram. Observe its Program immediately after
+    // construction; this only reads source file names and bytes.
+    const nonIncrementalHook = "\tif testing != nil {\n\t\tif observer, ok := testing.(interface{ OnNonIncrementalProgram(*compiler.Program) }); ok {\n\t\t\tobserver.OnNonIncrementalProgram(program)\n\t\t}\n\t}\n";
+    const nonIncrementalAnchor = "\tcompileTimes.ParseTime = sys.Now().Sub(parseStart)\n\tif contentMapperHost != nil {";
+    const hookedExecute = execute
+      .replace(
+        nonIncrementalAnchor,
+        "\tcompileTimes.ParseTime = sys.Now().Sub(parseStart)\n" + nonIncrementalHook + "\tif contentMapperHost != nil {",
+      )
+      .replace(
+        "\tif testing != nil {\n\t\ttesting.OnProgram(incrementalProgram)\n\t}",
+        "\tif testing != nil {\n\t\ttesting.OnProgram(incrementalProgram)\n\t\tif observer, ok := testing.(interface{ OnIncrementalProgram(*compiler.Program) }); ok {\n\t\t\tobserver.OnIncrementalProgram(incrementalProgram.GetProgram())\n\t\t}\n\t}",
+      );
+    if (hookedExecute === execute ||
+        (hookedExecute.match(/OnNonIncrementalProgram/g) ?? []).length !== 2 ||
+        (hookedExecute.match(/OnIncrementalProgram/g) ?? []).length !== 2) {
+      throw new Error("execute/tsc.go Program observer hook insertion failed");
+    }
+    writeFileSync(runnerSource, hookedRunner);
+    writeFileSync(testmainSource, hookedTestmain);
+    writeFileSync(executeSource, hookedExecute);
+    writeFileSync(probeSource, readFileSync(PROBE_SOURCE, "utf8"));
+    writeFileSync(overlayPath, JSON.stringify({ Replace: {
+      [join(tsctests, "runner.go")]: runnerSource,
+      [join(tsctests, "testmain_test.go")]: testmainSource,
+      [executeTsc]: executeSource,
+      [probe]: probeSource,
+    } }));
+    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((done) => {
+      const child = spawn(goBinary, ["test", `-overlay=${overlayPath}`, "./internal/execute/tsctests", "-count=1", "-timeout=30m"], {
+        cwd: join(corpusRoot, "tsc"), env: probeEnv(corpusRoot, outputPath),
+      });
+      let stdout = "", stderr = "";
+      child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+      child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.on("error", (error: Error) => done({ code: null, stdout, stderr: `${stderr}${String(error)}` }));
+      child.on("close", (code: number | null) => done({ code, stdout, stderr }));
+    });
+    if (result.code !== 0) throw new Error(`tsctests inventory probe failed: ${result.stderr || result.code}\n${result.stdout.slice(-4000)}`);
+    if (!existsSync(outputPath)) throw new Error(`tsctests inventory probe produced no output: ${result.stdout}${result.stderr}`);
+    return verifyCliInventory(JSON.parse(readFileSync(outputPath, "utf8")));
+  } finally {
+    if (process.env.TSC_CLI_KEEP_OVERLAY === undefined) {
+      rmSync(overlayDir, { recursive: true, force: true });
+      rmSync(join(tmpdir(), `tsc-cli-inventory-${process.pid}.json`), { force: true });
+    } else console.error(`overlay kept at ${overlayDir}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const [command = "generate", corpus = "reference/corpus", output = DEFAULT_OUTPUT] = process.argv.slice(2);
+  if (command !== "generate" && command !== "verify") throw new Error("Usage: official-cli-inventory.ts generate|verify [corpus] [output]");
+  if (command === "verify") {
+    const evidence = verifyCliInventory(JSON.parse(readFileSync(resolve(output), "utf8")));
+    process.stdout.write(`${JSON.stringify(summarizeCliInventory(evidence), null, 2)}\n`);
+    return;
+  }
+  const rawOutput = join(tmpdir(), `tsc-cli-inventory-raw-${process.pid}.json`);
+  const evidence = await runCliProbe(resolve(corpus), rawOutput);
+  try {
+    const annotated = { ...evidence, captured: evidence.captured.map((capture) => ({ ...capture, ...capturePolicy(capture) })) };
+    mkdirSync(dirname(resolve(output)), { recursive: true });
+    writeFileSync(resolve(output), `${JSON.stringify(annotated, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ output: resolve(output), sha256: sha256(JSON.stringify(annotated)), ...summarizeCliInventory(evidence) }, null, 2)}\n`);
+  } finally {
+    if (process.env.TSC_CLI_KEEP_RAW === undefined) rmSync(rawOutput, { force: true });
+  }
+}
+
+if (import.meta.main) await main();

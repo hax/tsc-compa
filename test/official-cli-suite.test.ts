@@ -1,0 +1,305 @@
+import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parsePrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
+import { normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases } from "../scripts/official-cli-suite.ts";
+import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
+import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
+import { tscProjectParse } from "../src/adapters/tsc-cli.ts";
+import { compareDiagnostics } from "../src/comparison.ts";
+
+const cwd = "/work/project";
+const args = ["--noEmit", "src/main.ts"];
+const oneShot = { test: "TestCheck", scenario: "main", baseline: "tsc", id: "TestCheck/tsc/main", baselineId: "tsc/main", kind: "check", args, argsPresent: true,
+  cwd, edits: 0, envKeys: [], outputIsTTY: false, ignoreCase: false, windowsStyleRoot: "", restoration: "one-shot-check-candidate" };
+const capture = { test: "captured-official-cli", id: oneShot.id, baselineId: oneShot.baselineId, cwd, args, files: [{ path: `${cwd}/src/main.ts`, content: "export {};" }],
+  output: "", status: 0, diagnostics: 0 };
+
+/** Test input for parser/integration checks, independent of the real Program receipt. */
+const noDefaultLibProgram = (id: string) => ({ id, pass: "non-incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] });
+
+function plan(records: readonly unknown[], captured: readonly unknown[] = [capture], programs: readonly unknown[] = records.map((entry) => noDefaultLibProgram((entry as { id: string }).id))) {
+  return plannedOfficialCliCases(verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured, programs }));
+}
+
+test("CLI suite preserves captured argv and trees; reports unsupported IDs individually", async () => {
+  const build = { ...oneShot, baseline: "tsbuild", id: "tsbuild/main", kind: "build", args: ["--build"], restoration: "not-supported", reason: "build not restored" };
+  const missingCapture = { ...oneShot, id: "tsc/without-receipt" };
+  const cases = plan([oneShot, build, missingCapture]);
+  expect(cases.map(({ id }) => id)).toEqual([oneShot.id, build.id, missingCapture.id]);
+  expect(await cases[0]!.restore()).toEqual({ status: "ok", input: {
+    cwd: ".", invocation: { kind: "cli", args }, files: [{ path: "src/main.ts", text: "export {};" }],
+  } });
+  expect(await cases[0]!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [], fullText: "", exitCode: 0 } });
+  expect(await cases[1]!.restore()).toEqual({ status: "uncovered", reason: "build not restored" });
+  expect(await cases[2]!.restore()).toMatchObject({ status: "uncovered" });
+});
+
+test("calls sharing one baseline remain separate; absent zero evidence is not a comparison", async () => {
+  const other = { ...oneShot, id: "OtherTest/tsc/main", test: "OtherTest" };
+  expect(plan([oneShot, other]).map(({ id }) => id)).toEqual([oneShot.id, other.id]);
+  const [withoutConfirmation] = plan([oneShot], [{ ...capture, diagnostics: undefined }]);
+  expect(await withoutConfirmation!.restore()).toMatchObject({ status: "ok" });
+  expect(await withoutConfirmation!.reference()).toMatchObject({ status: "uncovered" });
+});
+
+test("diagnostic fixture is used only when the current capture matches its bytes, call and output", async () => {
+  const diagnostic = { id: oneShot.id, baselineId: oneShot.baselineId, test: oneShot.test, cwd: "." as const,
+    sourceCwd: cwd, args, files: [{ path: "src/main.ts", text: "export {};" }],
+    expected: { status: 2, stdout: "src/main.ts(1,1): error TS2322: Example.\n", diagnostics: [] } };
+  const evidence = { ...capture, output: diagnostic.expected.stdout, status: 2, diagnostics: undefined };
+  const inventoryFor = (changed: typeof evidence) => verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: [oneShot], captured: [changed],
+    programs: [noDefaultLibProgram(oneShot.id)] });
+  const [matched] = plannedOfficialCliCases(inventoryFor(evidence));
+  expect(await matched!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args } } });
+  expect(await matched!.reference()).toMatchObject({ status: "ok", outcome: { exitCode: 2, diagnostics: [{ code: 2322 }] } });
+  const [mismatch] = plannedOfficialCliCases(inventoryFor({ ...evidence, output: evidence.output.replace("Example.", "Changed.") }));
+  expect(await mismatch!.restore()).toMatchObject({ status: "ok" });
+  expect(await mismatch!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ message: "Changed." }] } });
+});
+
+test("relative project invocations and default argv produce the captured tree", async () => {
+  const projectArgs = ["-p", "tsconfig.json"];
+  const projectRecord = { ...oneShot, id: "TestProject/tsc/config", baselineId: "tsc/config", args: projectArgs };
+  const projectCapture = { ...capture, id: projectRecord.id, baselineId: projectRecord.baselineId, args: projectArgs,
+    files: [{ path: `${cwd}/tsconfig.json`, content: '{"files":["src/main.ts"]}' }, { path: `${cwd}/src/main.ts`, content: "export {};" }] };
+  const [project] = plan([projectRecord], [projectCapture]);
+  expect(await project!.restore()).toEqual({ status: "ok", input: {
+    cwd: ".", invocation: { kind: "cli", args: projectArgs },
+    files: [{ path: "src/main.ts", text: "export {};" }, { path: "tsconfig.json", text: '{"files":["src/main.ts"]}' }],
+  } });
+  expect(await project!.reference()).toMatchObject({ status: "ok" });
+
+  const defaultRecord = { ...oneShot, id: "TestProject/tsc/default", baselineId: "tsc/default", args: [], argsPresent: true };
+  const defaultCapture = { ...projectCapture, id: defaultRecord.id, baselineId: defaultRecord.baselineId, args: [] };
+  expect(await plan([defaultRecord], [defaultCapture])[0]!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args: [] } } });
+});
+
+test("absolute project paths and missing explicit files are not guessed", async () => {
+  for (const [id, badArgs] of [
+    ["TestProject/tsc/absolute", ["-p", `${cwd}/tsconfig.json`]],
+    ["TestProject/tsc/missing", ["--noEmit", "missing.ts"]],
+    ["TestProject/tsc/build", ["--build"]],
+  ] as const) {
+    const record = { ...oneShot, id, baselineId: `tsc/${id.split("/").at(-1)}`, args: badArgs };
+    const [entry] = plan([record], [{ ...capture, id, baselineId: record.baselineId, args: badArgs }]);
+    expect(await entry!.restore()).toMatchObject({ status: "uncovered" });
+    expect(await entry!.reference()).toMatchObject({ status: "uncovered" });
+  }
+});
+
+test("strict plaintext references require positioned and unpositioned diagnostics to be complete", async () => {
+  const output = "src/main.ts(1,1): error TS2322: Example.\nerror TS18003: No inputs were found.\n";
+  const record = { ...oneShot, id: "TestProject/tsc/mixed", baselineId: "tsc/mixed" };
+  const [entry] = plan([record], [{ ...capture, id: record.id, baselineId: record.baselineId, output, status: 2, diagnostics: undefined }]);
+  expect(await entry!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [
+    { file: "src/main.ts", code: 2322 }, { code: 18003, location: null },
+  ] } });
+});
+
+test("capture and candidate absolute paths are rebased only from their owned roots", () => {
+  expect(normalizeCapturedReferencePaths("tsconfig.json(1,1): error TS1: x", cwd)).toEqual({ status: "ok", text: "tsconfig.json(1,1): error TS1: x" });
+  expect(normalizeCapturedReferencePaths(`${cwd}/src/main.ts(1,1): error TS1: x`, cwd)).toEqual({ status: "ok", text: "src/main.ts(1,1): error TS1: x" });
+  expect(normalizeCapturedReferencePaths("/external/src/main.ts(1,1): error TS1: x", cwd)).toMatchObject({ status: "unsupported" });
+  expect(normalizeCandidateAbsolutePaths("/private/tmp/tsc-compa-project-Abc/src/main.ts(1,1): error TS1: x"))
+    .toEqual({ status: "ok", text: "src/main.ts(1,1): error TS1: x" });
+  expect(normalizeCandidateAbsolutePaths("/private/tmp/tsc-compa-project-Abc"))
+    .toEqual({ status: "ok", text: "." });
+  expect(normalizeCandidateAbsolutePaths("/external/src/main.ts")).toMatchObject({ status: "unsupported" });
+});
+
+test("candidate continuation paths outside the harness root keep diagnostics but withdraw strict text", () => {
+  const input = { files: [{ path: "src/main.ts", text: "export {};" }], cwd: ".", invocation: { kind: "cli" as const, args: ["--noEmit", "src/main.ts"] } };
+  const outcome = normalizeCandidateOutcome({ id: "TestProject/tsc/candidate", status: "ok", diagnostics: [{
+    file: "/private/tmp/tsc-compa-project-Abc/src/main.ts", line: 0, col: 0, code: 1, severity: "error", message: "x",
+    fullText: "src/main.ts(1,1): error TS1: x\n  /sdk/lib/lib.d.ts",
+  }], fullText: "src/main.ts(1,1): error TS1: x\n  /sdk/lib/lib.d.ts" }, input);
+  expect(outcome).toMatchObject({ status: "ok", diagnostics: [{ file: "src/main.ts", code: 1 }] });
+  expect(outcome.fullText).toBeUndefined();
+});
+
+test("--project is handled like -p and capture bytes remain the raw reference", async () => {
+  const projectArgs = ["--project", "./tsconfig.json"];
+  const record = { ...oneShot, id: "TestProject/tsc/long", baselineId: "tsc/long", args: projectArgs };
+  const projectCapture = { ...capture, id: record.id, baselineId: record.baselineId, args: projectArgs,
+    files: [{ path: `${cwd}/tsconfig.json`, content: '{"files":["src/main.ts"]}' }, { path: `${cwd}/src/main.ts`, content: "export {};" }],
+    output: "src/main.ts(1,1): error TS2322: Example.\n", status: 2, diagnostics: undefined };
+  const [entry] = plan([record], [projectCapture]);
+  expect(await entry!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args: projectArgs } } });
+  expect(await entry!.reference()).toMatchObject({ status: "ok", outcome: { rawOutput: { stdout: projectCapture.output, stderr: "" } } });
+});
+
+
+test("captured pretty diagnostics parse into diagnostics and keep raw stdout bytes", async () => {
+  const stdout = [
+    "\u001b[96msrc/main.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mType 'string' is not assignable to type 'number'.",
+    "",
+    "\u001b[7m1\u001b[0m const x: number = \"s\";",
+    "\u001b[7m \u001b[0m \u001b[91m      ~\u001b[0m",
+    "",
+    "  \u001b[96mtsconfig.json\u001b[0m:\u001b[93m2\u001b[0m:\u001b[93m3\u001b[0m - The expected type comes from here.",
+    "    \u001b[7m2\u001b[0m {}",
+    "    \u001b[7m \u001b[0m \u001b[96m  ~\u001b[0m",
+    "",
+    "",
+    "Found 1 error in src/main.ts\u001b[90m:1\u001b[0m",
+    "",
+  ].join("\n");
+  const [entry] = plan([oneShot], [{ ...capture, output: stdout, status: 2, diagnostics: undefined }]);
+  const reference = await entry!.reference();
+  expect(reference).toMatchObject({ status: "ok", outcome: {
+    diagnostics: [{ file: "src/main.ts", line: 0, col: 6, code: 2322, related: [{ file: "tsconfig.json", line: 1, col: 2 }] }],
+    rawOutput: { stdout },
+    exitCode: 2,
+  } });
+  expect(reference.status === "ok" && reference.outcome.fullText).not.toContain("\u001b[");
+  expect(reference.status === "ok" && reference.outcome.fullText).not.toContain("const x: number");
+});
+
+test("pretty references reject unknown stdout and summary/count disagreement", async () => {
+  const valid = [
+    "\u001b[96msrc/main.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mbad.",
+    "\u001b[7m1\u001b[0m x",
+    "\u001b[7m \u001b[0m \u001b[91m~\u001b[0m",
+    "",
+    "Found 1 error in src/main.ts\u001b[90m:1\u001b[0m",
+    "",
+  ].join("\n");
+  for (const stdout of [
+    `${valid.split("\n")[0]}\n`,
+    valid.replace("bad.", "bad.\nunknown trace line"),
+    valid.replace("Found 1 error", "Found 2 errors"),
+    valid.replace(/Found .*\n/, "Found 1 error: fatal compiler worker aborted unexpectedly; output incomplete\n"),
+    valid.replace("src/main.ts\u001b[90m:1", "src/main.ts\u001b[90m:99"),
+    valid.replace("\u001b[7m1\u001b[0m x", "\u001b[7m1\u001b[0m x\u001b[2J"),
+    valid.replace("Found 1 error", "  99 fatal compiler worker aborted unexpectedly\n  ~\nFound 1 error"),
+    valid.replace("Found 1 error", "\u001b[7m99\u001b[0m unknown worker message\n\u001b[7m  \u001b[0m \u001b[91m~\u001b[0m\nFound 1 error"),
+    valid.replace("\u001b[91merror\u001b[0m", "\u001b[91msomething-else\u001b[0m"),
+    valid + "Errors  Files\n     2  src/main.ts:1\n",
+  ]) {
+    const [entry] = plan([oneShot], [{ ...capture, output: stdout, status: 2, diagnostics: undefined }]);
+    expect(await entry!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("pretty") });
+  }
+});
+
+test("real pretty reference and candidate rebase every path field against their own root and preserve external prose", async () => {
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/official-cli-pretty.actual.json", import.meta.url), "utf8"));
+  const { capture: missing, record } = fixture.cases[1];
+  const external = `${missing.cwd}-other/outside.ts`;
+  const edit = (root: string) => missing.output
+    .replace(`${missing.cwd}/src/`, `${root}/src/`)
+    .replace(" not found.", ` not found. Alternate location: '${external}'.`);
+  const [entry] = plan([record], [{ ...missing, output: edit(missing.cwd) }]);
+  const reference = await entry!.reference();
+  const restored = await entry!.restore();
+  const host = "/private/tmp/tsc-compa-project-rebase-test";
+  const stdout = edit(host);
+  const parsed = tscProjectParse(host, host, stdout, "", missing.status);
+  if (reference.status !== "ok" || restored.status !== "ok" || parsed.status !== "ok") throw new Error("relative diagnostic fixture did not parse");
+  const compared = normalizeCandidateOutcome({ id: missing.id, ...parsed, rawOutput: { stdout, stderr: "" } }, restored.input, true);
+  expect(reference.outcome.diagnostics[0]!.message).toContain("'src/");
+  expect(reference.outcome.diagnostics[0]!.message).toContain(external);
+  expect(reference.outcome.diagnostics[0]!.fullText).toContain(external);
+  expect(compared.diagnostics).toEqual(reference.outcome.diagnostics);
+  expect(compared.fullText).toBe(reference.outcome.fullText);
+  expect(compareDiagnostics(reference.outcome.diagnostics, compared.diagnostics, {
+    expectedOutput: reference.outcome.fullText, actualOutput: compared.fullText,
+  }).fields).toMatchObject({ message: "equal", output: "equal" });
+});
+
+
+test("recorded TS7 pretty fixture is hash-bound and yields the captured diagnostics", async () => {
+  const raw = readFileSync(new URL("./fixtures/official-cli-pretty.actual.json", import.meta.url), "utf8");
+  const fixture = JSON.parse(raw) as {
+    schema: string; version: number; runnerCommit: string; sourceSha256: string;
+    cases: { record: Record<string, unknown>; capture: Record<string, unknown> & { output: string; id: string }; outputSha256: string }[];
+  };
+  expect(fixture).toMatchObject({ schema: "tsc-compa-official-cli-pretty-capture", version: 1, runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT });
+  expect(fixture.sourceSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(fixture.cases.map(({ capture }) => capture.id)).toEqual([
+    "TestForceConsistentCasingInFileNames/tsc/two_files_exist_on_disk_that_differs_only_in_casing",
+    "TestTscMissingFiles/tsc/file_in_tsconfig_does_not_exist",
+    "TestTscContentMapperFailures/tsc/mapper_is_disabled_after_repeated_failures",
+  ]);
+  for (const entry of fixture.cases) {
+    expect(createHash("sha256").update(entry.capture.output).digest("hex")).toBe(entry.outputSha256);
+    expect(entry.capture.output).toContain("\u001b[");
+    const parsed = parsePrettyDiagnostics(entry.capture.output);
+    expect(parsed.status).toBe("ok");
+    if (parsed.status === "ok") {
+      expect(parsed.diagnostics.length).toBe(parsed.headers);
+      expect(parsed.rendered).not.toContain("\u001b[");
+    }
+  }
+
+  const [forceCasing, missingFile, mapperFailure] = fixture.cases;
+  const forceParsed = parsePrettyDiagnostics(forceCasing!.capture.output);
+  expect(forceParsed).toMatchObject({ status: "ok", headers: 1, errors: 1, related: 1 });
+  if (forceParsed.status === "ok") {
+    expect(forceParsed.diagnostics[0]).toMatchObject({
+      file: "c.ts", line: 0, col: 16, code: 1261,
+      related: [{ file: "tsconfig.json", line: 1, col: 22 }],
+    });
+  }
+  const missingParsed = parsePrettyDiagnostics(missingFile!.capture.output);
+  expect(missingParsed).toMatchObject({ status: "ok", headers: 1, errors: 1 });
+  const mapperParsed = parsePrettyDiagnostics(mapperFailure!.capture.output);
+  expect(mapperParsed).toMatchObject({ status: "ok", headers: 6, errors: 6 });
+  if (mapperParsed.status === "ok") {
+    expect(mapperParsed.diagnostics.filter((d) => d.location === null)).toHaveLength(1);
+    expect(mapperParsed.diagnostics.filter((d) => d.file !== undefined)).toHaveLength(5);
+  }
+
+  const cases = plannedOfficialCliCases(verifyCliInventory({
+    runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT,
+    records: fixture.cases.map(({ record }) => record),
+    captured: fixture.cases.map(({ capture }) => capture),
+    programs: fixture.cases.map(({ record }) => noDefaultLibProgram((record as { id: string }).id)),
+  }));
+  const forceReference = await cases[0]!.reference();
+  expect(forceReference).toMatchObject({ status: "ok", outcome: {
+    diagnostics: [{ file: "c.ts", code: 1261, message: expect.stringContaining("differs from file name") }],
+    rawOutput: { stdout: forceCasing!.capture.output },
+  } });
+  expect(forceReference.status === "ok" && forceReference.outcome.fullText).toContain("The file is in the program because:");
+  expect(forceReference.status === "ok" && forceReference.outcome.fullText).toContain("tsconfig.json:2:23 - File is matched");
+  expect(forceReference.status === "ok" && forceReference.outcome.fullText).not.toContain("\u001b[");
+  const missingReference = await cases[1]!.reference();
+  expect(missingReference).toMatchObject({ status: "ok", outcome: {
+    diagnostics: [{ location: null, code: 6053, related: [{ file: "tsconfig.json", line: 1, col: 30 }] }],
+  } });
+});
+
+
+test("Program receipt controls comparability: no libs comparable, reduced default libs and incremental are explicit gaps", async () => {
+  const stdout = [
+    "\u001b[96msrc/main.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mbad.",
+    "\u001b[7m1\u001b[0m x",
+    "\u001b[7m \u001b[0m \u001b[91m~\u001b[0m",
+    "",
+    "Found 1 error in src/main.ts\u001b[90m:1\u001b[0m",
+    "",
+  ].join("\n");
+  const inventoryFor = (programs: readonly unknown[]) => verifyCliInventory({
+    runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: [oneShot],
+    captured: [{ ...capture, output: stdout, status: 2, diagnostics: undefined }], programs,
+  });
+  const lib = { path: "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts", sha256: "a".repeat(64), bytes: 651 };
+  const gapFor = async (programs: readonly unknown[]) => {
+    const [entry] = plannedOfficialCliCases(inventoryFor(programs));
+    const reference = await entry!.reference();
+    return reference.status === "ok" ? undefined : reference.reason;
+  };
+  expect(await gapFor([{ id: oneShot.id, pass: "non-incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] }])).toBeUndefined();
+  expect(await gapFor([{ id: oneShot.id, pass: "non-incremental", sourceFileCount: 2, defaultLibs: [lib], testLibs: [] }]))
+    .toContain("synthetic reduced");
+  expect(await gapFor([{ id: oneShot.id, pass: "incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] }]))
+    .toContain("incremental");
+  expect(await gapFor([{ id: oneShot.id, pass: "not-created", sourceFileCount: 0, defaultLibs: [], testLibs: [], reason: "early exit" }]))
+    .toBeUndefined();
+  expect(await gapFor([])).toContain("没有记录 Program");
+  expect(await gapFor([
+    { id: oneShot.id, pass: "non-incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] },
+    { id: oneShot.id, pass: "incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] },
+  ])).toContain("无法确定");
+});

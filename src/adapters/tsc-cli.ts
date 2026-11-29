@@ -17,6 +17,7 @@ import { parseExtendedDiagnostics } from "../perf.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
 import type { ProjectInput } from "../project-input.ts";
 import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { parseProjectPrettyDiagnostics } from "./pretty-diagnostics.ts";
 import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 export interface ParsedTscOutput {
@@ -69,11 +70,18 @@ export function tscProjectParse(root: string, cwd: string, stdout: string, stder
   if (exitCode < 0 || exitCode > 2) {
     return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: text.slice(0, 200) };
   }
+  if (looksLikePrettyDiagnostics(text)) {
+    const pretty = parseProjectPrettyDiagnostics(root, cwd, text);
+    if (pretty.status !== "ok") {
+      return { status: "skip", diagnostics: [], reason: `实现输出为 pretty 诊断但无法严格解析：${pretty.reason}`, message: text.slice(0, 500) };
+    }
+    if (pretty.diagnostics.some(isConfigurationRejection)) {
+      return { status: "ok", diagnostics: pretty.diagnostics, disposition: "configuration-rejected", fullText: pretty.rendered };
+    }
+    return { status: "ok", diagnostics: pretty.diagnostics, fullText: pretty.rendered, checkMs: parseExtendedDiagnostics(text)?.checkMs };
+  }
   const summary = projectCliErrorSummary(text, "tsc");
   const parsedRoot = parsePlainDiagnostics(root, cwd, summary.text, { preserveProject: true });
-  if (parsedRoot.headerLines === 0 && parsedRoot.diagnostics.length === 0 && looksLikePrettyDiagnostics(text)) {
-    return { status: "skip", diagnostics: [], reason: "实现输出为 pretty 诊断（暂不支持可靠解析）", message: text.slice(0, 500) };
-  }
   // Positionless TS diagnostics are valid comparison evidence. Keep the
   // original ordered mix of positioned and positionless diagnostics.
   const diagnostics = parsedRoot.projectDiagnostics ?? parsedRoot.diagnostics;

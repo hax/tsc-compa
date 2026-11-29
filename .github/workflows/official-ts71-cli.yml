@@ -1,0 +1,82 @@
+# Replay and audit the fixed TS 7.1 official CLI inventory independently of Program.
+name: official-ts71-cli
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/official-ts71-cli.yml'
+      - 'scripts/official-cli-*.ts'
+      - 'scripts/fixtures/official-cli-*'
+      - 'src/official-cli-*.ts'
+      - 'src/project-*.ts'
+      - 'src/adapters/**'
+      - 'bun.lock'
+      - 'package.json'
+
+permissions:
+  contents: read
+
+jobs:
+  real-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out pinned TypeScript CLI runner
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: tsc
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Enumerate and execute supported genuine CLI calls
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-inventory.ts generate reference/corpus official-cli/inventory.json
+          bun scripts/official-cli-suite.ts official-cli/inventory.json \
+            tsc-cli:node_modules/typescript-7-1/bin/tsc official-cli/report
+      - name: Summarize the official CLI scope and calibration
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo '## Official TS7 CLI — coverage incomplete'
+            echo
+            if [[ -s official-cli/inventory.json ]]; then
+              jq -r '.records | "\(length) distinct invocations; \(map(.baselineId) | unique | length) baseline IDs."' official-cli/inventory.json
+            else
+              echo 'The official invocation inventory was not produced.'
+            fi
+            if [[ -s official-cli/report/metrics.json ]]; then
+              echo '```json'
+              jq '{coverage: .meta.coverage, compatibility: .comparison.compatibility}' official-cli/report/metrics.json
+              echo '```'
+            else
+              echo 'No execution report was produced. This run has no verified comparison results.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Require matching CLI diagnostics in the comparable calibration subset
+        run: |
+          jq -e '.meta.coverage.compared > 0 and .meta.coverage.compared == .comparison.compatibility.pass' \
+            official-cli/report/metrics.json
+      - name: Upload real CLI inventory and per-case report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-real-cli-ts71
+          path: official-cli/
+          if-no-files-found: warn
+          retention-days: 30

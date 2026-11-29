@@ -7,6 +7,7 @@ export type CaseCoverage = { restored: boolean; executed: boolean } & (
 );
 
 export interface CoverageSummary {
+  enumeratedCategories?: readonly { name: string; instances: number }[];
   /** null until the configured IDs are reconciled against the official runner. */
   official: number | null;
   records: number;
