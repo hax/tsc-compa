@@ -250,6 +250,7 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
     const pass = (snapshotId: number, options: Record<string, unknown>) => ({ id: "/dev/null/synthetic/1", snapshotId,
       cwd: delivery.cwd, roots: delivery.roots, requestedOptionsSha256: programReceiptHash(options), observedOptionsSha256: programReceiptHash(options),
       observedRootHashes: { "/.src/a.ts": hash(source) },
+      loadedOwnedFiles: ["/.src/a.ts"], observedOwnedFileHashes: { "/.src/a.ts": hash(source) },
     });
     const actualDelivery = { vfsSha256: programReceiptHash({ files: delivery.files, symlinks: delivery.symlinks }),
       pre: pass(1, delivery.preOptions), post: pass(2, delivery.postOptions) };
