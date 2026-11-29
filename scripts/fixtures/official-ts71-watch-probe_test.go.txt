@@ -1,0 +1,154 @@
+package tsctests
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/microsoft/TypeScript/tsc/internal/testutil/fsbaselineutil"
+)
+
+type watchFileIdentity struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Sha256 string `json:"sha256"`
+}
+type watchPhase struct {
+	Index         int                         `json:"index"`
+	Caption       string                      `json:"caption"`
+	Args          []string                    `json:"args"`
+	Operation     string                      `json:"operation"`
+	ExitStatus    *int                        `json:"exitStatus"`
+	Changes       []fsbaselineutil.FileChange `json:"changes"`
+	Before        []watchFileIdentity         `json:"before"`
+	After         []watchFileIdentity         `json:"after"`
+	Output        string                      `json:"output"`
+	Registrations string                      `json:"registrations"`
+}
+type watchObservation struct {
+	ID             string            `json:"id"`
+	BaselinePath   string            `json:"baselinePath"`
+	BaselineSha256 string            `json:"baselineSha256"`
+	Cwd            string            `json:"cwd"`
+	CaseSensitive  bool              `json:"caseSensitive"`
+	Tty            bool              `json:"tty"`
+	Env            map[string]string `json:"env"`
+	WindowsRoot    string            `json:"windowsRoot"`
+	WatcherCreated bool              `json:"watcherCreated"`
+	Phases         []watchPhase      `json:"phases"`
+}
+
+var watchEvidenceMu sync.Mutex
+var watchEvidence = []watchObservation{}
+var watchContents = map[string]string{}
+
+func watchDigest(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
+
+func captureWatchTree(sys *TestSys) []watchFileIdentity {
+	entries := []watchFileIdentity{}
+	contents := map[string]string{}
+	links := []string{}
+	add := func(path, kind, data string) {
+		digest := watchDigest(data)
+		entries = append(entries, watchFileIdentity{path, kind, digest})
+		contents[digest] = data
+	}
+	for path, f := range sys.mapFs().Entries() {
+		if f.Mode&fs.ModeSymlink != 0 {
+			links = append(links, path)
+		} else if f.Mode.IsRegular() {
+			add(path, "file", string(f.Data))
+		}
+	}
+	// Read links after Entries releases its shared map lock.
+	for _, path := range links {
+		target, ok := sys.mapFs().GetTargetOfSymlink(path)
+		if !ok {
+			panic("could not observe watch symlink: " + path)
+		}
+		add(path, "symlink", target)
+	}
+	watchEvidenceMu.Lock()
+	for digest, data := range contents {
+		if _, exists := watchContents[digest]; !exists {
+			watchContents[digest] = base64.StdEncoding.EncodeToString([]byte(data))
+		}
+	}
+	watchEvidenceMu.Unlock()
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries
+}
+
+func beginWatchObservation(t *testing.T, test *tscInput, sys *TestSys, scenario string) *watchObservation {
+	folder := test.getBaselineSubFolder()
+	if !strings.HasSuffix(folder, "Watch") {
+		return nil
+	}
+	return &watchObservation{
+		ID: t.Name(), BaselinePath: folder + "/" + scenario + "/" + strings.ReplaceAll(test.subScenario, " ", "-") + ".js",
+		Cwd: sys.GetCurrentDirectory().AsString(), CaseSensitive: sys.FS().CaseSensitivity().IsCaseSensitive(),
+		Tty: sys.outputIsTTY, Env: sys.env, WindowsRoot: test.windowsStyleRoot, Phases: make([]watchPhase, 0, 1+len(test.edits)),
+	}
+}
+
+func (w *watchObservation) phaseStart(index int, caption, operation string, args []string, sys *TestSys, changes []fsbaselineutil.FileChange) {
+	if w == nil {
+		return
+	}
+	w.Phases = append(w.Phases, watchPhase{Index: index, Caption: caption, Operation: operation, Args: slices.Clone(args),
+		Changes: append([]fsbaselineutil.FileChange{}, changes...), Before: captureWatchTree(sys)})
+}
+
+func (w *watchObservation) commandCompleted(status int) {
+	if w != nil {
+		w.Phases[len(w.Phases)-1].ExitStatus = &status
+	}
+}
+
+func (w *watchObservation) phaseEnd(sys *TestSys, hasWatcher bool) {
+	if w == nil {
+		return
+	}
+	phase := &w.Phases[len(w.Phases)-1]
+	phase.After = captureWatchTree(sys)
+	phase.Output = sys.getOutput(false)
+	if hasWatcher && sys.mockWatchBackend.HasWatches() {
+		phase.Registrations = sys.mockWatchBackend.WatchState()
+	}
+}
+
+func (w *watchObservation) finish(baseline string) {
+	if w == nil {
+		return
+	}
+	w.BaselineSha256 = watchDigest(baseline)
+	watchEvidenceMu.Lock()
+	defer watchEvidenceMu.Unlock()
+	watchEvidence = append(watchEvidence, *w)
+}
+
+func writeWatchEvidence() {
+	name := os.Getenv("TSC_WATCH_EVIDENCE")
+	if name == "" {
+		return
+	}
+	sort.Slice(watchEvidence, func(i, j int) bool { return watchEvidence[i].ID < watchEvidence[j].ID })
+	data, err := json.Marshal(struct {
+		Observations []watchObservation `json:"observations"`
+		Contents     map[string]string  `json:"contents"`
+	}{watchEvidence, watchContents})
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(name, data, 0o600); err != nil {
+		panic(err)
+	}
+}

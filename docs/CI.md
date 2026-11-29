@@ -16,6 +16,17 @@
 - [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 按固定 Go 官方运行器取得各配置的 JS／声明输出模式，单独运行输出基线。工件为 `official-ts71-transpile`，不执行候选。
 - `public-evaluation` 评估选定候选和已登记测试集；报告不代表整个官方范围。官方覆盖情况见[实现状态](STATUS.md#官方测试覆盖不完整)。
 
+### 本地核对 TS 7.1 watch／build-watch 官方参考
+
+在干净的固定 TypeScript checkout 中，用 Go 1.27.4 运行探针。先用 `scripts/official-cli-inventory.ts` 准备逐调用清单，再运行：
+
+```sh
+bun scripts/official-ts71-watch.ts /path/to/pinned-TypeScript \
+  /path/to/official-cli-inventory.json .cache/official-ts71-watch.json
+```
+
+探针在官方 runner 正常执行时记录初始命令和后续 watch 周期，不把编辑后的周期当作新命令。文件快照保存精确内容和链接目标，不记录修改时间或写入标记；输出是官方基线规范化文本，注册记录是模拟宿主的活动目录摘要。报告以固定清单中的 107 个 `tscInput.run` watch／build-watch ID 为分母（不含走其他入口的 Watch 单测），并校验完整官方基线。可附加 Go `-run` 过滤表达式试跑；报告仍保留全分母并列出未观察项。过滤未命中或观测结果与清单、基线不一致时命令失败。此命令不会触发 Actions，也不代表候选已执行或可比较。
+
 ### 公开官方覆盖证据
 
 从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program 和真实 CLI 校准。CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
