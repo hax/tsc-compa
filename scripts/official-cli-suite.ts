@@ -317,6 +317,7 @@ function comparabilityGap(receipts: readonly CliProgramReceipt[], fixture?: Fixt
     return `官方运行器为该调用记录了 ${receipts.length} 个 Program receipt，无法确定哪一次 Program 产生了捕获输出`;
   }
   const [receipt] = receipts;
+  if (receipt!.pass === "unobserved" || receipt!.pass === "build") return "该记录没有单次类型检查的 Program 观察";
   if (receipt!.pass === "incremental") {
     return "官方参考来自 incremental Program；真实 CLI 的一次性调用没有相同 build-info 会话，不能按同一输入比较";
   }
