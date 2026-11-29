@@ -23,12 +23,13 @@ bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibra
 
 `official-project-coverage` 在 GitHub Actions 先通过固定官方运行器生成清单，再分片执行并逐案核对。
 普通 PR 只跑校准；同仓库 PR 加 `official-project-ci` 标签可跑全部计划分片。该工作流将清单、逐案结果和汇总
-保存为 Actions 工件。当前清单只核对 TS 7.1.0-beta 的 `compiler` 和 `conformance` 两类；项目构建和真实 CLI
-等类别仍未纳入。即使分片和 ID 全部齐全，摘要也会单列未比较的实例，不能据此认定已覆盖全部官方测试。
+保存为 Actions 工件。`compiler` 和 `conformance` 的参考结果来自官方 Program，不用 CLI 输出代替。
+即使这两类的分片和 ID 全部齐全，也不能据此认定已覆盖所有官方测试。
 
 [`official-cli-inventory.ts`](../scripts/official-cli-inventory.ts) 是独立的真实命令行清单工具：
 它在同一固定版本的官方运行器中记录 check、build、watch 调用，不从文件名推断调用。清单中的
-`one-shot-check-candidate` 仅表示调用可继续尝试还原，**不表示已执行或已比较**；清单还未并入项目评测工作流。
+`one-shot-check-candidate` 仅表示调用可继续尝试还原，**不表示已执行或已比较**。`real-cli` 任务独立保存一份清单和报告；
+对能核实输入和零诊断结果的单次调用，按原参数运行。build、watch 和共用报告 ID 的多次调用仍单列为未覆盖。
 
 评测检出必须包含 `tsc/testdata/tests/lib`。固定官方运行器在直接入口文件内容出现 `/.lib/` 时，
 会把该目录整体挂到虚拟根 `/.lib`；项目输入不能表达绝对虚拟根，因此测试器只把可核实的
