@@ -113,12 +113,32 @@ function mountedProjectRoot(projectRoot) {
 }
 export function projectLocation(root, projectRoot) {
   const cwd = mountedProjectRoot(projectRoot);
-  const hostRoot = safePath(join(root, 'tests/cases/projects'), join(root, projectRoot));
-  return { hostRoot, cwd };
+  const projects = join(root, 'tests/cases/projects');
+  const host = join(root, projectRoot);
+  check(realpathSync(projects) === projects, `Project mount source is not the pinned directory: ${projects}`);
+  // An absent directory is valid: ProjectRunner explicitly creates its cwd
+  // inside the VFS. Check ancestors too; do not interpret ENOENT through a
+  // dangling link or a non-directory component as a virtual-only project.
+  let parent = projects;
+  for (const part of projectRoot.slice(projectPrefix.length).split('/').filter(Boolean)) {
+    const path = join(parent, part);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return { hostRoot: null, cwd };
+    safePath(projects, path);
+    check(statSync(path).isDirectory(), `Project path is not a directory: ${path}`);
+    parent = path;
+  }
+  return { hostRoot: host, cwd };
 }
 // The resolver exposes host links as their referent kind and assigns synthetic
 // mode bits. Keep host metadata separate from what the VFS actually returned.
 export function projectTree(root, hostRoot, cwd, vfs) {
+  if (hostRoot === null) {
+    const observed = vfs?.lstatSync(cwd);
+    check(!vfs || (observed?.isDirectory() && vfs.readdirSync(cwd).length === 0),
+      `Virtual-only project cwd is not an empty directory: ${cwd}`);
+    return [{ path: cwd, kind: 'directory', hostMode: null, hostLink: null, vfsMode: observed?.mode ?? 0o40755 }];
+  }
   const out = [];
   function visit(relative, parents) {
     const host = join(hostRoot, relative);

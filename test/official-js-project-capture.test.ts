@@ -26,6 +26,8 @@ test('project evidence reconciles all official IDs and rejects bad authority, pa
     symlinkSync('a.ts', join(root, projectRoot, 'link.ts'));
     const { hostRoot, cwd } = projectLocation(root, projectRoot);
     expect(projectLocation(root, `${projectRoot}/`).cwd).toBe(`${cwd}/`);
+    expect(hostRoot).not.toBeNull();
+    if (hostRoot === null) throw new Error("Expected fixture project directory");
     const tree = projectTree(root, hostRoot, cwd);
     expect(tree.find(entry => entry.path.endsWith('link.ts'))?.hostLink).toBe('a.ts');
     const authority = { root, packageVersion: 'fixture', commit: 'test commit', runnerSha256: 'test hash' };
@@ -109,22 +111,30 @@ for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3
   const override = process.env[`TSC_PROJECT_RUNNER_${version.replaceAll('.', '_')}`];
   const root = override ?? defaultRoot;
   const realTest = override || existsSync(join(root, 'built/local/run.js')) ? test : test.skip;
-  realTest(`captures and replays real ProjectRunner ${version} project and explicit inputs`, () => {
+  realTest(`captures and replays real ProjectRunner ${version} project, explicit and missing inputs`, () => {
     withScratch(scratch => {
       const evidence = join(scratch, 'evidence.json');
       const run = (mode: string, args: string[] = []) => execFileSync('node', [probe, mode, version, root, evidence, ...args],
         { encoding: 'utf8', timeout: 35_000, stdio: 'pipe' });
-      const selected = '(projectOptionTest|declareVariableCollision)\\.json';
+      const selected = '(projectOptionTest|declareVariableCollision|invalidRootFile)\\.json';
       const official = Number(pins[version][2]) * 2;
-      expect(run('capture', ['--grep', selected])).toContain(`4 complete, ${official - 4} unselected, 0 selected gaps`);
-      expect(run('verify')).toContain(`4 complete, ${official - 4} unselected, 0 selected gaps`);
+      expect(run('capture', ['--grep', selected])).toContain(`6 complete, ${official - 6} unselected, 0 selected gaps`);
+      expect(run('verify')).toContain(`6 complete, ${official - 6} unselected, 0 selected gaps`);
       const data = JSON.parse(readFileSync(evidence, 'utf8'));
       expect(data.records.length).toBe(official);
       expect(data.authority.runnerSha256).toBe(pins[version][1]);
       const complete = data.records.filter((row: any) => !row.gap);
-      expect(complete.map((row: any) => row.id).sort()).toEqual(['declareVariableCollision', 'projectOptionTest'].flatMap(source =>
+      expect(complete.map((row: any) => row.id).sort()).toEqual(['declareVariableCollision', 'invalidRootFile', 'projectOptionTest'].flatMap(source =>
         ['amd', 'commonjs'].map(module => `project/${source}.json#module=${module}`)));
       for (const { input, reference, id } of complete) {
+        if (id.includes('invalidRootFile')) {
+          expect(input.cwd).toBe('/.src/tests/cases/projects/InvalidRootFile');
+          expect(input.tree).toEqual([{ path: input.cwd, kind: 'directory', hostMode: null, hostLink: null, vfsMode: 0o40755 }]);
+          expect(input.invocation).toMatchObject({ operation: 'inputFiles', config: null, roots: ['a', 'a.t', 'a.ts'] });
+          expect(reference).toMatchObject({ diagnostics: version === '5.9.3' ? 3 : id.endsWith('commonjs') ? 4 : 5,
+            baselineCompared: true, result: 'passed' });
+          continue;
+        }
         const config = id.includes('projectOptionTest');
         expect(input.mount).toEqual({ source: join(realpathSync(root), 'tests'), target: '/.src/tests' });
         expect(input.cwd).toBe(`/.src/tests/cases/projects/${config ? 'projectOption' : 'declareVariableCollision'}`);
@@ -152,3 +162,20 @@ for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3
     });
   }, 75_000);
 }
+
+
+test('an absent host project root is distinct from a dangling link or an existing tree', () => {
+  withScratch(root => {
+    const projects = join(root, 'tests/cases/projects');
+    mkdirSync(projects, { recursive: true });
+    const location = projectLocation(root, 'tests/cases/projects/only-in-vfs');
+    expect(location.hostRoot).toBeNull();
+    expect(projectTree(root, location.hostRoot, location.cwd)).toEqual([
+      { path: location.cwd, kind: 'directory', hostMode: null, hostLink: null, vfsMode: 0o40755 },
+    ]);
+    symlinkSync('missing', join(projects, 'dangling'));
+    expect(() => projectLocation(root, 'tests/cases/projects/dangling/child')).toThrow();
+    writeFileSync(join(projects, 'afile'), '');
+    expect(() => projectLocation(root, 'tests/cases/projects/afile/child')).toThrow('not a directory');
+  });
+});
