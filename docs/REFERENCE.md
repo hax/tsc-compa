@@ -609,6 +609,8 @@ node scripts/fixtures/official-js-project-capture.mjs verify 5.9.3 \
 
 也可传入 `6.0.3` 和相应的固定检出。`capture` 要求输出路径不存在；`verify` 会校验
 提交、包版本、runner 哈希、用例 ID 和文件证据，并按记录的筛选条件重跑官方诊断测试。
+检出的 `tests`、`built` 和 `package.json` 必须没有修改或未跟踪文件；否则固定提交和 runner
+哈希不能证明实际读取的用例与基线仍是该提交的内容，探针会直接失败。
 
 - `input` 保存用例 JSON 原始字节、ProjectRunner 读取的主 `tsconfig.json` 原始字节、
   编译时的工作目录、挂载和 Program 的有序入口。`harnessCompilerOptions` 是 ProjectRunner

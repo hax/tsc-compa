@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bytesOf, expectedIds, pins, projectLocation, projectTree, registration, testsMount, verifyCapture } from '../scripts/official-js-project-capture-schema.mjs';
+import { assertCleanWorkingTree, bytesOf, expectedIds, pins, projectLocation, projectTree, registration, testsMount, verifyCapture } from '../scripts/official-js-project-capture-schema.mjs';
 
 const withScratch = (run: (root: string) => void) => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'project-capture-test-')));
@@ -69,6 +69,22 @@ test('project evidence reconciles all official IDs and rejects bad authority, pa
     expect(() => verifyCapture(data, context)).toThrow('Escaping path');
   });
 });
+
+test('pinned input and reference trees must be clean, so a modified checkout cannot authenticate itself', () => {
+  withScratch(root => {
+    mkdirSync(join(root, 'tests/cases'), { recursive: true });
+    writeFileSync(join(root, 'tests/cases/a.ts'), 'export {};\n');
+    execFileSync('git', ['-C', root, 'init', '-q']);
+    execFileSync('git', ['-C', root, 'add', 'tests']);
+    execFileSync('git', ['-C', root, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture']);
+    expect(() => assertCleanWorkingTree(root)).not.toThrow();
+    writeFileSync(join(root, 'tests/cases/a.ts'), 'export const changed = 1;\n');
+    expect(() => assertCleanWorkingTree(root)).toThrow('modified or untracked');
+    writeFileSync(join(root, 'tests/cases/a.ts'), 'export {};\n');
+    writeFileSync(join(root, 'tests/cases/extra.ts'), 'export {};\n');
+    expect(() => assertCleanWorkingTree(root)).toThrow('extra.ts');
+  });
+}, 20_000);
 
 const probe = fileURLToPath(new URL('../scripts/fixtures/official-js-project-capture.mjs', import.meta.url));
 for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3-git'], ['6.0.3', '/private/tmp/ts-js-runner-source']] as const) {

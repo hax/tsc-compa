@@ -36,6 +36,16 @@ export function caseBytes(root, source) {
   check(source.startsWith('project/') && posix.normalize(source) === source && !source.includes('\\'), `Unsafe case path: ${source}`);
   return readFileSync(safePath(join(root, 'tests/cases/project'), join(root, sourcePrefix, source)));
 }
+/**
+ * The pinned commit only authenticates a clean checkout. A modified or extra
+ * case, config, library, or baseline would otherwise be captured and replayed
+ * against itself while still carrying the pinned commit and bundle hash.
+ */
+export function assertCleanWorkingTree(root) {
+  const dirty = execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=all', '--',
+    'tests', 'built', 'package.json'], { encoding: 'utf8' });
+  check(dirty.trim().length === 0, `Pinned runner checkout has modified or untracked input/reference files: ${dirty.split('\n').slice(0, 10).join('; ')}`);
+}
 export function authorityOf(root, version) {
   const pin = pins[version];
   check(Object.hasOwn(pins, version) && pin, `Unsupported runner: ${version}`);
@@ -43,6 +53,7 @@ export function authorityOf(root, version) {
   const packageVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   const runnerSha256 = hash(readFileSync(join(root, 'built/local/run.js')));
   check(packageVersion === version && commit === pin[0] && runnerSha256 === pin[1], 'Unexpected runner commit, package version or bundle hash');
+  assertCleanWorkingTree(root);
   return { root, packageVersion, commit, runnerSha256 };
 }
 export function expectedIds(root, count) {
