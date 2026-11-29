@@ -11,6 +11,7 @@ import {
   type ApiParsedCommandLine,
   type ApiProgramLike,
 } from "../src/adapters/ts7-api.ts";
+import { createAdapter } from "../src/adapters/index.ts";
 import type { CaseFile, CaseInput } from "../src/types.ts";
 
 const input = (files: CaseFile[], args: string[] = ["--noEmit"]): CaseInput => ({
@@ -812,3 +813,20 @@ test("real TS7 legacy entry preserves stable SDK library related identity", asyn
     expect(result.diagnostics.find((d) => d.code === 2717)!.related![0]!.file).toBe("sdk-lib/lib.es5.d.ts");
   } finally { await adapter.close(); }
 }, 30_000);
+
+
+describe("official Program adapter opt-in", () => {
+  test("legacy ts7-api factory keeps its cwd and does not claim Program input", async () => {
+    const adapter = await createAdapter("ts7-api");
+    try {
+      expect(adapter.supportsProgramInput).toBe(false);
+    } finally { await adapter.close?.(); }
+  });
+
+  test("only the Program-enabled ts7-api factory claims synthetic Programs", async () => {
+    const adapter = await createAdapter("ts7-api", { officialProgram: true });
+    try {
+      expect(adapter.supportsProgramInput).toBe(true);
+    } finally { await adapter.close?.(); }
+  });
+});

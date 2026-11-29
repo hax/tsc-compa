@@ -117,6 +117,9 @@ export async function createTsrsAsyncAdapter(options: Pick<Ts7ApiAdapterOptions,
     name: "tsrs-async",
     kind: "api",
     supportsOptions: true,
+    // The actual TSRS factory has no matching Program cwd/root, so synthetic
+    // official Programs stay invocation-uncovered until that is wired.
+    supportsProgramInput: false,
     toolIdentity: { ...backend, sdk },
     init: () => perCase.init(),
     check: (input) => perCase.check(input),

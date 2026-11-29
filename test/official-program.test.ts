@@ -12,7 +12,7 @@ import {
   type OfficialProgramDiagnosticSource,
   type OfficialPostProgramDiagnosticSource,
 } from "../src/official-program.ts";
-import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCliInput, officialCompilerProgramInput, officialRunnerBoundary } from "../src/official-runner-boundary.ts";
+import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCliInput, officialCompilerProgramInput, officialRunnerBoundary, effectiveProgramSettings, officialSettingsCrossCheck } from "../src/official-runner-boundary.ts";
 import { sha256 } from "../src/provenance.ts";
 
 const SOURCE = [
@@ -98,6 +98,21 @@ test("official suppression-only configurations recover through direct-program", 
   } finally { cleanup(); }
 });
 
+test("inventory settings win; source directives only cross-check", () => {
+  const overlay = [
+    { rawName: "strict", name: "strict", value: "true" },
+    { rawName: "target", name: "target", value: "es2015" },
+  ];
+  const effective = effectiveProgramSettings({ target: "es2020" }, overlay);
+  expect([...effective.entries()]).toEqual([["target", "es2020"]]);
+  expect(officialSettingsCrossCheck({ target: "es2020" }, overlay)).toEqual([
+    "strict: inventory missing source=true",
+    "target: inventory=es2020 source=es2015",
+  ]);
+  const empty = effectiveProgramSettings({}, overlay);
+  expect([...empty.entries()]).toEqual([]);
+});
+
 test("direct-program refuses project invocation and argv instead of pretending equivalence", () => {
   const base = { files: [{ path: "0.js", text: "export {};" }], cwd: "." };
   expect(officialProgramProject({ ...base, invocation: { kind: "project", configPath: "tsconfig.json" } }, settings))
@@ -107,6 +122,22 @@ test("direct-program refuses project invocation and argv instead of pretending e
   expect(officialProgramRequired({ target: "es2015" })).toBe(false);
   expect(officialProgramRequired(settings)).toBe(true);
   expect(OFFICIAL_PROGRAM_INVOCATION_GAP).toContain("不能用真实 CLI 诊断代替");
+});
+
+test("empty inventory settings stay empty instead of promoting source directives", async () => {
+  const text = "// @target: es2015\n\n// @filename: a.ts\nconst x: number = \"\";\n";
+  const { checkout, cleanup } = checkoutWith("compiler/simpleTestSingleFile.ts", text);
+  try {
+    const sourceEntry = entry("compiler/simpleTestSingleFile.ts", text, "compiler");
+    sourceEntry.configuration = { ...sourceEntry.configuration!, settings: {} };
+    const planned = officialProjectCase(checkout, sourceEntry);
+    const restored = await planned.restore();
+    expect(restored.status).toBe("ok");
+    if (restored.status !== "ok") return;
+    expect(restored.input.program?.compilerOptions).toEqual({
+      newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true,
+    });
+  } finally { cleanup(); }
 });
 
 test("pre and post are separate programs; emit precedes post; equal counts choose post", async () => {

@@ -69,12 +69,18 @@ describe("official runner compiler conditions", () => {
     })).toEqual({
       newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: false,
       target: 2, module: 1, moduleresolution: 2, allowJs: true,
-      strict: true, strictNullChecks: false, suppressOutputPathCheck: true, lib: ["es5", "dom"],
+      strict: true, strictNullChecks: false, suppressOutputPathCheck: true,
+      lib: ["lib.es5.d.ts", "lib.dom.d.ts"],
     });
     expect(officialProgramCompilerOptions({ target: "esnext", module: "preserve", moduleresolution: "bundler", jsx: "react-jsx" }))
       .toEqual({
         newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true,
         target: 99, module: 200, moduleresolution: 100, jsx: 4,
+      });
+    expect(officialProgramCompilerOptions({ target: "es2015", customconditions: "webpack,browser", modulesuffixes: ".native," }))
+      .toEqual({
+        newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true, target: 2,
+        customConditions: ["webpack", "browser"], moduleSuffixes: [".native"],
       });
   });
 

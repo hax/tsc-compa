@@ -44,6 +44,8 @@ export interface ProjectProgramOptions {
   compilerOptions: Readonly<Record<string, unknown>>;
   /** Clone used for the independent pre-emit Program; traceResolution=false. */
   preCompilerOptions: Readonly<Record<string, unknown>>;
+  /** HarnessOptions.CaptureSuggestions. */
+  captureSuggestions?: boolean;
   diagnosticPolicy: "official-program";
   /** pre and post must be separate createProgram instances. */
   programPasses: "independent-pre-post";

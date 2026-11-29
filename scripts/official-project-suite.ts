@@ -110,7 +110,7 @@ async function main(args: string[]) {
   if (index > total || total > all.length || total > 64) throw new Error(`Invalid shard: ${shard}`);
   const cases = all.filter((_, i) => i % total === index - 1)
     .map((entry) => officialProjectCase(resolve(checkout), entry, { requireRunnerInput: true }));
-  const adapter = await createAdapter(adapterName);
+  const adapter = await createAdapter(adapterName, { officialProgram: true });
   const reference = { path: `official-runner:${inventory.authority.runnerCommit}`, version: inventory.authority.typescriptVersion, sha256: sha256(raw) };
   const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
   const corpus = `microsoft/TypeScript@${inventory.authority.runnerCommit}`;

@@ -36,6 +36,7 @@ function fakeProgram(groups: {
     async getSyntacticDiagnostics() { return groups.syntactic ?? []; },
     async getSemanticDiagnostics() { return groups.semantic ?? []; },
     async getDeclarationDiagnostics() { return []; },
+    async emitToString() { return { emitSkipped: false, diagnostics: [], outputFiles: new Map() }; },
     async dispose() {},
   };
 }
@@ -45,6 +46,24 @@ interface SnapshotCall {
   openProjects?: readonly string[];
   createPrograms?: readonly { rootFiles: readonly string[] | null; compilerOptions: Record<string, unknown> }[];
   ensurePrograms?: boolean;
+}
+
+/** Ordered one-Program snapshots preserve the official post-after-pre creation boundary. */
+function fakeProgramSnapshots(programs: readonly ApiProgramLike[], calls: SnapshotCall[] = []) {
+  let next = 0;
+  const api = Object.assign(fakeApi().api, {
+    async createSnapshot(call: SnapshotCall) {
+      calls.push(call);
+      const program = programs[next++];
+      if (program === undefined) throw new Error("unexpected createSnapshot");
+      return {
+        operation: { createdPrograms: [program] },
+        getProjects() { return []; },
+        async dispose() {},
+      } satisfies ProjectApiSnapshotLike;
+    },
+  });
+  return { api, calls };
 }
 
 function fakeApi(handler: (call: SnapshotCall) => { errors?: readonly ApiDiagnosticResponse[]; groups?: Parameters<typeof fakeProgram>[0]; configFileName?: string; currentDirectory?: string } = () => ({})) {
@@ -63,7 +82,9 @@ function fakeApi(handler: (call: SnapshotCall) => { errors?: readonly ApiDiagnos
         parsedCommandLine: { fileNames: [], errors: value.errors ?? [] },
         program: fakeProgram(value.groups ?? {}),
       };
+      const createdPrograms = call.createPrograms?.map(() => fakeProgram(value.groups ?? {}));
       const snapshot: ProjectApiSnapshotLike = {
+        operation: createdPrograms === undefined ? undefined : { createdPrograms },
         getProjects() { return [project]; },
         getConfiguredProject(fileName) { return project.configFileName === fileName ? project : undefined; },
         async dispose() {},
@@ -275,6 +296,239 @@ describe("ProjectAsyncAdapter (real TS7 async API)", () => {
       });
       expect(outcome.fullText).toBe("src/a.ts(1,7): error TS2322: Type 'number' is not assignable to type 'string'.");
       expect(outcome.fullText).not.toContain(cwd);
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+
+  test("official Program input creates exactly two createdPrograms and uses pre/post options", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-fake-"));
+    const fake = fakeProgramSnapshots([fakeProgram({ semantic: [] }), fakeProgram({ semantic: [] })]);
+    const adapter = new ProjectAsyncAdapter({ api: fake.api, programRoot: cwd });
+    const input: ProjectInput = {
+      files: [{ path: "src/a.ts", text: "const x: string = 1;\n" }],
+      cwd: "src",
+      invocation: { kind: "files", files: ["src/a.ts"], args: [] },
+      program: {
+        diagnosticPolicy: "official-program",
+        programPasses: "independent-pre-post",
+        emitOn: "post-emit",
+        compilerOptions: { target: 2, outDir: "post-out" },
+        preCompilerOptions: { target: 2, outDir: "pre-out", traceResolution: false },
+      },
+    };
+    try {
+      const outcome = await adapter.checkProject("program", input);
+      expect(outcome).toMatchObject({ status: "ok", executed: true });
+      expect(fake.calls).toHaveLength(2);
+      expect(fake.calls[0]!.createPrograms).toHaveLength(1);
+      expect(fake.calls[1]!.createPrograms).toHaveLength(1);
+      expect(fake.calls[0]!.createPrograms?.[0]?.compilerOptions).toMatchObject({ traceResolution: false });
+      expect(String(fake.calls[0]!.createPrograms?.[0]?.compilerOptions.outDir)).toEndWith("/src/pre-out");
+      expect(String(fake.calls[1]!.createPrograms?.[0]?.compilerOptions.outDir)).toEndWith("/src/post-out");
+      expect(fake.calls[1]!.createPrograms?.[0]?.compilerOptions).not.toHaveProperty("traceResolution", false);
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("official Program creates post only after the pre pass diagnostics", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-sequential-"));
+    const log: string[] = [];
+    const pre = fakeProgram({ semantic: [] });
+    const post = fakeProgram({ semantic: [] });
+    pre.getSemanticDiagnostics = async () => { log.push("pre:semantic"); return []; };
+    post.getSemanticDiagnostics = async () => { log.push("post:semantic"); return []; };
+    post.emitToString = async () => { log.push("post:emit"); return {}; };
+    let next = 0;
+    const api = Object.assign(fakeApi().api, {
+      async createSnapshot() {
+        const pass = next++ === 0 ? "pre" : "post";
+        log.push(`create:${pass}`);
+        return {
+          operation: { createdPrograms: [pass === "pre" ? pre : post] },
+          getProjects() { return []; },
+          async dispose() {},
+        } satisfies ProjectApiSnapshotLike;
+      },
+    });
+    const adapter = new ProjectAsyncAdapter({ api, programRoot: cwd });
+    try {
+      const outcome = await adapter.checkProject("sequential", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false },
+        },
+      });
+      expect(outcome.status).toBe("ok");
+      expect(log.indexOf("pre:semantic")).toBeGreaterThan(log.indexOf("create:pre"));
+      expect(log.indexOf("create:post")).toBeGreaterThan(log.indexOf("pre:semantic"));
+      expect(log.indexOf("post:emit")).toBeGreaterThan(log.indexOf("create:post"));
+      expect(log.indexOf("post:semantic")).toBeGreaterThan(log.indexOf("post:emit"));
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("official Program reports pre/post count mismatch as unresolved skip, not compared", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-count-"));
+    const pre = fakeProgram({ semantic: [diagnostic({ code: 2322 }), diagnostic({ code: 2345 })] });
+    const post = {
+      ...fakeProgram({ semantic: [diagnostic({ code: 2322 })] }),
+      async emitToString() { return { emitSkipped: false, diagnostics: [], outputFiles: new Map() }; },
+    };
+    const fake = fakeProgramSnapshots([pre, post]);
+    const adapter = new ProjectAsyncAdapter({ api: fake.api, programRoot: cwd });
+    try {
+      const outcome = await adapter.checkProject("count", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false },
+        },
+      });
+      expect(outcome).toMatchObject({ status: "skip", executed: true });
+      expect(outcome.skipReason).toContain("数量不同");
+      expect(outcome.message).toContain("pre=2");
+      expect(outcome.message).toContain("post=1");
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("official Program rejects a snapshot without exactly one createdProgram", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-shared-"));
+    const fake = Object.assign(fakeApi().api, {
+      async createSnapshot() {
+        return {
+          operation: { createdPrograms: [] },
+          getProjects() { return []; },
+          async dispose() {},
+        } satisfies ProjectApiSnapshotLike;
+      },
+    });
+    const adapter = new ProjectAsyncAdapter({ api: fake, programRoot: cwd });
+    const base = {
+      files: [{ path: "a.ts", text: "export {};" }],
+      cwd: ".",
+      invocation: { kind: "files" as const, files: ["a.ts"], args: [] },
+      program: {
+        diagnosticPolicy: "official-program" as const,
+        programPasses: "independent-pre-post" as const,
+        emitOn: "post-emit" as const,
+        compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false },
+      },
+    };
+    try {
+      const short = await adapter.checkProject("short", base);
+      expect(short).toMatchObject({ status: "skip" });
+      expect(short.skipReason).toContain("createdProgram");
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("official Program rejects the same returned Program for both passes", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-same-"));
+    const shared = fakeProgram({ semantic: [] });
+    const fake = fakeProgramSnapshots([shared, shared]);
+    const adapter = new ProjectAsyncAdapter({ api: fake.api, programRoot: cwd });
+    try {
+      const outcome = await adapter.checkProject("same", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false },
+        },
+      });
+      expect(outcome).toMatchObject({ status: "skip", executed: true });
+      expect(outcome.skipReason).toContain("两个独立 Program");
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("official Program deadline cancels the shared queue path", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-deadline-"));
+    const fake = fakeApi();
+    fake.api.createSnapshot = async () => await new Promise<ProjectApiSnapshotLike>(() => {});
+    const adapter = new ProjectAsyncAdapter({ api: fake.api, programRoot: cwd, timeoutMs: 20 });
+    try {
+      const outcome = await adapter.checkProject("deadline", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false },
+        },
+      });
+      expect(outcome).toMatchObject({ status: "timeout", executed: true });
+      expect(outcome.skipReason).toContain("超时");
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("real TS7 official Program two-pass matches the pinned missingArgument1 baseline", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-real-"));
+    const fs = await import("node:fs");
+    const adapter = new ProjectAsyncAdapter({ apiCwd: join(cwd, ".src"), programRoot: cwd });
+    try {
+      const text = fs.readFileSync("/tmp/ts-pinned/tsc/testdata/tests/cases/compiler/missingArgument1.ts", "utf8");
+      const input: ProjectInput = {
+        files: [{ path: ".src/a.ts", text }], cwd: ".src",
+        invocation: { kind: "files", files: [".src/a.ts"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true, target: 2 },
+          preCompilerOptions: { newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true, target: 2, traceResolution: false },
+        },
+      };
+      const outcome = await adapter.checkProject("official/missingArgument1", input);
+      expect(outcome.status).toBe("ok");
+      expect(outcome.diagnostics.map(({ code }) => code)).toEqual([2304, 2304, 1135, 2304]);
+      expect(outcome.diagnostics.map(({ line, col }) => [line, col])).toEqual([[1, 0], [1, 4], [1, 6], [1, 7]]);
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("real TS7 official Program two-pass matches the pinned interfaceNaming1 baseline", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-real-"));
+    const fs = await import("node:fs");
+    const adapter = new ProjectAsyncAdapter({ apiCwd: join(cwd, ".src"), programRoot: cwd });
+    try {
+      const text = fs.readFileSync("/tmp/ts-pinned/tsc/testdata/tests/cases/compiler/interfaceNaming1.ts", "utf8");
+      const input: ProjectInput = {
+        files: [{ path: ".src/a.ts", text }], cwd: ".src",
+        invocation: { kind: "files", files: [".src/a.ts"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true, target: 2 },
+          preCompilerOptions: { newLine: 1, skipDefaultLibCheck: true, noErrorTruncation: true, target: 2, traceResolution: false },
+        },
+      };
+      const outcome = await adapter.checkProject("official/interfaceNaming1", input);
+      expect(outcome.status).toBe("ok");
+      // Go's CompareDiagnostics sorts by path, then raw pos/end; the baseline
+      // prints that sorted order even though the source directive line shifts
+      // all positions by +1.
+      expect(outcome.diagnostics.map(({ code }) => code)).toEqual([2693, 1438, 2693, 2363]);
+      expect(outcome.diagnostics.map(({ line, col }) => [line, col])).toEqual([[1, 0], [1, 10], [3, 0], [3, 12]]);
+      expect(outcome.fullText).toContain("a.ts(2,1): error TS2693");
     } finally {
       await adapter.close();
       rmSync(cwd, { recursive: true, force: true });

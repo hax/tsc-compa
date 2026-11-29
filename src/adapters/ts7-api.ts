@@ -61,6 +61,9 @@ export interface ApiProgramLike {
   getSemanticDiagnostics(): Promise<readonly ApiDiagnosticResponse[]>;
   /** Pinned TS7 async API: declaration-emit diagnostics for the current program. */
   getDeclarationDiagnostics(): Promise<readonly ApiDiagnosticResponse[]>;
+  getSuggestionDiagnostics?(): Promise<readonly ApiDiagnosticResponse[]>;
+  /** Emit the program state the post-emit diagnostic pass must observe. */
+  emitToString?(): Promise<unknown>;
   getConfigFileParsingDiagnostics?(): Promise<readonly ApiDiagnosticResponse[]>;
   dispose(): Promise<void> | void;
 }
@@ -105,6 +108,14 @@ export interface Ts7ApiAdapterOptions {
   formatter?: ApiDiagnosticFormatter;
   /** Candidate-owned VFS construction, shared by the project entry. */
   projectExecution?: ProjectExecutionOptions;
+  /** Exact API session case sensitivity; must match the official runner input. */
+  useCaseSensitiveFileNames?: boolean;
+  /**
+   * Fixed virtual root used by official synthetic Programs. When present the
+   * API session cwd is `programRoot/.src`, matching the dominant official
+   * compiler runner cwd.
+   */
+  programRoot?: string;
 }
 
 interface NormalizedDiagnostic extends ApiDiagnosticResponse {
@@ -341,6 +352,12 @@ export class Ts7ApiAdapter implements Adapter {
   readonly name: string;
   readonly kind = "api" as const;
   readonly supportsOptions = true;
+  /**
+   * Only an explicitly Program-configured session (fixed root and matching
+   * cwd) can execute official synthetic Programs. Ordinary TS7/TSRS sessions
+   * retain their historical cwd and are invocation-uncovered for that input.
+   */
+  readonly supportsProgramInput: boolean;
   private readonly moduleName: string;
   private readonly cwd: string;
   private readonly tsserverPath?: string;
@@ -358,6 +375,9 @@ export class Ts7ApiAdapter implements Adapter {
   private ownedApi = false;
   private projectAdapter: ProjectAsyncAdapter | null = null;
   private readonly projectExecution: ProjectExecutionOptions;
+  private readonly useCaseSensitiveFileNames?: boolean;
+  private readonly programRoot?: string;
+  private readonly programCwd?: string;
   private projectSessionUnavailable = false;
   private libraryPromise: Promise<readonly string[]> | null = null;
 
@@ -373,6 +393,11 @@ export class Ts7ApiAdapter implements Adapter {
     this.apiFactory = options.apiFactory;
     this.formatter = options.formatter;
     this.projectExecution = { ...options.projectExecution };
+    this.useCaseSensitiveFileNames = options.useCaseSensitiveFileNames;
+    this.programRoot = options.programRoot;
+    this.programCwd = options.programRoot === undefined ? undefined : join(options.programRoot, ".src");
+    this.supportsProgramInput = this.programRoot !== undefined && this.programCwd !== undefined;
+    if (this.programCwd !== undefined) this.cwd = this.programCwd;
   }
 
   async init(): Promise<void> {
@@ -402,7 +427,9 @@ export class Ts7ApiAdapter implements Adapter {
           return this.api;
         }
         const module = (await import(this.moduleName)) as {
-          API?: new (options: { cwd: string; tsserverPath?: string }) => ApiClientLike;
+          API?: new (options: {
+            cwd: string; tsserverPath?: string; useCaseSensitiveFileNames?: boolean;
+          }) => ApiClientLike;
           formatDiagnostics?: ApiDiagnosticFormatter;
         };
         if (typeof module.API !== "function") {
@@ -415,6 +442,7 @@ export class Ts7ApiAdapter implements Adapter {
         this.api = new module.API({
           cwd: this.cwd,
           ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
+          ...(this.useCaseSensitiveFileNames === undefined ? {} : { useCaseSensitiveFileNames: this.useCaseSensitiveFileNames }),
         });
         this.ownedApi = true;
         if (this.closed) { await this.retireProjectApi(this.api); throw new Error("TS7 API 适配器已关闭"); }
@@ -453,6 +481,7 @@ export class Ts7ApiAdapter implements Adapter {
         },
         recreateOnTimeout: this.injectedApi === undefined || this.apiFactory !== undefined,
         retireApi: (api) => this.retireProjectApi(api),
+        ...(this.programRoot === undefined ? {} : { programRoot: this.programRoot, programCwd: this.programCwd! }),
         ...this.projectExecution,
         // The shared adapter owns and closes the API session.
         manageApi: false,

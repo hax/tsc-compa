@@ -10,6 +10,7 @@
 
 import type { ProjectInput } from "./project-input.ts";
 import { officialProgramProject, type OfficialProgramRestoration } from "./official-program.ts";
+import type { OfficialOverlayOption } from "./case-model.ts";
 
 export type OfficialRunnerBoundary = "compiler-program" | "real-cli";
 
@@ -33,6 +34,7 @@ export const OFFICIAL_PROGRAM_INVOCATION_GAP =
 export function officialCompilerProgramInput(
   restored: ProjectInput,
   settings: Readonly<Record<string, string>> | ReadonlyMap<string, string>,
+  sourceOverlay: readonly OfficialOverlayOption[] = [],
 ): OfficialProgramRestoration {
   if (restored.invocation.kind !== "files") {
     return { status: "unsupported", input: null,
@@ -41,7 +43,40 @@ export function officialCompilerProgramInput(
   return officialProgramProject({
     ...restored,
     invocation: { ...restored.invocation, args: [] },
-  }, settings);
+  }, effectiveProgramSettings(settings, sourceOverlay));
+}
+
+/**
+ * Inventory settings are authoritative. Source directives are cross-checked
+ * only; they never fill or override a missing inventory key. A variant-less
+ * case with source compiler directives but empty probe settings must wait for
+ * runnerInput authority instead of silently rebuilding different options.
+ */
+export function effectiveProgramSettings(
+  settings: Readonly<Record<string, string>> | ReadonlyMap<string, string>,
+  _sourceOverlay: readonly OfficialOverlayOption[] = [],
+): ReadonlyMap<string, string> {
+  const entries = settings instanceof Map ? [...settings.entries()] : Object.entries(settings);
+  return new Map(entries.map(([name, value]) => [name.toLowerCase(), value]));
+}
+
+/** Report source directives that disagree with an authoritative inventory key. */
+export function officialSettingsCrossCheck(
+  settings: Readonly<Record<string, string>> | ReadonlyMap<string, string>,
+  sourceOverlay: readonly OfficialOverlayOption[],
+): readonly string[] {
+  const entries = settings instanceof Map ? [...settings.entries()] : Object.entries(settings);
+  const authoritative = new Map(entries.map(([name, value]) => [name.toLowerCase(), value]));
+  const differences: string[] = [];
+  for (const option of sourceOverlay) {
+    const value = authoritative.get(option.name);
+    if (value === undefined) {
+      differences.push(`${option.name}: inventory missing source=${option.value}`);
+    } else if (value !== option.value) {
+      differences.push(`${option.name}: inventory=${value} source=${option.value}`);
+    }
+  }
+  return differences;
 }
 
 /** Real tsctests keep their CLI invocation; synthetic Program is never substituted. */

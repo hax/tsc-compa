@@ -23,6 +23,8 @@ import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, Related
 
 export interface ProjectApiSnapshotLike {
   getProjects(): readonly ProjectApiProjectLike[];
+  /** Present for snapshots created with createPrograms; order matches the request. */
+  operation?: { createdPrograms?: readonly ApiProgramLike[] };
   getConfiguredProject?(configFileName: string): ProjectApiProjectLike | undefined;
   dispose(): Promise<void> | void;
 }
@@ -78,6 +80,15 @@ export interface ProjectExecutionOptions {
   /** Exact files from the candidate SDK's declaration-library directory. */
   sdkLibraryFiles?: readonly string[];
   tempPrefix?: string;
+  /**
+   * Stable virtual root shared by program snapshots. Synthetic project cwd is
+   * the API session's `--cwd`, so the session must be started at
+   * `<programRoot>/<input.cwd>`. Without it official Program execution is an
+   * explicit gap rather than running at the host cwd.
+   */
+  programRoot?: string;
+  /** Required exact API session cwd for official synthetic Programs (manifest cwd). */
+  programCwd?: string;
   /** Internal cancellation: remove per-case temporary state after a deadline. */
   signal?: AbortSignal;
 }
@@ -349,7 +360,7 @@ function projectText(root: string, text: string): string {
   return text.split(prefix).join("");
 }
 
-function mapDiagnostic(d: ApiDiagnosticResponse, root: string, raw: ApiDiagnosticResponse, knownLibraries: readonly string[]): Diagnostic {
+export function mapDiagnostic(d: ApiDiagnosticResponse, root: string, raw: ApiDiagnosticResponse, knownLibraries: readonly string[]): Diagnostic {
   const file = typeof d.fileName === "string" && d.fileName.length > 0 ? diagnosticFileIdentity(root, d.fileName, knownLibraries) : undefined;
   const start = d.startPosition;
   const hasPosition = start !== undefined && Number.isSafeInteger(start.line) && Number.isSafeInteger(start.character) &&
@@ -373,7 +384,7 @@ function mapDiagnostic(d: ApiDiagnosticResponse, root: string, raw: ApiDiagnosti
   return out;
 }
 
-function formatBlock(d: ApiDiagnosticResponse, root: string, formatter: ApiDiagnosticFormatter, host: ApiFormatHost): string {
+export function formatBlock(d: ApiDiagnosticResponse, root: string, formatter: ApiDiagnosticFormatter, host: ApiFormatHost): string {
   return projectText(root, stripTrailingNewline(formatter([d], host)));
 }
 
@@ -418,8 +429,9 @@ export function isProjectApi(api: ApiClientLike): api is ProjectApiClientLike {
   return typeof (api as Partial<ProjectApiClientLike>).createSnapshot === "function";
 }
 
+/** Go CompilerOptions.GetEmitDeclarations: declaration || composite. */
 function declarationRequested(options: Record<string, unknown> | undefined): boolean {
-  return options?.declaration === true || options?.composite === true || (options?.emitDeclarationOnly === true && options?.declaration !== false);
+  return options?.declaration === true || options?.composite === true;
 }
 
 async function collectDeclarationDiagnostics(program: ApiProgramLike, options: Record<string, unknown> | undefined,
@@ -429,6 +441,145 @@ async function collectDeclarationDiagnostics(program: ApiProgramLike, options: R
   const noEmitOnError = options?.noEmitOnError === true;
   if ((noEmit || noEmitOnError) && (early.length > 0 || semantic.length > 0)) return [];
   return program.getDeclarationDiagnostics();
+}
+
+
+/** Execute an official two-Program input while the caller owns the API session. */
+export async function executeOfficialProgramInput(
+  api: ProjectApiClientLike,
+  id: string,
+  input: ProjectInput,
+  options: ProjectExecutionOptions = {},
+): Promise<CaseOutcome> {
+  if (input.program === undefined) {
+    return { id, status: "skip", diagnostics: [], executed: false, skipReason: "缺少 official-program 输入" };
+  }
+  if (input.invocation.kind !== "files") {
+    return { id, status: "skip", diagnostics: [], executed: false,
+      skipReason: "official Program 需要 files 入口；project 调用尚未取得等价 Program 选项" };
+  }
+  const validation = validateProjectInput(input);
+  if (!validation.ok) {
+    return { id, status: "skip", diagnostics: [], executed: false,
+      skipReason: `项目输入无效：${validation.issues.map((issue) => `${issue.code}: ${issue.message}`).join("; ")}` };
+  }
+  if (options.programRoot === undefined) {
+    return { id, status: "skip", diagnostics: [], executed: false,
+      skipReason: "official Program 需要固定虚拟根与匹配的 API --cwd；当前适配器未配置 programRoot" };
+  }
+  const root = resolve(options.programRoot);
+  const cwdRoot = rootedPath(root, input.cwd);
+  if (options.programCwd !== undefined && resolve(options.programCwd) !== cwdRoot) {
+    return { id, status: "skip", diagnostics: [], executed: false,
+      skipReason: `official Program 的 API --cwd 与用例 cwd 不一致（${options.programCwd} != ${cwdRoot}）；需要按 cwd 独立会话` };
+  }
+  type ProgramPass = { program: ApiProgramLike; dispose(): Promise<void> | void };
+  let prePass: ProgramPass | undefined;
+  let postPass: ProgramPass | undefined;
+  let executed = false;
+  try {
+    const files = new Map<string, string>();
+    const symlinks: Record<string, { target: string }> = {};
+    for (const file of input.files) {
+      const path = rootedPath(root, file.path);
+      if (file.kind === "symlink") symlinks[path] = { target: symlinkTarget(root, path, file.target) };
+      else files.set(path, file.text);
+    }
+    const fsOptions = Object.keys(symlinks).length === 0 ? {} : { symlinks };
+    const fileSystem = options.createFileSystem
+      ? options.createFileSystem([...files], fsOptions)
+      : (await import("typescript-7-1/fs")).createFileSystemWithLib([...files], fsOptions);
+    const rootFileNames = input.invocation.files.map((file) => rootedPath(root, file));
+    const rebase = (value: unknown): unknown => typeof value === "string"
+      ? (isAbsolute(value) ? value : resolve(cwdRoot, value)) : value;
+    const rebasedProgramOptions = (programOptions: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+      Object.fromEntries(Object.entries(programOptions).map(([name, value]) => {
+        if (["outDir", "outFile", "rootDir", "declarationDir", "tsBuildInfoFile", "baseUrl"].includes(name)) {
+          return [name, rebase(value)];
+        }
+        if (["rootDirs", "typeRoots"].includes(name) && Array.isArray(value)) {
+          return [name, value.map((item) => typeof item === "string" ? rebase(item) : item)];
+        }
+        return [name, value];
+      }));
+    // Synthetic Program project directory is the SDK session cwd, not a
+    // compilerOptions.cwd field (which RawCompilerOptions does not have).
+    //
+    // compileFilesWithHost does not create both Programs up front: post exists
+    // only after the pre diagnostics have been collected. Create two ordered
+    // snapshots on the same full VFS to preserve that boundary.
+    const createProgram = async (compilerOptions: Readonly<Record<string, unknown>>): Promise<ProgramPass> => {
+      const programSnapshot = await api.createSnapshot({
+        fileSystem,
+        createPrograms: [{ rootFiles: rootFileNames, compilerOptions: rebasedProgramOptions(compilerOptions) }],
+        ensurePrograms: true,
+      });
+      executed = true;
+      const created = programSnapshot.operation?.createdPrograms;
+      if (created === undefined || created.length !== 1 || created[0] === undefined) {
+        try { await programSnapshot.dispose(); } catch {}
+        throw new Error("official Program snapshot 没有返回一个 createdProgram");
+      }
+      return { program: created[0], dispose: () => programSnapshot.dispose() };
+    };
+    const formatter = options.formatter ?? fallbackFormatDiagnostics;
+    const host: ApiFormatHost = {
+      getCurrentDirectory: () => root,
+      getCanonicalFileName: (fileName) => api.getCanonicalFileName?.(fileName) ?? fileName,
+      getNewLine: () => "\n",
+    };
+    const { executeOfficialProgramCase, officialProgramSource, officialPostProgramSource } = await import("../official-program.ts");
+    const outcome = await executeOfficialProgramCase(id, input, {
+      pre: async () => {
+        prePass = await createProgram(input.program!.preCompilerOptions);
+        return officialProgramSource(prePass.program);
+      },
+      post: async () => {
+        postPass = await createProgram(input.program!.compilerOptions);
+        if (prePass !== undefined && postPass.program === prePass.program) {
+          throw new Error("official Program 需要两个独立 Program，不能复用同一个 program");
+        }
+        return officialPostProgramSource(postPass.program);
+      },
+    }, {
+      emitDeclarations: declarationRequested(input.program.compilerOptions),
+      captureSuggestions: input.program.captureSuggestions === true,
+      mapDiagnostic: (d: ApiDiagnosticResponse, raw: ApiDiagnosticResponse) => {
+        const mapped = mapDiagnostic(d, root, raw, options.sdkLibraryFiles ?? []);
+        mapped.fullText = formatBlock(d, root, formatter, host);
+        return mapped;
+      },
+      formatDiagnostic: (d: ApiDiagnosticResponse) => formatBlock(d, root, formatter, host),
+    });
+    return {
+      id,
+      status: outcome.status,
+      diagnostics: outcome.diagnostics,
+      executed: true,
+      ...(outcome.fullText === undefined ? {} : { fullText: outcome.fullText }),
+      ...(outcome.skipReason === undefined ? {} : { skipReason: outcome.skipReason }),
+      ...(outcome.message === undefined ? {} : { message: outcome.message }),
+      ...(outcome.evidence.countMismatch !== null ? {
+        message: `${outcome.message ?? ""} pre=${outcome.evidence.countMismatch.pre} post=${outcome.evidence.countMismatch.post}`.trim(),
+      } : {}),
+    };
+  } catch (error) {
+    const failure = backendDeath(api, id);
+    if (failure !== undefined) return failure;
+    const message = error instanceof Error ? error.message : String(error);
+    return { id, status: "skip", diagnostics: [], executed,
+      skipReason: executed
+        ? `official Program 诊断阶段失败：${message}`
+        : "official Program 执行前失败",
+      message };
+  } finally {
+    // Dispose post before pre to mirror reverse creation order. Both snapshots
+    // shared the same full VFS; neither owns the virtual root itself.
+    for (const pass of [postPass, prePass]) {
+      if (pass === undefined) continue;
+      try { await pass.dispose(); } catch {}
+    }
+  }
 }
 
 /** Execute one project input with an existing async API instance. One snapshot per call. */
@@ -823,6 +974,8 @@ export class ProjectAsyncAdapter {
       formatter: options.formatter,
       sdkLibraryFiles: options.sdkLibraryFiles,
       tempPrefix: options.tempPrefix,
+      programRoot: options.programRoot,
+      programCwd: options.programCwd,
     };
   }
 
@@ -935,7 +1088,12 @@ export class ProjectAsyncAdapter {
         }), this.timeoutMs);
       });
       const execution = (async () => {
-        const outcome = await executeProject(api, id, input, { ...this.execution, signal: abort.signal });
+        // Program inputs use the same serialized, observed, bounded path as
+        // config/file inputs. Never give synthetic Programs a separate queue or
+        // an unbounded request path.
+        const outcome = input.program === undefined
+          ? await executeProject(api, id, input, { ...this.execution, signal: abort.signal })
+          : await executeOfficialProgramInput(api, id, input, { ...this.execution, signal: abort.signal });
         if (outcome.status === "skip" && outcome.message !== undefined && !abort.signal.aborted) {
           return await observer.confirmFailure() ?? outcome;
         }

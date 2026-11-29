@@ -204,8 +204,16 @@ const PROGRAM_ENUMS = {
   jsx: { none: 0, preserve: 1, react: 2, "react-native": 3, "react-jsx": 4, "react-jsxdev": 5 },
 } as const;
 
-const PROGRAM_STRINGS = new Set(["outdir", "outfile", "rootdir", "declarationdir", "tsbuildinfofile", "baseurl", "jsxfactory", "jsxfragmentfactory", "jsximportsource", "reactnamespace", "sourceroot", "maproot"]);
-const PROGRAM_LISTS = new Set(["lib", "types", "typeroots", "rootdirs", "modulesuffixes", "customconditions"]);
+const PROGRAM_STRINGS: Readonly<Record<string, string>> = {
+  outdir: "outDir", outfile: "outFile", rootdir: "rootDir", declarationdir: "declarationDir",
+  tsbuildinfofile: "tsBuildInfoFile", baseurl: "baseUrl", jsxfactory: "jsxFactory",
+  jsxfragmentfactory: "jsxFragmentFactory", jsximportsource: "jsxImportSource",
+  reactnamespace: "reactNamespace", sourceroot: "sourceRoot", maproot: "mapRoot",
+};
+const PROGRAM_LISTS: Readonly<Record<string, string>> = {
+  lib: "lib", types: "types", typeroots: "typeRoots", rootdirs: "rootDirs",
+  modulesuffixes: "moduleSuffixes", customconditions: "customConditions",
+};
 const PROGRAM_IGNORED = new Set(["filename", "baselinefile", "includebuiltfile", "libfiles", "notypesandsymbols", "fullemitpaths", "reportdiagnostics", "capturesuggestions", "runexternalcode", "usecasesensitivefilenames", "typescriptversion", "noimplicitreferences", "symlink", "link", "currentdirectory"]);
 
 const PROGRAM_BOOLS: Readonly<Record<string, string>> = {
@@ -235,8 +243,18 @@ const PROGRAM_BOOLS: Readonly<Record<string, string>> = {
   importhelpers: "importHelpers", removecomments: "removeComments", sourcemap: "sourceMap",
   inlinesourcemap: "inlineSourceMap", traceresolution: "traceResolution",
   suppressoutputpathcheck: "suppressOutputPathCheck", allownontsextensions: "allowNonTsExtensions",
+  libreplacement: "libReplacement",
   noerrortruncation: "noErrorTruncation", nocheck: "noCheck",
 };
+
+/** The pinned Go LibMap accepts names or filenames; use the real filename values. */
+function officialLibFileName(value: string): string {
+  const name = value.toLowerCase();
+  if (name.startsWith("lib.") && name.endsWith(".d.ts")) return name;
+  if (name === "es6") return "lib.es2015.d.ts";
+  if (name === "es7") return "lib.es2016.d.ts";
+  return `lib.${name}.d.ts`;
+}
 
 /** Convert TestConfiguration keys to RawCompilerOptions, preserving exact booleans/lists. */
 export function officialProgramCompilerOptions(
@@ -257,8 +275,16 @@ export function officialProgramCompilerOptions(
       out[name === "newline" ? "newLine" : name] = numeric;
       continue;
     }
-    if (PROGRAM_STRINGS.has(name)) { out[name] = value; continue; }
-    if (PROGRAM_LISTS.has(name)) { out[name] = value.split(",").map((item: string) => item.trim()).filter(Boolean); continue; }
+    const stringName = PROGRAM_STRINGS[name];
+    if (stringName !== undefined) { out[stringName] = value; continue; }
+    const listName = PROGRAM_LISTS[name];
+    if (listName !== undefined) {
+      const values = value.split(",").map((item: string) => item.trim());
+      out[listName] = listName === "lib"
+        ? values.filter(Boolean).map((item: string) => officialLibFileName(item))
+        : values.filter(Boolean);
+      continue;
+    }
     const canonical = PROGRAM_BOOLS[name];
     if (canonical !== undefined) {
       if (!/^(?:true|false)$/i.test(value)) throw new Error(`官方 program 布尔选项 ${rawName} 的值无效：${rawValue}`);
