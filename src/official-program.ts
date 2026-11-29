@@ -166,6 +166,8 @@ export interface OfficialDiagnosticPassResult<T> {
   appendOrderCount: number;
   /** What the official count comparison uses. */
   sortedDeduplicatedCount: number;
+  /** Resolved post Emit response; its diagnostics are not appended to the queried groups. */
+  emitResult?: unknown;
 }
 
 export interface OfficialProgramDiagnosticResult<T> {
@@ -286,7 +288,7 @@ export async function collectOfficialProgramDiagnostics<T>(
     : (programs as { post: OfficialPostProgramDiagnosticSource<T> }).post;
   if (preSource === postSource) throw new Error("official Program pre/post must be independent instances");
   options.signal?.throwIfAborted();
-  await postSource.emit();
+  const emitResult = await postSource.emit();
   const postRaw = await collectPass(postSource, "post-emit", plan.passes[1], options.signal);
   options.signal?.throwIfAborted();
   const postSorted = [...options.sortAndDeduplicate(postRaw.diagnostics)];
@@ -303,7 +305,7 @@ export async function collectOfficialProgramDiagnostics<T>(
   return {
     plan,
     pre: { stage: "pre-emit", groups: preRaw.groups, appendOrderCount: preRaw.diagnostics.length, sortedDeduplicatedCount: preSorted.length },
-    post: { stage: "post-emit", groups: postRaw.groups, appendOrderCount: postRaw.diagnostics.length, sortedDeduplicatedCount: postSorted.length },
+    post: { stage: "post-emit", groups: postRaw.groups, appendOrderCount: postRaw.diagnostics.length, sortedDeduplicatedCount: postSorted.length, emitResult },
     selectedPass,
     selected,
     countMismatch,
@@ -351,7 +353,7 @@ export function officialPostProgramSource(
     ...officialProgramSource(program),
     emit: async () => {
       if (program.emitToString === undefined) throw new Error("official post Program 缺少 emitToString");
-      await program.emitToString();
+      return await program.emitToString();
     },
   };
 }

@@ -6,7 +6,7 @@ import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverag
 import { executableEntries, type OfficialInventory, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import type { Diagnostic } from "../src/types.ts";
-import { officialDiagnosticCollectionPlan } from "../src/official-harness-conditions.ts";
+import { verifyProgramPhaseEvidence } from "../src/program-phase-evidence.ts";
 import { projectInputEvidence } from "../src/project-runner.ts";
 import { verifyProgramDelivery } from "../src/program-receipt.ts";
 import type { CaseOutcome } from "../src/types.ts";
@@ -159,23 +159,19 @@ function verifyAgainstRunner(checkout: string, row: Record<string, unknown>, cov
   }
   const program = restored.input.program;
   const proof = row.programEvidence;
-  const compilerOptions = program?.compilerOptions;
-  const plan = officialDiagnosticCollectionPlan({ emitDeclarations: compilerOptions?.declaration === true || compilerOptions?.composite === true,
-    captureSuggestions: program?.captureSuggestions === true });
-  if (!program || !isObject(proof) || !Array.isArray(row.actual) || proof.preDistinct !== proof.postDistinct || proof.postDistinct !== row.actual.length ||
-      proof.selected !== "post-emit" || proof.diagnosticsSha256 !== sha256(JSON.stringify(row.actual))) {
+  if (!program || !isObject(proof) || !Array.isArray(row.actual) || typeof row.actualOutput !== "string") {
     throw new Error(`${entry.id} lacks a complete Program diagnostic receipt`);
   }
   const deliveryGap = verifyProgramDelivery(restored.input, proof as CaseOutcome["programEvidence"]);
   if (deliveryGap !== undefined) throw new Error(`${entry.id}: ${deliveryGap}`);
-  for (const [field, pass] of [["pre", plan.passes[0]], ["post", plan.passes[1]]] as const) {
-    const groups = proof[field];
-    if (!Array.isArray(groups) || groups.length !== pass.groups.length || groups.some((group, i) =>
-      !isObject(group) || group.group !== pass.groups[i] || typeof group.count !== "number" || !Number.isSafeInteger(group.count) || group.count < 0 ||
-      typeof group.sha256 !== "string" || !HASH.test(group.sha256)) ||
-      groups.reduce((total, group) => total + group.count, 0) < row.actual.length) {
-      throw new Error(`${entry.id} has incomplete ${field} Program diagnostic groups`);
-    }
+  try {
+    verifyProgramPhaseEvidence(proof, row.actual as Diagnostic[], row.actualOutput, {
+      emitDeclarations: program.compilerOptions.declaration === true || program.compilerOptions.composite === true,
+      captureSuggestions: program.captureSuggestions === true,
+      projectFiles: restored.input.files.map((file) => file.path),
+    });
+  } catch (error) {
+    throw new Error(`${entry.id}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -213,6 +209,17 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
         const coverage = rowCoverage(row.coverage);
         resultEvidenceOf(row, coverage, planned[i]?.reference.runnerDiagnosticCount);
         if (checkout !== undefined) verifyAgainstRunner(checkout, row, coverage, planned[i]!);
+        else if (coverage.result === "compared" && isObject(row.inputEvidence) && isObject(row.inputEvidence.program)) {
+          // Even library callers without a pinned checkout must not bypass
+          // internal phase/result consistency. Official input/reference binding
+          // still requires the checkout and is a separate verification.
+          const program = row.inputEvidence.program;
+          const compilerOptions = program.compilerOptions as Record<string, unknown>;
+          verifyProgramPhaseEvidence(row.programEvidence, row.actual as Diagnostic[], row.actualOutput as string, {
+            emitDeclarations: compilerOptions.declaration === true || compilerOptions.composite === true,
+            captureSuggestions: program.captureSuggestions === true,
+          });
+        }
         const comparison = isObject(row.comparison) ? row.comparison.compatibility : null;
         if (coverage.result === "compared" && comparison !== "pass" && comparison !== "fail") throw new Error("Compared case lacks a compatibility verdict");
         const verdict = coverage.result === "compared" ? comparison as "pass" | "fail" : coverage.result === "uncovered" ? null : "fail";

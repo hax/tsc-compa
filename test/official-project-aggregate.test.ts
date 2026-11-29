@@ -163,13 +163,13 @@ test("Program evidence may not be encoded as a CLI invocation or omit the indepe
     const program = { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
       compilerOptions: {}, preCompilerOptions: { traceResolution: false } };
     const input = { ...inputEvidence, program, invocation: { ...inputEvidence.invocation, args: [] } };
-    write(1, metaFor(["a", "c"]), [compared("a", input), compared("c", input)]);
+    write(1, metaFor(["a", "c"]), [compared("a"), compared("c")]);
     write(2, metaFor(["b"]), [compared("b", { ...input, invocation: { kind: "cli", args: [] } })]);
     expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("Invalid official Program evidence");
     write(2, metaFor(["b"]), [compared("b", { ...input, program: { ...program, preCompilerOptions: undefined } })]);
     expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("Invalid official Program evidence");
     write(2, metaFor(["b"]), [compared("b", input)]);
-    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors).toEqual([]);
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("complete Program diagnostic receipt");
   });
 });
 
@@ -205,7 +205,10 @@ test("the real 8-way shard metadata satisfies the tightened aggregate without ch
 test("pinned checkout binds input, reference diagnostics, and two-pass execution evidence", async () => {
   const { officialProjectCase } = await import("../scripts/official-project-suite.ts");
   const { projectInputEvidence } = await import("../src/project-runner.ts");
-  const { officialDiagnosticCollectionPlan } = await import("../src/official-harness-conditions.ts");
+  const { programPhaseEvidence } = await import("../src/program-phase-evidence.ts");
+  const { collectOfficialProgramDiagnostics, sortApiDiagnostics } = await import("../src/official-program.ts");
+  const { mapDiagnostic, formatBlock } = await import("../src/adapters/project-async.ts");
+  const { formatDiagnostics } = await import("typescript-7-1/async");
   const { expectedProgramDelivery, programReceiptHash } = await import("../src/program-receipt.ts");
   const checkout = mkdtempSync(join(tmpdir(), "tsc-pinned-aggregate-"));
   try {
@@ -230,9 +233,19 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
     const input = projectInputEvidence(restored.input);
     const expected = official.outcome.diagnostics;
     const { fullText } = official.outcome;
-    const passes = officialDiagnosticCollectionPlan({ emitDeclarations: false }).passes.map(({ groups }) => groups.map((group) => ({
-      group, count: Number(group === "semantic"), sha256: programReceiptHash(group === "semantic" ? expected : []),
-    })));
+    const raw = { fileName: "/.src/a.ts", pos: 6, end: 7, startPosition: { line: 0, character: 6 },
+      endPosition: { line: 0, character: 7 }, code: 2322, category: 1, text: "Type 'number' is not assignable to type 'string'." };
+    const host = { getCurrentDirectory: () => "/", getCanonicalFileName: (file: string) => file, getNewLine: () => "\n" };
+    const actual = [{ ...mapDiagnostic(raw, "/", raw, []), fullText: formatBlock(raw, "/", (ds, h) => formatDiagnostics(ds as Parameters<typeof formatDiagnostics>[0], h), host) }];
+    const actualOutput = actual[0]!.fullText;
+    const sourceGroups = () => ({
+      async getConfigFileParsingDiagnostics() { return []; }, async getProgramDiagnostics() { return []; },
+      async getSyntacticDiagnostics() { return []; }, async getSemanticDiagnostics() { return [raw]; }, async getGlobalDiagnostics() { return []; },
+    });
+    const evidence = await collectOfficialProgramDiagnostics({ pre: sourceGroups(), post: { ...sourceGroups(),
+      async emit() { return { emitSkipped: false, diagnostics: [], outputFiles: new Map() }; } } },
+      { emitDeclarations: false, captureSuggestions: false, sortAndDeduplicate: sortApiDiagnostics });
+    const phases = programPhaseEvidence(evidence, actual);
     const delivery = expectedProgramDelivery(restored.input);
     const pass = (snapshotId: number, options: Record<string, unknown>) => ({ id: "/dev/null/synthetic/1", snapshotId,
       cwd: delivery.cwd, roots: delivery.roots, requestedOptionsSha256: programReceiptHash(options), observedOptionsSha256: programReceiptHash(options),
@@ -240,18 +253,35 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
     });
     const actualDelivery = { vfsSha256: programReceiptHash({ files: delivery.files, symlinks: delivery.symlinks }),
       pre: pass(1, delivery.preOptions), post: pass(2, delivery.postOptions) };
-    const record = { ...compared(entry.id, input), expected, actual: expected, expectedOutput: fullText, actualOutput: fullText,
-      comparison: compareDiagnostics(expected, expected, { expectedOutput: fullText, actualOutput: fullText }),
-      programEvidence: { pre: passes[0], post: passes[1], preDistinct: 1, postDistinct: 1, selected: "post-emit", diagnosticsSha256: hash(JSON.stringify(expected)), delivery: actualDelivery } };
+    const record = { ...compared(entry.id, input), expected, actual, expectedOutput: fullText, actualOutput,
+      comparison: compareDiagnostics(expected, actual, { expectedOutput: fullText, actualOutput }),
+      programEvidence: { ...phases, preDistinct: 1, postDistinct: 1, selected: "post-emit", diagnosticsSha256: hash(JSON.stringify(actual)), delivery: actualDelivery } };
     fixture((root, write) => {
       const result = (row: unknown) => {
         write(1, metaFor([entry.id]), [row]);
         return aggregateOfficialProjects(local, INVENTORY_HASH, root, 1, checkout);
       };
       expect(result(record).errors).toEqual([]);
+      // Reviewer reproduction: change only final code and recompute the row's
+      // comparison/final hash; leave both groups and SDK responses unchanged.
+      const tamperedActual = actual.map((d) => ({ ...d, code: 1234 }));
+      const changedRow = { ...record, actual: tamperedActual,
+        comparison: compareDiagnostics(expected, tamperedActual, { expectedOutput: fullText, actualOutput }),
+        programEvidence: { ...record.programEvidence, diagnosticsSha256: hash(JSON.stringify(tamperedActual)) } };
+      expect(result(changedRow).errors[0]).toContain("final Program diagnostics");
+      // No-checkout library calls still enforce internal phase consistency.
+      expect(aggregateOfficialProjects(local, INVENTORY_HASH, root, 1).errors[0]).toContain("final Program diagnostics");
+      const wrongHash = { ...record, programEvidence: { ...record.programEvidence,
+        pre: record.programEvidence.pre.map((group, index) => index === 0 ? { ...group, sha256: "0".repeat(64) } : group) } };
+      expect(result(wrongHash).errors[0]).toContain("group hash contradicts");
+      const emptyResult = { ...record, actual: [], actualOutput: "",
+        comparison: compareDiagnostics(expected, [], { expectedOutput: fullText, actualOutput: "" }),
+        programEvidence: { ...record.programEvidence, rawDiagnostics: [{ diagnostic: raw }], preDistinct: 0, postDistinct: 0,
+          diagnosticsSha256: hash("[]"), pre: phases.pre.map((g) => ({ ...g, count: 0 })), post: phases.post.map((g) => ({ ...g, count: 0 })) } };
+      expect(result(emptyResult).errors[0]).toContain("Program diagnostic groups");
       expect(result({ ...record, inputEvidence: { ...input, files: [{ path: ".src/a.ts", sha256: hash("tampered") }] } }).errors[0]).toContain("input evidence disagrees");
       const wrong = [{ ...expected[0]!, code: 1234 }];
-      expect(result({ ...record, expected: wrong, comparison: compareDiagnostics(wrong, expected, { expectedOutput: fullText, actualOutput: fullText }) }).errors[0]).toContain("reference disagrees");
+      expect(result({ ...record, expected: wrong, comparison: compareDiagnostics(wrong, actual, { expectedOutput: fullText, actualOutput }) }).errors[0]).toContain("reference disagrees");
       expect(result({ ...record, programEvidence: undefined }).errors[0]).toContain("complete Program diagnostic receipt");
       const afterMutation = { ...actualDelivery, post: { ...actualDelivery.post, observedRootHashes: { "/.src/a.ts": hash("export {};") } } };
       expect(result({ ...record, programEvidence: { ...record.programEvidence, delivery: afterMutation } }).errors[0]).toContain("文件内容或选项");

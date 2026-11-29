@@ -4,6 +4,7 @@
 // 每案起一次的 CLI，或者下面协议定义的批量进程（推荐）。
 
 import type { ProjectInput } from "./project-input.ts";
+import type { ApiDiagnosticResponse } from "./adapters/ts7-api.ts";
 
 export type Severity = "error" | "warning";
 
@@ -152,8 +153,13 @@ export interface CaseOutcome {
   processFailure?: CandidateProcessFailure;
   /** Ordered query groups from both completed Program passes. */
   programEvidence?: {
-    pre: readonly { group: string; count: number; sha256?: string }[];
-    post: readonly { group: string; count: number; sha256?: string }[];
+    pre: readonly ProgramGroupReceipt[];
+    post: readonly ProgramGroupReceipt[];
+    /** Per-case interned SDK responses; exact final raw objects are referenced, not copied. */
+    rawDiagnostics: readonly ProgramRawDiagnosticReceipt[];
+    /** Only SDK library paths actually named by this case's diagnostic responses. */
+    sdkLibraryFiles: readonly string[];
+    postEmit: ProgramEmitReceipt;
     preDistinct: number;
     postDistinct: number;
     selected: "pre-emit" | "post-emit";
@@ -188,6 +194,28 @@ export interface CaseOutcome {
   checkMs?: number;
   /** 实现原始输出的可保留附件（stdout/stderr），用于诊断采集问题，不参与比较。 */
   rawOutput?: { stdout?: string; stderr?: string };
+}
+
+/** Ordered SDK response group belonging to the enclosing pre/post Program delivery. */
+export interface ProgramGroupReceipt {
+  group: string;
+  count: number;
+  sha256: string;
+  /** Order and duplicates matter before canonical sorting/deduplication. */
+  diagnosticIndices: readonly number[];
+}
+
+export type ProgramRawDiagnosticReceipt =
+  | { actualIndex: number }
+  | { diagnostic: ApiDiagnosticResponse };
+
+/** Emit completion and its returned diagnostics, not emitted-file compatibility evidence. */
+export interface ProgramEmitReceipt {
+  completed: true;
+  emitSkipped?: boolean;
+  count: number;
+  sha256: string;
+  diagnosticIndices: readonly number[];
 }
 
 export interface ProgramPassReceipt {

@@ -635,8 +635,7 @@ export async function executeOfficialProgramInput(
       executed,
       ...(outcome.evidence.pre.groups.length === 0 || outcome.evidence.post.groups.length === 0 ? {} : {
         programEvidence: {
-          pre: outcome.evidence.pre.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length, sha256: programReceiptHash(diagnostics) })),
-          post: outcome.evidence.post.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length, sha256: programReceiptHash(diagnostics) })),
+          ...(await import("../program-phase-evidence.ts")).programPhaseEvidence(outcome.evidence, outcome.diagnostics, options.sdkLibraryFiles ?? []),
           preDistinct: outcome.evidence.pre.sortedDeduplicatedCount, postDistinct: outcome.evidence.post.sortedDeduplicatedCount,
           selected: outcome.evidence.selectedPass, diagnosticsSha256: sha256(JSON.stringify(outcome.diagnostics)),
           ...(prePass?.receipt === undefined || postPass?.receipt === undefined ? {} : {
