@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { generateOfficialJsInventory, verifyOfficialJsInventory, type RawOfficialJsRunner } from "../src/official-js-inventory.ts";
-import { buildRawExecution, sourceAndLabelOf, type ExecutionProbe } from "../scripts/official-js-execution.ts";
+import { buildRawExecution, checkoutCommit, sourceAndLabelOf, type ExecutionProbe } from "../scripts/official-js-execution.ts";
 
 const HASH = "a".repeat(64);
 const execution = (overrides: Record<string, unknown> = {}) => ({
@@ -202,6 +202,102 @@ describe("official JS execution evidence", () => {
       expect(() => buildRawExecution(probe({ baselinePassed: false, baselineFailure: "changed" }), root, reference, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected)).toThrow("did not pass");
       expect(() => buildRawExecution(probe({}, [{ fullTitle: "x", message: "failed" }]), root, reference, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected)).toThrow("failing tests");
       expect(() => buildRawExecution(probe({}), root, reference, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", [{ id: `${source}#default`, source, label: "" }])).toThrow("does not match the verified inventory");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("PR #42 review blockers", () => {
+  test("a marker file cannot impersonate a git checkout", () => {
+    const root = mkdtempSync(join(tmpdir(), "tsc-js-marker-"));
+    try {
+      writeFileSync(join(root, ".tsc-compa-runner-commit"), "c63de15a992d37f0d6cec03ac7631872838602cb");
+      // No git repository here: the marker must not be promoted to a commit.
+      expect(() => checkoutCommit(root)).toThrow("not authenticated");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("two identical execution records are still a duplicate", () => {
+    const source = "compiler/importHelpersWithExportStarAs.ts";
+    const label = "@esModuleInterop: true, @module: commonjs";
+    const configuredName = "importHelpersWithExportStarAs(esmoduleinterop=true,module=commonjs).ts";
+    const row = {
+      configuredName,
+      suiteTitle: `compiler tests for tests/cases/${source} (${label})`,
+      testTitle: `Correct errors for tests/cases/${source}`,
+      fullTitle: `compiler tests compiler tests for tests/cases/${source} (${label}) Correct errors for tests/cases/${source}`,
+      inputFiles: [{ name: "a.ts", sha256: HASH }],
+      diagnosticCount: 0,
+      baselinePassed: true,
+      baselineFailure: null,
+    };
+    const probe = {
+      runner: { root: "/r", packageVersion: "6.0.3", instrumentation: "runtime wrapper" },
+      registration: { describeCalls: 1, itCalls: 1, errors: [] },
+      mocha: { stats: { tests: 2, passes: 2, failures: 0 }, passes: [], failures: [] },
+      loadError: null,
+      runError: null,
+      records: [row, { ...row }],
+    } satisfies ExecutionProbe;
+    const root = mkdtempSync(join(tmpdir(), "tsc-js-duplicate-"));
+    try {
+      for (const path of [join(root, "tests/cases", source), join(root, "built/local/run.js")]) {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, "/* fixture */");
+      }
+      expect(() => buildRawExecution(probe, root, join(root, "tests/baselines/reference"), "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8"))
+        .toThrow("executed more than once");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("reported zero cannot contradict a non-empty errors baseline", () => {
+    const raw: RawOfficialJsRunner = {
+      corpus: "6.0.3",
+      commit: "050880ce59e30b356b686bd3144efe24f875ebc8",
+      config: {},
+      runnerSha256: null,
+      files: [{
+        file: "compiler/A.ts", sourceSha256: HASH,
+        configurations: [{
+          label: "", settings: {}, diagnosticCount: 0,
+          execution: execution(),
+          reference: { errorsPath: "A.errors.txt", errorsSha256: HASH, observedArtifact: null },
+        }],
+      }],
+    };
+    expect(() => generateOfficialJsInventory(raw)).toThrow("contradicts its errors baseline");
+  });
+
+  test("baseline diagnostic count must match the executed count", () => {
+    const source = "compiler/A.ts";
+    const probe = {
+      runner: { root: "/r", packageVersion: "6.0.3", instrumentation: "runtime wrapper" },
+      registration: { describeCalls: 1, itCalls: 1, errors: [] },
+      mocha: { stats: { tests: 1, passes: 1, failures: 0 }, passes: [], failures: [] },
+      loadError: null,
+      runError: null,
+      records: [{
+        configuredName: "A.ts",
+        suiteTitle: `compiler tests for tests/cases/${source}`,
+        testTitle: `Correct errors for tests/cases/${source}`,
+        fullTitle: `compiler tests compiler tests for tests/cases/${source} Correct errors for tests/cases/${source}`,
+        inputFiles: [{ name: "a.ts", sha256: HASH }],
+        diagnosticCount: 1,
+        baselinePassed: true,
+        baselineFailure: null,
+      }],
+    } satisfies ExecutionProbe;
+    const root = mkdtempSync(join(tmpdir(), "tsc-js-baseline-count-"));
+    try {
+      mkdirSync(join(root, "tests/baselines/reference"), { recursive: true });
+      mkdirSync(join(root, "tests/cases/compiler"), { recursive: true });
+      mkdirSync(join(root, "built/local"), { recursive: true });
+      writeFileSync(join(root, "tests/cases", source), "/* source */");
+      writeFileSync(join(root, "built/local/run.js"), "/* runner */");
+      // Two diagnostics in the baseline, one reported by execution.
+      writeFileSync(join(root, "tests/baselines/reference/A.errors.txt"),
+        "a.ts(1,1): error TS2322: x.\na.ts(2,1): error TS2322: y.\n");
+      expect(() => buildRawExecution(probe, root, join(root, "tests/baselines/reference"), "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8"))
+        .toThrow("contains 2");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

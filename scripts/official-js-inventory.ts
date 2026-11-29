@@ -86,10 +86,14 @@ export function diagnosticCountInText(content: string, source = "official JS bas
   // A location-less diagnostic (for example TS5107) is emitted before the
   // per-file sections. The official count is location-less + all sections.
   const summary = content.split(/^====.*$/m)[0]!;
-  const locationless = [...summary.matchAll(/(?:^|\r?\n)(?:error|warning|message|suggestion) TS\d+:/g)].length;
+  // `TS-1` is the harness's own pre/post-emit mismatch note; it is part of the
+  // diagnostic array the official runner compares, so it counts as well.
+  const locationless = [...summary.matchAll(/(?:^|\r?\n)(?:error|warning|message|suggestion) TS-?\d+:/g)].length;
   // Library diagnostics are rendered with `(--,--)` placeholders, not 1-based
   // line/column pairs, but they are still per-file baseline entries.
-  const summaryCount = [...summary.matchAll(/^.+?\((?:\d+,\d+|--,--)\):\s+(?:error|warning)\s+TS\d+:/gm)].length;
+  // `message`/`suggestion` lines are diagnostics too: the official runner counts
+  // them in the array it compares, so the baseline summary must include them.
+  const summaryCount = [...summary.matchAll(/^.+?\((?:\d+,\d+|--,--)\):\s+(?:error|warning|message|suggestion)\s+TS-?\d+:/gm)].length;
   if (locationless > 0) {
     const sectionCounts = [...content.matchAll(/^==== .*?\((\d+) errors?\) ====$/gm)].map((match) => Number(match[1]));
     return locationless + (sectionCounts.length === 0 ? summaryCount : sectionCounts.reduce((total, value) => total + value, 0));
@@ -206,9 +210,12 @@ export function buildRawEvidence(probe: RawProbe, runnerRoot: string, referenceR
   return { corpus, commit: "", config: { ...probe.config }, runnerSha256: probe.runner.sha256, files };
 }
 
-export function runProbe(runnerRoot: string, output: string): RawProbe {
+export function runProbe(runnerRoot: string, output: string, expectedVersion?: OfficialJsVersion): RawProbe {
   const root = realpathSync(resolve(runnerRoot));
   const version = String(object(JSON.parse(readFileSync(join(root, "package.json"), "utf8")), "package").version);
+  if (expectedVersion !== undefined && version !== expectedVersion) {
+    throw new Error(`runner checkout package version ${version} is not the requested ${expectedVersion}`);
+  }
   const config = join(root, "tsc-compa-probe.config.json");
   writeFileSync(config, JSON.stringify(PROBE_CONFIG));
   const probeOutput = join(mkdtempSync(join(tmpdir(), "tsc-js-inventory-")), "probe.json");
@@ -217,6 +224,9 @@ export function runProbe(runnerRoot: string, output: string): RawProbe {
     if (run.status !== 0) throw new Error(`official runner probe failed (${run.status}): ${run.stderr || run.stdout || run.error}`);
     const probe = readProbe(probeOutput);
     if (probe.runner.packageVersion !== version) throw new Error(`probe version ${probe.runner.packageVersion} does not match ${version}`);
+    if (expectedVersion !== undefined && probe.runner.packageVersion !== expectedVersion) {
+      throw new Error(`probe version ${probe.runner.packageVersion} is not the requested ${expectedVersion}`);
+    }
     const entry = join(root, "built", "local", "run.js");
     if (!statSync(entry).isFile()) throw new Error(`official runner entry ${entry} is missing`);
     return { ...probe, runner: { ...probe.runner, sha256: sha256(readFileSync(entry)) } };
@@ -226,16 +236,24 @@ export function runProbe(runnerRoot: string, output: string): RawProbe {
   }
 }
 
+/**
+ * The commit of a runner checkout. Git HEAD is the only authority: a text
+ * marker in a copied directory cannot impersonate a release. When git cannot be
+ * read the checkout is unauthenticated and this fails instead of falling back.
+ */
 export function checkoutCommit(runnerRoot: string): string {
+  const run = spawnSync("git", ["-C", runnerRoot, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000 });
+  if (run.status !== 0) {
+    throw new Error(`cannot read runner checkout HEAD (not authenticated; a marker file is not evidence): ${run.stderr || run.error}`);
+  }
+  const head = run.stdout.trim();
+  if (!/^[a-f0-9]{40}$/.test(head)) throw new Error(`runner checkout HEAD ${head} is not a commit SHA`);
   const marker = join(runnerRoot, ".tsc-compa-runner-commit");
   if (existsSync(marker)) {
-    const commit = readFileSync(marker, "utf8").trim();
-    if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error(`runner commit marker ${marker} is not a commit SHA`);
-    return commit;
+    const asserted = readFileSync(marker, "utf8").trim();
+    if (asserted !== head) throw new Error(`runner commit marker ${marker} says ${asserted} but git HEAD is ${head}`);
   }
-  const run = spawnSync("git", ["-C", runnerRoot, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000 });
-  if (run.status !== 0) throw new Error(`cannot read runner checkout HEAD: ${run.stderr || run.error}`);
-  return run.stdout.trim();
+  return head;
 }
 
 function main(): void {
@@ -266,7 +284,7 @@ function main(): void {
   const output = resolve(outputArg ?? join(".cache", `official-js-inventory-${version}.json`));
   const commit = checkoutCommit(runnerRoot);
   if (commit !== pin.commit) throw new Error(`runner checkout HEAD ${commit} is not pinned ${pin.commit}`);
-  const probe = runProbe(runnerRoot, output);
+  const probe = runProbe(runnerRoot, output, version);
   const referenceRoot = join(runnerRoot, "tests", "baselines", "reference");
   if (!existsSync(referenceRoot)) throw new Error(`missing official reference baselines ${referenceRoot}`);
   const raw = buildRawEvidence(probe, runnerRoot, referenceRoot, version);

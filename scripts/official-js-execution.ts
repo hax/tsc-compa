@@ -25,6 +25,7 @@ import {
   type OfficialJsVersion, type RawOfficialJsConfiguration, type RawOfficialJsFile, type RawOfficialJsRunner,
 } from "../src/official-js-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
+import { diagnosticCountOf } from "./official-js-inventory.ts";
 
 export const EXECUTE_SOURCE = new URL("./fixtures/official-js-runner-execute.mjs", import.meta.url).pathname;
 export const EXECUTION_CONFIG = { light: true, runners: ["compiler"], runUnitTests: false } as const;
@@ -102,14 +103,15 @@ export function buildRawExecution(probe: ExecutionProbe, runnerRoot: string, ref
   }
   const byConfigured = new Map<string, ExecutionRecord>();
   for (const record of probe.records) {
+    // Validate every received record before any flattening, so a hidden row
+    // cannot smuggle a wrong suite/test title past the duplicate check.
     if (!record.testTitle.startsWith(CORRECT_ERRORS)) throw new Error(`execution probe ran a non-diagnostics test: ${record.testTitle}`);
     if (record.baselinePassed !== true) throw new Error(`official baseline comparison did not pass for ${record.configuredName}: ${record.baselineFailure}`);
     if (!Array.isArray(record.inputFiles) || record.inputFiles.length === 0) throw new Error(`configuration ${record.configuredName} recorded no input files`);
-    const prior = byConfigured.get(record.configuredName);
-    if (prior !== undefined) {
-      if (prior.diagnosticCount !== record.diagnosticCount) throw new Error(`configuration ${record.configuredName} produced differing counts`);
-      if (JSON.stringify(prior.inputFiles) !== JSON.stringify(record.inputFiles)) throw new Error(`configuration ${record.configuredName} produced differing input files`);
-      continue;
+    if (byConfigured.has(record.configuredName)) {
+      // "Exactly one passing record" is the contract; identical repeats are
+      // still two executions and must not be silently collapsed.
+      throw new Error(`configuration ${record.configuredName} was executed more than once`);
     }
     byConfigured.set(record.configuredName, record);
   }
@@ -135,9 +137,16 @@ export function buildRawExecution(probe: ExecutionProbe, runnerRoot: string, ref
     // The baseline file the runner compared against must correspond to the
     // diagnostics it reported. A missing errors file means the official runner
     // compared against "no content", which is only consistent with zero
-    // diagnostics; a present file must contain that many diagnostics.
-    if (reference.errorsPath === null && record.diagnosticCount !== 0) {
-      throw new Error(`${record.configuredName} produced ${record.diagnosticCount} diagnostics but has no official errors baseline`);
+    // diagnostics; a present file must contain exactly that many diagnostics.
+    if (reference.errorsPath === null) {
+      if (record.diagnosticCount !== 0) {
+        throw new Error(`${record.configuredName} produced ${record.diagnosticCount} diagnostics but has no official errors baseline`);
+      }
+    } else {
+      const baselineCount = diagnosticCountOf(join(referenceRoot, reference.errorsPath));
+      if (baselineCount !== record.diagnosticCount) {
+        throw new Error(`${record.configuredName} reported ${record.diagnosticCount} diagnostics but ${reference.errorsPath} contains ${baselineCount}`);
+      }
     }
     if (!existsSync(join(runnerRoot, "tests", "cases", source))) throw new Error(`executed source ${source} is missing from the checkout`);
     entry.configurations.push({
@@ -193,16 +202,23 @@ function referenceOf(referenceRoot: string, source: string, label: string) {
   return { errorsPath: null, errorsSha256: null, observedArtifact: null };
 }
 
+/**
+ * Git HEAD is the only authority for the runner commit. A copied directory with
+ * a marker file is not a release checkout; that case fails as unauthenticated.
+ */
 export function checkoutCommit(runnerRoot: string): string {
+  const run = spawnSync("git", ["-C", runnerRoot, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000 });
+  if (run.status !== 0) {
+    throw new Error(`cannot read runner checkout HEAD (not authenticated; a marker file is not evidence): ${run.stderr || run.error}`);
+  }
+  const head = run.stdout.trim();
+  if (!/^[a-f0-9]{40}$/.test(head)) throw new Error(`runner checkout HEAD ${head} is not a commit SHA`);
   const marker = join(runnerRoot, ".tsc-compa-runner-commit");
   if (existsSync(marker)) {
-    const commit = readFileSync(marker, "utf8").trim();
-    if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error(`runner commit marker ${marker} is not a commit SHA`);
-    return commit;
+    const asserted = readFileSync(marker, "utf8").trim();
+    if (asserted !== head) throw new Error(`runner commit marker ${marker} says ${asserted} but git HEAD is ${head}`);
   }
-  const run = spawnSync("git", ["-C", runnerRoot, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000 });
-  if (run.status !== 0) throw new Error(`cannot read runner checkout HEAD: ${run.stderr || run.error}`);
-  return run.stdout.trim();
+  return head;
 }
 
 function main(): void {

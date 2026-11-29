@@ -253,6 +253,12 @@ export function referenceFor(stem: string, diagnosticCount: number | null, evide
     if (execution.diagnosticCount > 0 && evidence.errorsPath === null) {
       fail(`${stem} official execution produced diagnostics without an errors baseline`);
     }
+    // A record that carries an errors baseline must state the same non-zero
+    // count the baseline holds. `diagnosticCount: 0` alongside an errors file is
+    // contradictory: the official runner compares zero against "no content".
+    if (evidence.errorsPath !== null && diagnosticCount === 0 && execution.diagnosticCount === 0) {
+      fail(`${stem} verified zero contradicts its errors baseline`);
+    }
     const status = execution.diagnosticCount === 0 ? "verified-zero" : "verified-nonzero";
     return {
       status,
