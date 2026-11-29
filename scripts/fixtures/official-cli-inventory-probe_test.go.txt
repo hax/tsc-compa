@@ -23,6 +23,7 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/compiler"
+	"github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
 	"github.com/microsoft/TypeScript/tsc/internal/execute/tsc"
 )
 
@@ -88,10 +89,22 @@ type cliProgramReceipt struct {
 	Reason          string           `json:"reason,omitempty"`
 }
 
+// cliSourceFile pins one upstream (or probe) file this evidence was produced
+// from. Consumers re-hash the pinned checkout and the probe fixture.
+type cliSourceFile struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
 type cliInventoryEvidence struct {
 	RunnerCommit string               `json:"runnerCommit"`
-	Records      []cliInventoryRecord `json:"records"`
-	Captured     []cliCaptureCase     `json:"captured"`
+	// Sources are the exact inputs of this observation: the patched upstream
+	// files and the probe itself.
+	Sources        []cliSourceFile      `json:"sources"`
+	// ObservedPasses lists the official entry points actually wired by this probe.
+	ObservedPasses []string             `json:"observedPasses"`
+	Records        []cliInventoryRecord `json:"records"`
+	Captured       []cliCaptureCase     `json:"captured"`
 	Programs     []cliProgramReceipt  `json:"programs"`
 }
 
@@ -102,6 +115,11 @@ var cliProgramSeen = map[string][]cliProgramReceipt{}
 // sys -> test ID, so an OnProgram hook can attach evidence to the current
 // subtest without changing tscInput or relying on goroutine-local state.
 var cliSysInvocation sync.Map
+
+// cliObserverPasses lists every official entry point this probe wires to a
+// Program observer. A missing receipt is only evidence that no Program was
+// created when this covers all of them.
+var cliObserverPasses = []string{"non-incremental", "incremental", "build"}
 
 func cliBaselineID(test *tscInput) string {
 	return test.getBaselineSubFolder() + "/" + test.subScenario
@@ -299,6 +317,13 @@ func (s *TestSys) OnIncrementalProgram(program *compiler.Program) {
 	recordCliProgram(s, program, "incremental")
 }
 
+// OnBuildProgram is invoked immediately after the build orchestrator's existing
+// OnProgram call (execute/build/buildtask.go). It records the same read-only
+// receipt so build cases are not misreported as "no Program".
+func (s *TestSys) OnBuildProgram(program *incremental.Program) {
+	recordCliProgram(s, program.GetProgram(), "build")
+}
+
 func recordCliOutput(t *testing.T, test *tscInput, sys *TestSys, result tsc.CommandLineResult) {
 	if !captureCapable(test) && !buildCaptureCapable(test) {
 		return
@@ -324,15 +349,36 @@ func recordCliOutput(t *testing.T, test *tscInput, sys *TestSys, result tsc.Comm
 	cliInventoryMu.Lock()
 	cliCaptureSeen[id] = captured
 	if len(cliProgramSeen[id]) == 0 {
-		// Early exits (help/version/config/option errors) never construct a
-		// Program. Record that fact explicitly so a missing receipt is not
-		// confused with a hook failure.
-		cliProgramSeen[id] = []cliProgramReceipt{{
-			ID: id, Pass: "not-created", DefaultLibs: []cliProgramFile{}, TestLibs: []cliProgramFile{},
-			Reason: "official runner returned before creating a Program",
-		}}
+		// No Program observer fired. Build orchestrations reach OnProgram via
+		// BuildTask.report and must be observed now; therefore the absence is
+		// only evidence of an early exit for the paths this probe wires. For a
+		// build invocation it is an observation gap, not a factual claim that
+		// the official runner created no Program.
+		if captured.Build {
+			cliProgramSeen[id] = []cliProgramReceipt{{
+				ID: id, Pass: "unobserved", DefaultLibs: []cliProgramFile{}, TestLibs: []cliProgramFile{},
+				Reason: "build orchestrator produced no observed Program receipt; environment unknown",
+			}}
+		} else {
+			cliProgramSeen[id] = []cliProgramReceipt{{
+				ID: id, Pass: "not-created", DefaultLibs: []cliProgramFile{}, TestLibs: []cliProgramFile{},
+				Reason: "official runner returned before creating a Program",
+			}}
+		}
 	}
 	cliInventoryMu.Unlock()
+}
+
+// cliPinnedSources are the upstream files this probe reads or overlays, with
+// the pinned blob hashes. A consumer re-hashes the checkout before trusting
+// the receipts, so a moved upstream cannot be mistaken for the pinned runner.
+var cliPinnedSources = []cliSourceFile{
+	{Path: "tsc/internal/execute/tsctests/runner.go", SHA256: "6ca6f7936e73ea5f22151416ceb9ce9105605387fac05770d53b3b456d3e1eef"},
+	{Path: "tsc/internal/execute/tsctests/testmain_test.go", SHA256: "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800"},
+	{Path: "tsc/internal/execute/tsc.go", SHA256: "469b444a68281d594a0e4fba256ceb9778dec2be90ff76d6574a7030f4804120"},
+	{Path: "tsc/internal/execute/build/buildtask.go", SHA256: "f1b669797478cf6b2b1da1493c4049534701eb3a6e2652956d6c01b2bd1dd18c"},
+	// The probe's own entry is appended by the TypeScript wrapper, which can
+	// hash the checked-in fixture without a circular self-reference.
 }
 
 func writeCliInventory() {
@@ -359,7 +405,8 @@ func writeCliInventory() {
 		}
 		return programs[i].Pass < programs[j].Pass
 	})
-	data, err := json.MarshalIndent(cliInventoryEvidence{RunnerCommit: cliInventoryRunnerCommit, Records: records, Captured: captured, Programs: programs}, "", "  ")
+	data, err := json.MarshalIndent(cliInventoryEvidence{RunnerCommit: cliInventoryRunnerCommit,
+		ObservedPasses: cliObserverPasses, Sources: cliPinnedSources, Records: records, Captured: captured, Programs: programs}, "", "  ")
 	if err != nil {
 		panic(err)
 	}

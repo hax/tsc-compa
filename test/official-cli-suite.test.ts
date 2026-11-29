@@ -290,7 +290,7 @@ test("contradictory not-created receipt cannot clear the default-lib gap", () =>
   expect(() => verify([{ ...contradictory, sourceFileCount: 0, defaultLibs: [genuine.defaultLibs[0]] }]))
     .toThrow("cannot carry loaded libraries");
   expect(() => verify([{ ...contradictory, sourceFileCount: 0, defaultLibs: [] }, { ...genuine }]))
-    .toThrow("mix not-created with a created Program");
+    .toThrow("mix not-created with an observed Program");
   expect(() => verify([
     { ...contradictory, sourceFileCount: 0, defaultLibs: [] },
     { ...contradictory, sourceFileCount: 0, defaultLibs: [] },
