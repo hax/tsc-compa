@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { REPO_ROOT } from "../src/baselines.ts";
 import { sha256 } from "../src/provenance.ts";
+import { createAdapter } from "../src/adapters/index.ts";
+import { verifyProgramDelivery } from "../src/program-receipt.ts";
 import { createTsrsAsyncAdapter } from "../src/adapters/tsrs-async.ts";
 import type { ProjectInput } from "../src/project-input.ts";
 
@@ -41,6 +43,32 @@ test.skipIf(!installed)("tsrs-async：项目 VFS 使用固定 SDK 自带声明�
   } finally {
     await adapter.close?.();
   }
+}, 30_000);
+
+test.skipIf(!installed)("tsrs-async official Program preserves the case cwd, links and per-case compiler options", async () => {
+  const adapter = await createAdapter("tsrs-async", { officialProgram: true });
+  try {
+    expect(adapter.supportsProgramInput).toBe(true);
+    const root = "isolated/path";
+    for (const strict of [false, true]) {
+      const input: ProjectInput = {
+        cwd: root,
+        files: [
+          { path: `${root}/main.ts`, text: 'import { value } from "./alias"; export const out: string = value;' },
+          { path: `${root}/target.ts`, text: "export const value = null;" },
+          { path: `${root}/alias.ts`, kind: "symlink", target: "target.ts" },
+        ],
+        invocation: { kind: "files", args: [], files: [`${root}/main.ts`] },
+        program: { compilerOptions: { strict, target: 2, noEmit: true, skipLibCheck: true },
+          preCompilerOptions: { strict, target: 2, noEmit: true, skipLibCheck: true, traceResolution: false },
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit", caseSensitive: true },
+      };
+      const result = await adapter.checkProject!(String(strict), input);
+      expect(result.status).toBe("ok");
+      expect(verifyProgramDelivery(input, result.programEvidence, true)).toBeUndefined();
+      expect(result.diagnostics.map(({ code }) => code)).toEqual(strict ? [2322] : []);
+    }
+  } finally { await adapter.close?.(); }
 }, 30_000);
 
 test.skipIf(!installed)("tsrs-async：独立后端、结构化诊断与报告来源", () => {
