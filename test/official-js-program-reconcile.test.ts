@@ -1,0 +1,115 @@
+import { expect, test } from "bun:test";
+import { reconcileOfficialJsProgram } from "../scripts/reconcile-official-js-program.ts";
+import { buildOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
+import { sha256 } from "../src/provenance.ts";
+import { OFFICIAL_JS_CORPORA, generateOfficialJsInventory } from "../src/official-js-inventory.ts";
+
+const pin = OFFICIAL_JS_CORPORA["5.9.3"];
+const hash = "a".repeat(64);
+const inventory = generateOfficialJsInventory({
+  corpus: pin.version, commit: pin.commit, runnerSha256: hash,
+  config: { light: true, runners: ["compiler"], runUnitTests: false },
+  files: ["A", "B"].map((name) => ({
+    file: `compiler/${name}.ts`, sourceSha256: hash,
+    configurations: [{ label: "", settings: {}, diagnosticCount: 0,
+      reference: { errorsPath: null, errorsSha256: null, observedArtifact: null },
+      execution: { configuredName: `${name}.ts`, diagnosticCount: 0, baselinePassed: true, baselineFailure: null,
+        inputFiles: name === "A" ? [
+          { name: "A.ts", sha256: sha256("first") }, { name: "/.src/a.ts", sha256: sha256("second") },
+          { name: "b.ts", sha256: sha256("another path") },
+        ] : [{ name: `${name}.ts`, sha256: hash }] } }],
+  })),
+});
+const [a, b] = inventory.entries.map(({ id }) => id) as [string, string];
+
+test("keeps the fixed denominator and an uncovered row for every capture gap", () => {
+  const report = reconcileOfficialJsProgram(inventory, [], [{ id: a, reason: "config AST" }, { id: b, reason: "unsupported source" }], []);
+  expect(report).toMatchObject({ officialInstances: 2, inputCaptures: 0, inputGaps: 2, candidateExecuted: 0,
+    compared: 0, coverageComplete: false, issues: [] });
+  expect(report.records).toEqual([
+    { id: a, inputCapture: "uncovered", reason: "config AST" }, { id: b, inputCapture: "uncovered", reason: "unsupported source" },
+  ]);
+});
+
+test("missing, conflicting, unknown and malformed claims do not become input proof", () => {
+  const report = reconcileOfficialJsProgram(inventory, [{ id: a }, { id: "compiler/C.ts#default" }],
+    [{ id: a, reason: "uncertain" }], []);
+  expect(report).toMatchObject({ inputGaps: 2, inputCaptures: 0, candidateExecuted: 0 });
+  expect(report.issues).toEqual(expect.arrayContaining([
+    `Duplicate capture or gap for ${a}`, `Missing capture or gap for ${b}`, "Unexpected capture ID: compiler/C.ts#default",
+  ]));
+  expect(reconcileOfficialJsProgram(inventory, [{ id: a }], [{ id: b, reason: "unavailable" }], []).issues).toHaveLength(1);
+});
+
+function record(): OfficialJsProgramInput {
+  return buildOfficialJsProgramInput({
+    corpus: pin.version, commit: pin.commit, runnerSha256: hash,
+    id: a, source: "compiler/A.ts", label: "", suiteTitle: "compiler tests for A.ts",
+    currentDirectory: "/.src", vfsCwd: "/.src", caseSensitive: false,
+    rootFiles: ["A.ts"], programRoots: ["A.ts"], rootTransform: [{ path: "A.ts", kind: "verbatim" }],
+    configNormalized: false, otherFiles: ["/.src/a.ts", "b.ts"],
+    documents: [
+      { unitName: "A.ts", content: "first" },
+      { unitName: "/.src/a.ts", content: "second", partition: "other" },
+      { unitName: "b.ts", content: "another path", partition: "other" },
+    ],
+    observedTree: [{ path: "/.src/A.ts", sha256: sha256("second") }, { path: "/.src/b.ts", sha256: sha256("another path") }],
+    runnerSymlinks: [], documentSymlinks: [], harnessSettings: {}, rawCompilerOptions: null, effectiveOptions: {},
+    reference: { path: null, sha256: null, baselineText: null, passed: true, failure: null }, officialDiagnostics: [],
+  });
+}
+
+test("reconciliation never counts a missing observation or an incomplete ordered write sequence as input proof", () => {
+  const input = record();
+  const withClaim = (claim: unknown) => reconcileOfficialJsProgram(inventory, [claim], [{ id: b, reason: "not captured" }], []);
+  expect(withClaim(input)).toMatchObject({ inputCaptures: 1, inputGaps: 1, issues: [] });
+  const [entry, other] = input.tree;
+  const staleEntry = { ...entry, writes: [0], content: "first", length: 5, sha256: sha256("first") };
+  const editedTree = (replacement: unknown, observedTree = input.observedTree) => ({ ...input, tree: [replacement, other], observedTree });
+  const attempts: Array<[unknown, string]> = [
+    [{ ...input, observedTree: [] }, "observedTree must be a non-empty array"],
+    [{ ...input, observedTree: undefined }, "observedTree must be a non-empty array"],
+    [editedTree(staleEntry, [{ path: "/.src/A.ts", sha256: sha256("first") }, input.observedTree[1]!]), "does not list every write in order"],
+    [editedTree({ ...entry, writes: [1] }), "does not list every write in order"],
+    [editedTree({ ...entry, writes: [1, 0] }), "does not list every write in order"],
+    [editedTree({ ...entry, writes: [0, 2, 1] }), "does not list every write in order"],
+    [editedTree({ ...staleEntry, writes: [0, 1] }), "does not match its last write"],
+    [editedTree({ ...entry, unitName: "/.src/a.ts" }, [{ ...input.observedTree[0]!, path: "/.src/a.ts" }, input.observedTree[1]!]),
+      "does not preserve the first write's path spelling"],
+  ];
+  // Update the document, final VFS entry and observation together: their
+  // internal hashes agree, only the independent runner can see the swap.
+  const replacement = { content: "different", length: 9, sha256: sha256("different") };
+  attempts.push([{
+    ...editedTree({ ...entry, ...replacement }, [{ path: "/.src/A.ts", sha256: replacement.sha256 }, input.observedTree[1]!]),
+    documents: input.documents.map((document, index) => index === 1 ? { ...document, ...replacement } : document),
+  }, "does not match the independently executed reference documents"]);
+  for (const [claim, error] of attempts) {
+    const rejected = withClaim(claim);
+    expect(rejected).toMatchObject({ inputCaptures: 0, inputGaps: 2, candidateExecuted: 0, compared: 0 });
+    expect(rejected.issues[0]).toContain(error);
+    expect(rejected.records[0]).toMatchObject({ id: a, inputCapture: "uncovered" });
+  }
+});
+
+
+test("reconciliation binds the independently parsed config by canonical name and content identity", () => {
+  const base = record();
+  const config = { fileName: "/.src/tsconfig.json", sha256: sha256('{"files":["A.ts"]}'), length: 18 };
+  const input = {
+    ...base, options: { ...base.options, configFile: config },
+    configNormalized: true, programRoots: ["/.src/A.ts"], rootTransform: [{ path: "/.src/A.ts", kind: "config-absolute" }],
+  };
+  const withConfig = { ...inventory, entries: inventory.entries.map((entry) => {
+    const execution = entry.configuration.execution;
+    if (entry.id !== a || execution === null) return entry;
+    return { ...entry, configuration: { ...entry.configuration, execution: {
+      ...execution, inputFiles: [{ name: "tsconfig.json", sha256: config.sha256 }, ...execution.inputFiles],
+    } } };
+  }) };
+  const reconcile = (row: unknown) => reconcileOfficialJsProgram(withConfig, [row], [{ id: b, reason: "not captured" }], []);
+  expect(reconcile(input)).toMatchObject({ inputCaptures: 1, issues: [] });
+  expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "/other/tsconfig.json" } } })).toMatchObject({
+    inputCaptures: 0, inputGaps: 2, issues: [expect.stringContaining("config identity does not match")],
+  });
+});
