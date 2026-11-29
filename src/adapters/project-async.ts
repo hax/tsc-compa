@@ -591,25 +591,28 @@ export function backendDeath(api: ApiClientLike, id: string): CaseOutcome | unde
 }
 
 /**
- * Protect the owned SDK's stdin before its first request. JSON-RPC writes a
- * header and body separately; disposing its connection does not cancel a
- * writer suspended between them. The pinned TS7 SDK also rethrows a write
- * rejection from an async Promise executor, outside the request promise.
- *
- * Live writes and errors are untouched. After retirement, pending RPCs are
- * rejected by connection.dispose(), but old writer continuations must settle
- * without touching a closed pipe or rejecting that detached executor. Only
- * this session's retired stdin callbacks are drained, never process errors.
+ * Protect the owned SDK's stdin before its first request. A writer suspended
+ * between header and body survives connection disposal. Quarantine its writes
+ * as soon as that connection fails, independently of the case's later backend
+ * death inference and retirement. Live writes still report their own errors.
  */
-const apiTransports = new WeakMap<ApiClientLike, { retire(): void }>();
-function guardApiTransport(api: ApiClientLike): { retire(): void } | undefined {
+interface ApiTransportGuard {
+  readonly failed: boolean;
+  quarantine(): void;
+  retire(): void;
+}
+const apiTransports = new WeakMap<ApiClientLike, ApiTransportGuard>();
+function guardApiTransport(api: ApiClientLike): ApiTransportGuard | undefined {
   const existing = apiTransports.get(api);
   if (existing !== undefined) return existing;
   const client = (api as ApiClientInternals).client;
   if (client === undefined) return undefined;
+  let quarantined = false;
   let retired = false;
   const guardedStreams = new WeakSet<ApiWritableLike>();
-  const retiredStreams = new WeakSet<ApiWritableLike>();
+  const quarantinedStreams = new WeakSet<ApiWritableLike>();
+  type Connection = NonNullable<typeof client.connection>;
+  const guardedConnections = new WeakSet<Connection>();
   const prepareProcess = (process: ApiProcessLike | null | undefined) => {
     const stream = process?.stdin;
     if (stream && typeof stream.write === "function" && !guardedStreams.has(stream)) {
@@ -617,34 +620,50 @@ function guardApiTransport(api: ApiClientLike): { retire(): void } | undefined {
       const write = stream.write;
       stream.write = function (...args: any[]): boolean {
         const callback = typeof args[args.length - 1] === "function" ? args[args.length - 1] : undefined;
-        if (retired) {
-          // The request has already been rejected by connection disposal. This
-          // acknowledges no bytes and cannot make that request succeed.
+        if (quarantined) {
+          // The failed connection cancels its public RPCs. A detached writer
+          // must settle without touching the pipe or escaping its request.
           if (callback) queueMicrotask(() => callback());
           return true;
         }
-        if (callback) args[args.length - 1] = (...result: any[]) => callback(...(retired ? [] : result));
+        if (callback) args[args.length - 1] = (...result: any[]) => callback(...(quarantined ? [] : result));
         return write.apply(this, args);
       };
     }
-    if (!retired) return;
-    // Errors from OS writes already in flight belong to this retired stream.
-    // Keep their listener on that stream: callbacks can resume after 'close'.
-    if (stream && !retiredStreams.has(stream)) {
-      retiredStreams.add(stream);
+    // OS callbacks can arrive after connection disposal but before the backend
+    // exits. Only this failed session's stream errors are drained; no kill or
+    // pipe end here can interfere with the observer's exit evidence window.
+    if (quarantined && stream && !quarantinedStreams.has(stream)) {
+      quarantinedStreams.add(stream);
       stream.on?.("error", () => {});
     }
+    if (!retired) return;
     try { stream?.end(); } catch {}
     if (process?.exitCode == null && process?.signalCode == null) {
       try { process?.kill?.("SIGKILL"); } catch {}
     }
     try { process?.unref?.(); } catch {}
   };
-  const prepareConnection = (connection: typeof client.connection) => {
-    if (retired) try { connection?.dispose(); } catch {}
+  const quarantine = () => {
+    if (quarantined) return;
+    quarantined = true;
+    client.closed = true;
+    prepareProcess(client.process);
   };
-  // Both pinned SDKs use configurable own fields. Guard them before connect:
-  // a process created after retirement must also have its writes quarantined.
+  const prepareConnection = (connection: typeof client.connection) => {
+    if (connection !== undefined && !guardedConnections.has(connection)) {
+      guardedConnections.add(connection);
+      // Install at assignment, before SDK initialization can send its first
+      // request. Polling the observer is too late for a close/write race.
+      connection.onClose?.(() => {
+        quarantine();
+        // JSON-RPC onClose alone does not reject pending public requests.
+        try { connection.dispose(); } catch {}
+      });
+      connection.onDispose?.(quarantine);
+    }
+    if (quarantined) try { connection?.dispose(); } catch {}
+  };
   type Client = NonNullable<ApiClientInternals["client"]>;
   const guard = <K extends "process" | "connection">(key: K, prepare: (value: Client[K]) => void) => {
     let value = client[key];
@@ -658,11 +677,11 @@ function guardApiTransport(api: ApiClientLike): { retire(): void } | undefined {
     }
     prepare(value);
   };
-  const transport = { retire() {
+  const transport = { get failed() { return quarantined; }, quarantine, retire() {
     if (retired) return;
+    // Protect in-flight callbacks BEFORE disposal rejects their public RPCs.
+    quarantine();
     retired = true;
-    client.closed = true;
-    // Cancel public RPC promises before draining their detached writers.
     prepareConnection(client.connection);
     prepareProcess(client.process);
   } };
@@ -688,19 +707,22 @@ async function boundedClose(api: ApiClientLike, timeoutMs: number): Promise<void
 }
 
 function observeBackend(api: ProjectApiClientLike, id: string) {
-  guardApiTransport(api);
+  const transport = guardApiTransport(api);
   let process: ApiProcessLike | null | undefined;
   let connection: NonNullable<ApiClientInternals["client"]>["connection"];
   let subscriptions: { dispose(): void }[] = [];
   let transportClosed = false;
   let resolve!: (outcome: CaseOutcome) => void;
   const result = new Promise<CaseOutcome>((done) => { resolve = done; });
-  const exit = (code: number | null, signal: NodeJS.Signals | null) => resolve({
-    id, status: "crash", diagnostics: [], executed: true, exitCode: code,
-    ...(signal ? { processFailure: { kind: "signal" as const, signal } }
-      : typeof code === "number" ? { processFailure: { kind: "exit" as const, exitCode: code } } : {}),
-    skipReason: signal ? `API 后端被信号终止（${signal}）` : `API 后端在请求期间退出（status=${code}）`,
-  });
+  const exit = (code: number | null, signal: NodeJS.Signals | null) => {
+    transport?.quarantine();
+    resolve({
+      id, status: "crash", diagnostics: [], executed: true, exitCode: code,
+      ...(signal ? { processFailure: { kind: "signal" as const, signal } }
+        : typeof code === "number" ? { processFailure: { kind: "exit" as const, exitCode: code } } : {}),
+      skipReason: signal ? `API 后端被信号终止（${signal}）` : `API 后端在请求期间退出（status=${code}）`,
+    });
+  };
   const error = (error: Error) => {
     if (process?.pid === undefined) resolve({ id, status: "skip", diagnostics: [], executed: false,
       skipReason: "API 后端未能启动", message: error.message });
@@ -721,21 +743,29 @@ function observeBackend(api: ProjectApiClientLike, id: string) {
       connection = client?.connection;
       const closed = connection?.onClose?.(() => {
         transportClosed = true;
+        transport?.quarantine();
         // JSON-RPC onClose alone does not reject its pending requests.
         try { connection?.dispose(); } catch {}
       });
-      const disposed = connection?.onDispose?.(() => { transportClosed = true; });
+      const disposed = connection?.onDispose?.(() => {
+        transportClosed = true;
+        transport?.quarantine();
+      });
       if (closed) subscriptions.push(closed);
       if (disposed) subscriptions.push(disposed);
     }
     const death = backendDeath(api, id);
-    if (death !== undefined) resolve(death);
+    if (death !== undefined) {
+      transport?.quarantine();
+      resolve(death);
+    }
   };
   inspect();
   const poll = setInterval(inspect, 5);
   return {
     result,
-    get transportClosed() { return transportClosed; },
+    // The assignment guard can see closure before this observer's first poll.
+    get transportClosed() { return transportClosed || transport?.failed === true; },
     async confirmFailure(): Promise<CaseOutcome | undefined> {
       inspect();
       let timer: ReturnType<typeof setTimeout> | undefined;

@@ -26,7 +26,11 @@ interface SdkClient {
 // Each probe is a separate host process, with the actual pinned SDK and adapter
 // factory. A passing in-process assertion would miss an unhandled rejection
 // reported only at host exit. There is deliberately no global error handler.
-async function writerProbe(sdk: string, delayedError: boolean) {
+type WriterProbeMode = "header-then-body" | "delayed-error" | "closed-header-then-body" | "closed-delayed-error";
+
+async function writerProbe(sdk: string, mode: WriterProbeMode) {
+  const delayedError = mode === "delayed-error" || mode === "closed-delayed-error";
+  const closesBeforeRetirement = mode.startsWith("closed-");
   const module = sdk === "TS7" ? await import("typescript-7-1/async")
     : await import(createRequire(realpathSync(join(REPO_ROOT, "config/tsrs-async/node_modules/tsrs/package.json"))).resolve("tsrs/async")) as typeof import("typescript-7-1/async");
   const { API } = module;
@@ -98,6 +102,16 @@ async function writerProbe(sdk: string, delayedError: boolean) {
     const first = adapter.checkProject!("first", input);
     await ready;
     console.log("HEADER-CALLBACK-HELD", sdk);
+    if (closesBeforeRetirement) {
+      const child = children[0]!;
+      // This is the review's actual-SDK close-before-retirement ordering, not
+      // a fabricated request rejection or a call to the owner's termination.
+      child.stdout!.once("close", () => {
+        if (!delayedError) child.stdin!.end();
+        release();
+      });
+      child.stdout!.destroy();
+    }
     console.log("RESULT", sdk, JSON.stringify(await first));
     release();
     await sleep(100);
@@ -118,29 +132,104 @@ async function writerProbe(sdk: string, delayedError: boolean) {
 }
 
 if (process.argv[2] === "--writer-probe") {
-  await writerProbe(process.argv[3]!, process.argv[4] === "delayed-error");
+  await writerProbe(process.argv[3]!, process.argv[4] as WriterProbeMode);
 } else {
   const { describe, test, expect } = await import("bun:test");
   const { spawnSync } = await import("node:child_process");
   describe("retired async transport writers", () => {
     for (const sdk of ["TS7", "TSRS"]) {
-      for (const mode of ["header-then-body", "delayed-error"]) {
+      for (const mode of ["header-then-body", "delayed-error", "closed-header-then-body", "closed-delayed-error"] as const) {
         test.skipIf(sdk === "TSRS" && process.env.TSC_COMPA_TEST_TSRS_ASYNC !== "1")(`${sdk}: ${mode} stays in the retired session; next case ok and host exit 0`, () => {
           const run = spawnSync(process.execPath, [import.meta.path, "--writer-probe", sdk, mode], {
             cwd: REPO_ROOT, env: { ...process.env, TSRS_BINARY: "" }, encoding: "utf8", timeout: 15_000,
           });
           expect(run.error).toBeUndefined();
           expect(run.signal).toBeNull();
-          expect(run.stderr).toBe("");
           expect(run.status).toBe(0);
+          if (sdk === "TSRS" && mode === "closed-header-then-body") {
+            // The native backend reports EOF for the interrupted first RPC.
+            expect(run.stderr.trim().split("\n").filter(Boolean).every((line) => line === "jsonrpc: read content: unexpected EOF")).toBe(true);
+          } else expect(run.stderr).toBe("");
           expect(run.stdout).toContain(`HEADER-CALLBACK-HELD ${sdk}`);
           const result = run.stdout.split("\n").find((line) => line.startsWith(`RESULT ${sdk} `))!;
           const next = run.stdout.split("\n").find((line) => line.startsWith(`NEXT ${sdk} `))!;
-          expect(JSON.parse(result.slice(`RESULT ${sdk} `.length))).toMatchObject({ id: "first", status: "timeout", executed: true });
+          const outcome = JSON.parse(result.slice(`RESULT ${sdk} `.length));
+          if (mode === "closed-header-then-body") expect(outcome).toMatchObject({ id: "first", status: "crash", executed: true });
+          else if (mode === "closed-delayed-error") expect(outcome).toMatchObject({ id: "first", status: "skip", executed: false });
+          else expect(outcome).toMatchObject({ id: "first", status: "timeout", executed: true });
           expect(JSON.parse(next.slice(`NEXT ${sdk} `.length))).toMatchObject({ id: "next", status: "ok", executed: true, diagnostics: [] });
           expect(run.stdout).toContain(`DONE ${sdk} sessions=2`);
         }, 20_000);
       }
+    }
+
+    for (const event of ["close", "dispose"] as const) {
+      test(`${event} at connection assignment quarantines writers without ending or killing the backend`, async () => {
+        const { Writable } = await import("node:stream");
+        const error = new Error("closed connection's delayed write failed");
+        let callback!: (error?: Error | null) => void;
+        let writes = 0, ends = 0, kills = 0;
+        const stream = new Writable({ write(_chunk, _encoding, done) { writes++; callback = done; } });
+        const end = stream.end.bind(stream);
+        stream.end = ((...args: any[]) => { ends++; return end(...args); }) as Writable["end"];
+        const listeners = { close: new Set<() => void>(), dispose: new Set<() => void>() };
+        let disposed = false;
+        const subscribe = (event: "close" | "dispose", listener: () => void) => {
+          listeners[event].add(listener);
+          return { dispose() { listeners[event].delete(listener); } };
+        };
+        const connection = {
+          onClose: (listener: () => void) => subscribe("close", listener),
+          onDispose: (listener: () => void) => subscribe("dispose", listener),
+          dispose() {
+            if (disposed) return;
+            disposed = true;
+            for (const listener of listeners.dispose) listener();
+          },
+        };
+        const child = { stdin: stream, pid: 123, exitCode: null, signalCode: null,
+          kill() { kills++; return true; } };
+        const client: { process: typeof child; connection?: typeof connection; closed?: boolean } = { process: child };
+        const api: ProjectApiClientLike & { client: typeof client } = {
+          client,
+          async createSnapshot() {
+            // These callbacks must be installed by assignment, before the
+            // observer's next poll. No fabricated backend death is involved.
+            client.connection = connection;
+            const pendingWrite = new Promise<void>((resolve, reject) => {
+              stream.write("header", (error) => error ? reject(error) : resolve());
+            });
+            if (event === "close") for (const listener of listeners.close) listener();
+            else connection.dispose();
+            expect(disposed).toBe(true);
+            expect(ends).toBe(0);
+            expect(kills).toBe(0);
+            callback(error);
+            await pendingWrite;
+            await new Promise<void>((resolve, reject) => {
+              stream.write("body", (error) => error ? reject(error) : resolve());
+            });
+            expect(writes).toBe(1);
+            expect(ends).toBe(0);
+            expect(kills).toBe(0);
+            throw new Error("closed without backend death");
+          },
+          async parseCommandLine() { throw new Error("unused"); },
+          async createProgram() { throw new Error("unused"); },
+          close() {},
+        };
+        const adapter = new ProjectAsyncAdapter({ api, manageApi: false });
+        try {
+          expect(await adapter.checkProject("closed", input)).toMatchObject({
+            id: "closed", status: "skip", executed: false, message: "closed without backend death",
+          });
+          // Quarantine by itself is not evidence for a candidate crash and
+          // must not manufacture exit evidence with an intentional kill.
+          expect(ends).toBe(0);
+          expect(kills).toBe(0);
+          expect((await adapter.checkProject("next", input)).executed).toBe(false);
+        } finally { await adapter.close(); stream.destroy(); }
+      });
     }
 
     test("a live transport still delivers write errors to its request", async () => {
