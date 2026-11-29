@@ -39,7 +39,7 @@ describe("evaluateGate", () => {
     expect(report.checks.every((c) => c.ok)).toBe(true);
   });
 
-  test("假阳性/漏报超限、覆盖率不足时失败（失败例）", () => {
+  test("假阳性/漏报超限、诊断命中率不足时失败（失败例）", () => {
     const report = evaluateGate(
       input({
         totals: { ...cleanTotals, fpTotal: 3, missTotal: 2, coverage: 0.95 },
@@ -48,7 +48,7 @@ describe("evaluateGate", () => {
     );
     expect(report.passed).toBe(false);
     const failed = report.checks.filter((c) => !c.ok).map((c) => c.name);
-    expect(failed).toEqual(["假阳性", "漏报", "覆盖率"]);
+    expect(failed).toEqual(["假阳性", "漏报", "诊断命中率"]);
     const text = formatGate(report);
     expect(text).toContain("门禁：失败");
     expect(text).toContain("3 条 > 上限 0 条");
@@ -77,7 +77,7 @@ describe("evaluateGate", () => {
     expect(failed).toEqual(["口径", "执行", "兼容"]);
   });
 
-  test("覆盖率下限在没有期望诊断时无法核对，判失败", () => {
+  test("诊断命中率下限在没有期望诊断时无法核对，判失败", () => {
     const report = evaluateGate(
       input({
         totals: { ...cleanTotals, expectTotal: 0, coverage: null },
@@ -85,7 +85,7 @@ describe("evaluateGate", () => {
       }),
     );
     expect(report.passed).toBe(false);
-    expect(report.checks.find((c) => c.name === "覆盖率")?.detail).toContain("无期望诊断");
+    expect(report.checks.find((c) => c.name === "诊断命中率")?.detail).toContain("无期望诊断");
   });
 });
 

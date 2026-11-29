@@ -387,7 +387,7 @@ export function formatSummary(m: Metrics): string {
     const cls = m.byClass[tag];
     if (cls === undefined) continue;
     lines.push(
-      `分类 ${tag}：跑 ${cls.ran}，假阳性 ${cls.fpCases} 例 / ${cls.fpTotal} 条，覆盖 ${pct(cls.coverage)}，错锚 ${cls.misanchorTotal} 条`,
+      `分类 ${tag}：跑 ${cls.ran}，假阳性 ${cls.fpCases} 例 / ${cls.fpTotal} 条，诊断命中率 ${pct(cls.coverage)}，错锚 ${cls.misanchorTotal} 条`,
     );
   }
   if (m.skips.length > 0) lines.push(`未比较原因：${m.skips.map(([r, n]) => `${r}×${n}`).join("、")}`);

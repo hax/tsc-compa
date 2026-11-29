@@ -1236,14 +1236,14 @@ function v2Movements(previous: ReportModel, current: ReportModel): { regressions
 function computeDelta(previous: ReportModel, current: ReportModel): ReportDelta {
   const scope = scopeOf(previous, current);
   let rows: MetricDeltaRow[] = [
-    metricRow("覆盖率", previous.totals.coverage, current.totals.coverage, (n) => (n * 100).toFixed(1) + "%", "up"),
+    metricRow("诊断命中率", previous.totals.coverage, current.totals.coverage, (n) => (n * 100).toFixed(1) + "%", "up"),
     metricRow("假阳性用例", previous.totals.fpCases, current.totals.fpCases, String, "down"),
     metricRow("假阳性条数", previous.totals.fpTotal, current.totals.fpTotal, String, "down"),
     metricRow("漏报条数", previous.totals.missTotal, current.totals.missTotal, String, "down"),
     metricRow("错锚条数", previous.totals.misanchorTotal, current.totals.misanchorTotal, String, "down"),
     metricRow("跳过用例", previous.totals.skipped, current.totals.skipped, String, "down"),
   ];
-  // 覆盖率变化用百分点展示更直观，覆盖掉上面的百分比差值文本。
+  // 诊断命中率变化用百分点展示更直观，覆盖掉上面的百分比差值文本。
   if (scope.reasons.length === 0 && previous.totals.coverage !== null && current.totals.coverage !== null) {
     rows[0]!.change = formatPctPoints(current.totals.coverage - previous.totals.coverage);
   }
@@ -1356,7 +1356,7 @@ function summaryCards(model: ReportModel): SummaryCard[] {
   }
   cards.push(
     {
-      label: "覆盖率",
+      label: "诊断命中率",
       value: pct(t.coverage),
       note: `${t.hitTotal}/${t.expectTotal} 条期望诊断位置命中`,
       tone: t.coverage === null ? "neutral" : t.coverage >= 0.99 ? "ok" : t.coverage >= 0.9 ? "warn" : "bad",
@@ -2159,7 +2159,7 @@ export function renderMarkdown(model: ReportModel): string {
   lines.push("");
   if (model.caseCoverage) lines.push(`> **${mdText(coverageHeadline(model.caseCoverage))}**`, "");
   lines.push(
-    `> ${mdText(gateConclusion(model))}｜覆盖 ${pct(model.totals.coverage)}｜假阳性 ${model.totals.fpCases} 例 / ${model.totals.fpTotal} 条｜漏报 ${model.totals.missTotal}｜错锚 ${model.totals.misanchorTotal}｜跳过 ${model.totals.skipped}`,
+    `> ${mdText(gateConclusion(model))}｜诊断命中率 ${pct(model.totals.coverage)}｜假阳性 ${model.totals.fpCases} 例 / ${model.totals.fpTotal} 条｜漏报 ${model.totals.missTotal}｜错锚 ${model.totals.misanchorTotal}｜跳过 ${model.totals.skipped}`,
   );
   if (hasNewComparison(model)) {
     lines.push(">");
@@ -2786,7 +2786,7 @@ export function renderHtml(model: ReportModel): string {
   if (model.caseCoverage) sections.push(`<div class="verdict"><strong>${escapeHtml(coverageHeadline(model.caseCoverage))}</strong></div>`);
   sections.push(
     `<div class="verdict${verdictClass}"><strong>${escapeHtml(gateConclusion(model))}</strong>` +
-      `<br>覆盖 ${escapeHtml(pct(model.totals.coverage))}｜假阳性 ${model.totals.fpCases} 例 / ${model.totals.fpTotal} 条` +
+      `<br>诊断命中率 ${escapeHtml(pct(model.totals.coverage))}｜假阳性 ${model.totals.fpCases} 例 / ${model.totals.fpTotal} 条` +
       `｜漏报 ${model.totals.missTotal}｜错锚 ${model.totals.misanchorTotal}｜跳过 ${model.totals.skipped}</div>`,
   );
   if (hasNewComparison(model)) {

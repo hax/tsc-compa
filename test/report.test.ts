@@ -167,11 +167,27 @@ const SAME_V2_SCOPE = {
 };
 
 describe("报告渲染：最小 metrics 输入", () => {
+  test("官方用例尚未全跑时，100% 只标作已比较诊断的命中率", () => {
+    const { markdown, html } = generateReport({ metrics: metricsOf({
+      meta: { coverage: { official: 4, records: 4, restored: 3, executed: 3, compared: 3,
+        rejected: 0, crashed: 0, timedOut: 0, uncovered: 1, byStage: { input: 1, invocation: 0, reference: 0, diagnostics: 0 } } },
+      totals: { cases: 4, ran: 3, skipped: 1, hitTotal: 4, coverage: 1, missTotal: 0 },
+    }), details: BASE_DETAILS, source: ".cache/run" });
+    for (const rendered of [markdown, html]) {
+      expect(rendered.indexOf("覆盖不完整")).toBeGreaterThanOrEqual(0);
+      expect(rendered.indexOf("覆盖不完整")).toBeLessThan(rendered.indexOf("诊断命中率 100.0%"));
+      expect(rendered).toContain("已比较 3");
+      expect(rendered).toContain("测试器未覆盖 1");
+      expect(rendered).toContain("诊断命中率 100.0%");
+      expect(rendered).not.toContain("覆盖 100.0%");
+    }
+  });
+
   test("Markdown 含标题、摘要卡及运行信息", () => {
     const { markdown } = generateReport({ metrics: metricsOf(), details: BASE_DETAILS, source: ".cache/run" });
     expect(markdown).toContain("# tsc-compa 兼容性报告 — 6.0.3");
-    expect(markdown).toContain("覆盖 75.0%");
-    expect(markdown).toContain("| 覆盖率 | 75.0% |");
+    expect(markdown).toContain("诊断命中率 75.0%");
+    expect(markdown).toContain("| 诊断命中率 | 75.0% |");
     expect(markdown).toContain("| 假阳性 | 1 例 / 1 条 |");
     expect(markdown).toContain("| 漏报 | 1 条 |");
     expect(markdown).toContain("两档比较未提供");
@@ -208,7 +224,7 @@ describe("报告渲染：最小 metrics 输入", () => {
     expect(JSON.stringify({ metrics, details })).toBe(snapshot);
   });
 
-  test("残缺 metrics 不崩：缺覆盖率和两档结论时显示未提供", () => {
+  test("残缺 metrics 不崩：缺诊断命中率和两档结论时显示未提供", () => {
     const { markdown, html } = generateReport({
       metrics: { meta: { ...BASE_META, adapter: "none" }, totals: { cases: 1, ran: 1, skipped: 0 } },
       details: [],
@@ -747,7 +763,7 @@ describe("报告 delta 与逐例回归", () => {
     expect(markdown).not.toContain("compiler/unverified.ts");
   });
 
-  test("两份缺少两档结论的报告只对照覆盖率和多报等公共指标", () => {
+  test("两份缺少两档结论的报告只对照诊断命中率和多报等公共指标", () => {
     const previous = {
       metrics: metricsOf({
         totals: { coverage: 1, hitTotal: 4, fpCases: 0, fpTotal: 0, passCases: 3, skipped: 0 },
@@ -960,7 +976,7 @@ describe("报告 CLI（src/report.ts）", () => {
     const htmlA = join(dir, "a.html");
     const r1 = spawnReport(["--from", dir, "--md", mdA, "--html", htmlA]);
     expect(r1.status).toBe(0);
-    expect(readFileSync(mdA, "utf8")).toContain("覆盖率");
+    expect(readFileSync(mdA, "utf8")).toContain("诊断命中率");
     expect(readFileSync(htmlA, "utf8")).toContain("<h2>两档比较</h2>");
     const mdB = join(dir, "b.md");
     const htmlB = join(dir, "b.html");
@@ -1100,7 +1116,7 @@ describe("run.ts 报告接入", () => {
     expect(metrics.totals.coverage).toBe(0);
     expect(metrics.totals.missTotal).toBe(1);
     expect(md).toContain("| 漏报 | 1 条 |");
-    expect(md).toContain("覆盖 0.0%");
+    expect(md).toContain("诊断命中率 0.0%");
     // 未传 --gate 时报告明确写「未启用」，不冒充通过。
     expect(md).toContain("未启用门禁");
     expect(readFileSync(html, "utf8")).toContain("未启用门禁");
