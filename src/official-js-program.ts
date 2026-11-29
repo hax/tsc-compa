@@ -401,7 +401,6 @@ export function officialRootPlan(options: {
   includeBuiltFile?: string | null;
   libFiles?: readonly string[] | null;
   mounts: readonly OfficialJsHostMount[];
-  caseSensitive?: boolean;
 }): OfficialJsRootPlan {
   const steps: OfficialJsRootStep[] = [];
   const programRoots: string[] = [];
@@ -555,7 +554,6 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     compileRoots: raw.rootFiles,
     cwd: raw.vfsCwd,
     configNormalized: raw.configNormalized,
-    caseSensitive,
     includeBuiltFile: typeof raw.effectiveOptions.includeBuiltFile === "string" ? raw.effectiveOptions.includeBuiltFile : null,
     libFiles: typeof raw.effectiveOptions.libFiles === "string"
       ? raw.effectiveOptions.libFiles.split(",").map((value) => value.trim()).filter((value) => value.length > 0)
@@ -742,14 +740,13 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   for (const item of tree) {
     const last = item.writes[item.writes.length - 1]!;
     const writer = documents[last];
-    if (writer === undefined || vfsKey(writer.unitName) !== item.unitName) fail(`tree entry ${item.unitName} does not end with a write to itself`);
+    if (writer === undefined || vfsKey(writer.unitName) !== vfsKey(item.unitName)) fail(`tree entry ${item.unitName} does not end with a write to itself`);
     if (writer.sha256 !== item.sha256 || writer.length !== item.length) fail(`tree entry ${item.unitName} does not match its last write`);
     if (sha256(item.content) !== item.sha256) fail(`tree entry ${item.unitName} content hash does not match`);
     if (item.content.length !== item.length) fail(`tree entry ${item.unitName} content length does not match`);
   }
   const expectedPaths = new Set(documents.map((document) => vfsKey(document.unitName)));
   if (tree.length !== expectedPaths.size) fail("tree does not cover every final document path");
-  const known = new Set(tree.map((item) => item.unitName));
   if (observedTree.length > 0 &&
       canonicalJson(observedTree) !== canonicalJson([...tree].map(({ unitName, sha256: value }) => ({ path: unitName, sha256: value }))
         .sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0))) {
@@ -774,9 +771,11 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   });
   if (rootFiles.length === 0) fail("rootFiles is empty");
 
-  // Roots are raw names; the final VFS addresses them by cwd/case policy.
-  for (const file of rootFiles) if (!known.has(vfsKey(file))) fail(`root ${file} is not among the captured documents`);
-  for (const file of otherFiles) if (!known.has(vfsKey(file))) fail(`other file ${file} is not among the captured documents`);
+  // Roots are raw names; address them by canonical VFS key so the displayed
+  // spelling of the first write (e.g. `A.ts`) is not mistaken for a missing file.
+  const knownKeys = new Set(tree.map((item) => vfsKey(item.unitName)));
+  for (const file of rootFiles) if (!knownKeys.has(vfsKey(file))) fail(`root ${file} is not among the captured documents`);
+  for (const file of otherFiles) if (!knownKeys.has(vfsKey(file))) fail(`other file ${file} is not among the captured documents`);
   const rootSet = new Set(rootFiles);
   for (const file of otherFiles) if (rootSet.has(file)) fail(`${file} is both a root and an other file`);
 
