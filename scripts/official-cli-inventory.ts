@@ -14,7 +14,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 import { sha256 } from "../src/provenance.ts";
 
@@ -236,6 +236,29 @@ function programReceiptOf(value: unknown, index: number, kinds: ReadonlyMap<stri
     if (defaultLibs.length !== 0 || testLibs.length !== 0) {
       fail(`programs[${index}] ${pass} receipt cannot carry loaded libraries`);
     }
+  }
+  // `sourceFileCount` counts program.GetSourceFiles(); every library receipt is
+  // drawn from that same list. More loaded libraries than source files, or a
+  // repeated path, is therefore internally impossible — regardless of class.
+  // Paths use the official POSIX identity: absolute, normalized, no "." or "..".
+  const seenPaths = new Set<string>();
+  for (const [field, list] of [["defaultLibs", defaultLibs], ["testLibs", testLibs]] as const) {
+    for (const lib of list) {
+      const canonical = posix.normalize(lib.path);
+      if (canonical !== lib.path || posix.dirname(canonical) !== "/" && canonical.endsWith("/")) {
+        fail(`programs[${index}].${field} path is not canonical: ${lib.path}`);
+      }
+      if (seenPaths.has(canonical)) {
+        fail(`programs[${index}] repeats a loaded library path across defaultLibs/testLibs: ${canonical}`);
+      }
+      seenPaths.add(canonical);
+    }
+  }
+  if (defaultLibs.length + testLibs.length > sourceFileCount) {
+    fail(`programs[${index}] reports ${defaultLibs.length + testLibs.length} loaded libraries but only ${sourceFileCount} source files`);
+  }
+  if (sourceFileCount === 0 && (defaultLibs.length > 0 || testLibs.length > 0)) {
+    fail(`programs[${index}] has loaded libraries but zero source files; that Program state is impossible`);
   }
   if (pass === "build" && sourceFileCount === 0 && defaultLibs.length === 0 && testLibs.length === 0 && reason === undefined) {
     // A real build can legitimately observe an empty Program (config rejected

@@ -84,6 +84,54 @@ describe("build Program receipts", () => {
       .not.toThrow();
   });
 
+  test("loaded libraries cannot exceed sourceFileCount", () => {
+    const lib = { path: "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts", sha256: sha, bytes: 651 };
+    // Independently reviewed counterexample: keep a genuine library receipt but
+    // claim zero source files. Every library comes from GetSourceFiles(), so
+    // this state cannot exist.
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 0,
+      defaultLibs: [lib], testLibs: [] }] }))
+      .toThrow(/reports 1 loaded libraries but only 0 source files/);
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 1,
+      defaultLibs: [lib, { ...lib, path: "/home/src/tslibs/TS/Lib/lib.es5.d.ts" }], testLibs: [] }] }))
+      .toThrow(/reports 2 loaded libraries but only 1 source files/);
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 2,
+      defaultLibs: [lib], testLibs: [] }] })).not.toThrow();
+  });
+
+  test("a loaded library path repeats neither within nor across categories", () => {
+    const lib = { path: "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts", sha256: sha, bytes: 651 };
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 3,
+      defaultLibs: [lib, { ...lib }], testLibs: [] }] }))
+      .toThrow(/repeats a loaded library path/);
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 3,
+      defaultLibs: [lib], testLibs: [{ ...lib }] }] }))
+      .toThrow(/repeats a loaded library path/);
+    // Distinct paths spanning both categories remain valid.
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 3,
+      defaultLibs: [lib], testLibs: [{ ...lib, path: "/.lib/react.d.ts" }] }] })).not.toThrow();
+  });
+
+  test("loaded library paths use canonical POSIX identity", () => {
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 2,
+      defaultLibs: [{ path: "/home/src/tslibs/TS/Lib/./lib.d.ts", sha256: sha, bytes: 1 }], testLibs: [] }] }))
+      .toThrow(/not canonical/);
+    expect(() => verify({ programs: [{ id: buildRecord.id, pass: "build", sourceFileCount: 2,
+      defaultLibs: [{ path: "/home/src/tslibs/TS/Lib/../Lib/lib.d.ts", sha256: sha, bytes: 1 }], testLibs: [] }] }))
+      .toThrow(/not canonical/);
+  });
+
+  test("a real empty build Program stays valid when it carries its reason", () => {
+    // The checked-in fixture contains a genuine empty receipt; the new count
+    // rules must not reject it.
+    const raw = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "official-cli-build-receipt.actual.json"), "utf8"));
+    const empty = (raw.programs ?? []).filter((program: { pass: string; sourceFileCount: number }) =>
+      program.pass === "build" && program.sourceFileCount === 0);
+    expect(empty.length).toBe(0);
+    const checked = verifyCliInventory(raw);
+    expect(checked.programs?.length).toBeGreaterThan(0);
+  });
+
   test("build receipts without a declared build observer are not authority", () => {
     const lib = { path: "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts", sha256: sha, bytes: 651 };
     expect(() => verify({ observedPasses: ["non-incremental", "incremental"],
