@@ -1,0 +1,155 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { join, posix, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+
+export const pins = {
+  '5.9.3': ['c63de15a992d37f0d6cec03ac7631872838602cb', '92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca', 317],
+  '6.0.3': ['050880ce59e30b356b686bd3144efe24f875ebc8', '5f599342d964cb22e339f12f0d5f6310f7eb819646d44ab9ddbeeadb6aa890a1', 316],
+};
+export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+export const bytesOf = bytes => ({ base64: bytes.toString('base64'), sha256: hash(bytes) });
+export const same = isDeepStrictEqual;
+export function check(ok, message) { if (!ok) throw new Error(message); }
+export function decode(bytes) {
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2, bytes.length - bytes.length % 2)).swap16().toString('utf16le');
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le');
+  return bytes.toString('utf8', bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0);
+}
+export const testsMount = '/.src/tests';
+const projectPrefix = 'tests/cases/projects/';
+const sourcePrefix = 'tests/cases/';
+const diagnosticTitle = source => `Correct errors for ${sourcePrefix}${source}`;
+export function registration(title, tests) {
+  const match = /^Compiling project for .+: testcase tests\/cases\/(project\/.+\.json) \(@module: (commonjs|amd)\)$/.exec(title);
+  check(match && tests.length === 4 && new Set(tests).size === 4 && tests.includes(diagnosticTitle(match[1])), `Invalid registration: ${title}`);
+  const [, source, module] = match;
+  return { id: `${source}#module=${module}`, source, module, diagnostic: `projects tests ${title} ${diagnosticTitle(source)}` };
+}
+function inside(boundary, path) { return path.startsWith(boundary + sep); }
+function safePath(boundary, path) {
+  check(inside(boundary, realpathSync(path)), `Escaping path: ${path}`);
+  return path;
+}
+export function caseBytes(root, source) {
+  check(source.startsWith('project/') && posix.normalize(source) === source && !source.includes('\\'), `Unsafe case path: ${source}`);
+  return readFileSync(safePath(join(root, 'tests/cases/project'), join(root, sourcePrefix, source)));
+}
+export function authorityOf(root, version) {
+  const pin = pins[version];
+  check(Object.hasOwn(pins, version) && pin, `Unsupported runner: ${version}`);
+  const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const packageVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  const runnerSha256 = hash(readFileSync(join(root, 'built/local/run.js')));
+  check(packageVersion === version && commit === pin[0] && runnerSha256 === pin[1], 'Unexpected runner commit, package version or bundle hash');
+  return { root, packageVersion, commit, runnerSha256 };
+}
+export function expectedIds(root, count) {
+  const tree = join(root, 'tests/cases/project');
+  const sources = [];
+  function visit(path) {
+    for (const entry of readdirSync(join(tree, path), { withFileTypes: true })) {
+      const relative = posix.join(path, entry.name);
+      if (entry.isDirectory()) visit(relative);
+      else if (entry.name.endsWith('.json')) sources.push(`project/${relative}`);
+    }
+  }
+  visit('');
+  check(sources.length === count, `Expected ${count} project sources, found ${sources.length}`);
+  return new Set(sources.flatMap(source => ['commonjs', 'amd'].map(module => `${source}#module=${module}`)));
+}
+export function projectLocation(root, projectRoot) {
+  check(typeof projectRoot === 'string' && projectRoot.startsWith(projectPrefix) && !projectRoot.includes('\\') &&
+    !projectRoot.split('/').some(component => !component || component === '.' || component === '..'), `Unsafe projectRoot: ${projectRoot}`);
+  const hostRoot = safePath(join(root, 'tests/cases/projects'), join(root, projectRoot));
+  return { hostRoot, cwd: '/.src/' + projectRoot };
+}
+// The resolver exposes host links as their referent kind and assigns synthetic
+// mode bits. Keep host metadata separate from what the VFS actually returned.
+export function projectTree(root, hostRoot, cwd, vfs) {
+  const out = [];
+  function visit(relative, parents) {
+    const host = join(hostRoot, relative);
+    safePath(join(root, 'tests'), host);
+    const real = realpathSync(host);
+    const path = posix.join(cwd, relative);
+    const link = lstatSync(host);
+    const stats = statSync(host);
+    const kind = stats.isDirectory() ? 'directory' : stats.isFile() ? 'file' : null;
+    check(kind && !parents.includes(real), `Unreadable, unsupported or cyclic project entry: ${path}`);
+    const observed = vfs?.lstatSync(path);
+    check(!observed || (kind === 'directory' ? observed.isDirectory() : observed.isFile()), `VFS entry differs: ${path}`);
+    const row = { path, kind, hostMode: link.mode, hostLink: link.isSymbolicLink() ? readlinkSync(host) : null,
+      vfsMode: observed?.mode ?? (kind === 'directory' ? 0o40755 : 0o100644) };
+    if (kind === 'file') {
+      const bytes = readFileSync(host);
+      const text = decode(bytes);
+      const virtual = vfs ? vfs.readFileSync(path) : Buffer.from(text);
+      check(virtual.equals(Buffer.from(text)), `VFS bytes differ from decoded host bytes: ${path}`);
+      Object.assign(row, { hostSha256: hash(bytes), vfsSha256: hash(virtual) });
+    }
+    out.push(row);
+    if (kind === 'directory') {
+      const entries = readdirSync(host).sort();
+      check(!vfs || same(entries, vfs.readdirSync(path).sort()), `VFS listing differs: ${path}`);
+      for (const entry of entries) visit(posix.join(relative, entry), [...parents, real]);
+    }
+  }
+  visit('', []);
+  return out;
+}
+export function configBytes(root, cwd, requested) {
+  check(typeof requested === 'string' && !requested.includes('\\'), 'Invalid config path');
+  const path = posix.resolve(cwd, requested);
+  check(path.startsWith(`${testsMount}/`), `Config path outside mounted tests: ${path}`);
+  const bytes = readFileSync(safePath(join(root, 'tests'), join(root, path.slice('/.src/'.length))));
+  return { path, requested, ...bytesOf(bytes) };
+}
+
+// Structural/integrity checks against the pinned checkout. The CLI's verify
+// mode also replays the selected tests so self-reported events are not trusted.
+export function verifyCapture(data, { authority, ids }) {
+  check(data.schema === 'tsc-compa-official-js-project-capture' && data.version === 1 && same(data.authority, authority), 'Unexpected capture schema or authority');
+  check(data.selection === null || typeof data.selection === 'string', 'Invalid grep');
+  const seen = new Set();
+  const root = authority.root;
+  const grep = data.selection === null ? null : new RegExp(data.selection);
+  for (const row of data.records) {
+    const { id, module, source, diagnostic } = row;
+    check(ids.has(id) && !seen.has(id) && id === `${source}#module=${module}`, `Unexpected or duplicate ID: ${id}`);
+    seen.add(id);
+    const raw = caseBytes(root, source);
+    const testCase = JSON.parse(decode(raw));
+    const title = `Compiling project for ${testCase.scenario}: testcase ${sourcePrefix}${source} (@module: ${module})`;
+    check(diagnostic === `projects tests ${title} ${diagnosticTitle(source)}`, `Incorrect diagnostic title: ${id}`);
+    if (row.gap) {
+      check(['selection', 'setup', 'input'].includes(row.gap.stage) && typeof row.gap.reason === 'string' && row.gap.reason.length > 0 &&
+        !Object.hasOwn(row, 'reference') && !Object.hasOwn(row, 'input') &&
+        (row.gap.stage === 'selection') === (grep !== null && !grep.test(diagnostic)), `Invalid gap: ${id}`);
+      continue;
+    }
+    check(!grep || grep.test(diagnostic), `Unexpected executed ID: ${id}`);
+    const input = row.input;
+    const { hostRoot, cwd } = projectLocation(root, testCase.projectRoot);
+    check(input.projectRoot === testCase.projectRoot && same(input.caseJson, bytesOf(raw)) && same(input.caseOptions, testCase), `Wrong case bytes or projectRoot: ${id}`);
+    check(input.cwd === cwd && same(input.mount, { source: join(root, 'tests'), target: testsMount }) && input.caseSensitive === true, `Wrong cwd or test mount: ${id}`);
+    check(same(input.tree, projectTree(root, hostRoot, cwd)), `Wrong project tree: ${id}`);
+    const invocation = input.invocation;
+    check((module === 'commonjs' ? 1 : 2) === invocation.moduleKind && Array.isArray(invocation.roots) &&
+      invocation.roots.every(path => typeof path === 'string') && invocation.effectiveCompilerOptions && invocation.harnessCompilerOptions,
+      `Wrong invocation: ${id}`);
+    if (invocation.operation === 'project') {
+      check(invocation.config && same(invocation.config, configBytes(root, cwd, invocation.config.requested)), `Wrong config bytes: ${id}`);
+    } else {
+      check(invocation.operation === 'inputFiles' && invocation.config === null && same(invocation.roots, testCase.inputFiles), `Wrong explicit roots: ${id}`);
+    }
+    const ref = row.reference;
+    check(ref && ref.methodEntered === true && (ref.result === 'passed' || ref.result === 'failed') &&
+      (ref.result === 'passed' ? ref.mocha === 'pass' && ref.reason === null : ref.mocha === 'fail' && typeof ref.reason === 'string' && ref.reason.length > 0) &&
+      Number.isInteger(ref.diagnostics) && ref.diagnostics >= 0 && typeof ref.baselineCompared === 'boolean' &&
+      (ref.result !== 'passed' || ref.baselineCompared === (ref.diagnostics > 0)), `Diagnostic check did not run or has inconsistent evidence: ${id}`);
+  }
+  check(seen.size === ids.size, `Missing official IDs: ${[...ids].filter(id => !seen.has(id)).join(', ')}`);
+  return data;
+}

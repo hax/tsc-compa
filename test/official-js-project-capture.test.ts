@@ -1,0 +1,112 @@
+import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { bytesOf, expectedIds, pins, projectLocation, projectTree, registration, testsMount, verifyCapture } from '../scripts/official-js-project-capture-schema.mjs';
+
+const withScratch = (run: (root: string) => void) => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'project-capture-test-')));
+  try { run(scratch); }
+  finally { rmSync(scratch, { recursive: true, force: true }); }
+};
+
+test('project evidence reconciles all official IDs and rejects bad authority, paths, bytes and diagnostic claims', () => {
+  withScratch(root => {
+    const source = 'project/example.json';
+    const projectRoot = 'tests/cases/projects/example';
+    const caseOptions = { scenario: 'fixture', projectRoot, inputFiles: ['a.ts', 'b.ts'] };
+    const original = Buffer.from(JSON.stringify(caseOptions));
+    mkdirSync(join(root, 'tests/cases/project'), { recursive: true });
+    mkdirSync(join(root, projectRoot), { recursive: true });
+    writeFileSync(join(root, 'tests/cases', source), original);
+    writeFileSync(join(root, projectRoot, 'a.ts'), 'let a = 1;');
+    writeFileSync(join(root, projectRoot, 'b.ts'), 'let b = 2;');
+    symlinkSync('a.ts', join(root, projectRoot, 'link.ts'));
+    const { hostRoot, cwd } = projectLocation(root, projectRoot);
+    const tree = projectTree(root, hostRoot, cwd);
+    expect(tree.find(entry => entry.path.endsWith('link.ts'))?.hostLink).toBe('a.ts');
+    const authority = { root, packageVersion: 'fixture', commit: 'test commit', runnerSha256: 'test hash' };
+    const context = { authority, ids: expectedIds(root, 1) };
+    const diagnostic = `Correct errors for tests/cases/${source}`;
+    const titles = [diagnostic, 'resolution', 'emit', 'declarations'];
+    const title = (module: string) => `Compiling project for fixture: testcase tests/cases/${source} (@module: ${module})`;
+    expect(() => registration(title('amd'), ['resolution'])).toThrow('Invalid registration');
+    const input = { projectRoot, caseJson: bytesOf(original), caseOptions, cwd, caseSensitive: true,
+      mount: { source: join(root, 'tests'), target: testsMount }, tree,
+      invocation: { operation: 'inputFiles', config: null, moduleKind: 1, roots: [...caseOptions.inputFiles],
+        harnessCompilerOptions: { module: 1 }, effectiveCompilerOptions: { module: 1 } } };
+    const reference = { methodEntered: true, diagnostics: 0, baselineCompared: false, mocha: 'pass', result: 'passed', reason: null };
+    const data = { schema: 'tsc-compa-official-js-project-capture', version: 1, authority, selection: null,
+      records: [{ ...registration(title('commonjs'), titles), input, reference },
+        { ...registration(title('amd'), titles), gap: { stage: 'setup', reason: 'Fixture setup failed' } }] };
+    expect(verifyCapture(data, context)).toBe(data);
+    const reject = (mutate: (copy: any) => void, reason: string) => {
+      const copy = structuredClone(data);
+      mutate(copy);
+      expect(() => verifyCapture(copy, context)).toThrow(reason);
+    };
+    reject(copy => copy.records.pop(), 'Missing official IDs');
+    reject(copy => copy.records.push(copy.records[0]), 'Unexpected or duplicate ID');
+    reject(copy => { copy.records[1].id = 'project/extra.json#module=amd'; }, 'Unexpected or duplicate ID');
+    reject(copy => { copy.authority.commit = 'wrong'; }, 'authority');
+    reject(copy => { copy.authority.packageVersion = 'wrong'; }, 'authority');
+    reject(copy => { copy.records[0].input.caseJson.base64 = ''; }, 'Wrong case bytes');
+    reject(copy => { copy.records[0].input.caseJson.sha256 = 'wrong'; }, 'Wrong case bytes');
+    reject(copy => { copy.records[0].input.projectRoot = 'tests/cases/../../'; }, 'projectRoot');
+    reject(copy => { copy.records[0].input.tree[1].path = '/outside'; }, 'Wrong project tree');
+    reject(copy => copy.records[0].input.invocation.roots.reverse(), 'Wrong explicit roots');
+    reject(copy => { copy.records[0].reference.methodEntered = false; }, 'Diagnostic check did not run');
+    reject(copy => { copy.records[0].reference.diagnostics = 1; }, 'Diagnostic check did not run');
+    reject(copy => { copy.records[1].reference = reference; }, 'Invalid gap');
+    expect(() => projectLocation(root, 'tests/cases/projects/../project')).toThrow('Unsafe projectRoot');
+    symlinkSync('missing', join(hostRoot, 'missing.ts'));
+    expect(() => verifyCapture(data, context)).toThrow();
+    rmSync(join(hostRoot, 'missing.ts'));
+    symlinkSync(root, join(hostRoot, 'escape'));
+    expect(() => verifyCapture(data, context)).toThrow('Escaping path');
+  });
+});
+
+const probe = fileURLToPath(new URL('../scripts/fixtures/official-js-project-capture.mjs', import.meta.url));
+for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3-git'], ['6.0.3', '/private/tmp/ts-js-runner-source']] as const) {
+  const override = process.env[`TSC_PROJECT_RUNNER_${version.replaceAll('.', '_')}`];
+  const root = override ?? defaultRoot;
+  const realTest = override || existsSync(join(root, 'built/local/run.js')) ? test : test.skip;
+  realTest(`captures and replays real ProjectRunner ${version} project and explicit inputs`, () => {
+    withScratch(scratch => {
+      const evidence = join(scratch, 'evidence.json');
+      const run = (mode: string, args: string[] = []) => execFileSync('node', [probe, mode, version, root, evidence, ...args],
+        { encoding: 'utf8', timeout: 35_000 });
+      const selected = '(projectOptionTest|declareVariableCollision)\\.json';
+      const official = Number(pins[version][2]) * 2;
+      expect(run('capture', ['--grep', selected])).toContain(`4 complete, ${official - 4} unselected, 0 selected gaps`);
+      expect(run('verify')).toContain(`4 complete, ${official - 4} unselected, 0 selected gaps`);
+      const data = JSON.parse(readFileSync(evidence, 'utf8'));
+      expect(data.records.length).toBe(official);
+      expect(data.authority.runnerSha256).toBe(pins[version][1]);
+      const complete = data.records.filter((row: any) => !row.gap);
+      expect(complete.map((row: any) => row.id).sort()).toEqual(['declareVariableCollision', 'projectOptionTest'].flatMap(source =>
+        ['amd', 'commonjs'].map(module => `project/${source}.json#module=${module}`)));
+      for (const { input, reference, id } of complete) {
+        const config = id.includes('projectOptionTest');
+        expect(input.mount).toEqual({ source: join(realpathSync(root), 'tests'), target: '/.src/tests' });
+        expect(input.cwd).toBe(`/.src/tests/cases/projects/${config ? 'projectOption' : 'declareVariableCollision'}`);
+        expect(input.invocation.roots).toEqual(config ? ['Test/a.ts'] : ['decl.d.ts', 'in1.d.ts', 'in2.d.ts']);
+        expect(input.invocation.moduleKind).toBe(id.endsWith('commonjs') ? 1 : 2);
+        expect(input.invocation.operation).toBe(config ? 'project' : 'inputFiles');
+        expect(input.tree.length).toBe(config ? 75 : 4);
+        expect(reference.result).toBe('passed');
+        expect(reference.baselineCompared).toBe(!config || version === '6.0.3');
+        if (config) {
+          expect(input.invocation.config).toMatchObject({ requested: 'Test/tsconfig.json', ...bytesOf(Buffer.from('{ "files": [ "a.ts" ] }')) });
+          expect(input.invocation.harnessCompilerOptions.project).toBe('Test');
+        } else {
+          expect(input.invocation.config).toBeNull();
+          expect(reference.diagnostics).toBeGreaterThan(0);
+        }
+      }
+    });
+  }, 75_000);
+}
