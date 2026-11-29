@@ -171,8 +171,7 @@ test("curated reports bind the exact configurations for differences and candidat
   index.reports.push({ id: oldCurated.id, candidate, reference, suite, generatedAt, reportPath, runUrl, summary });
   write(join(oldCache, "reports", "index.json"), index);
   write(join(oldCache, "reports", `${oldCurated.id}.json`), oldCurated);
-  // The renderer does not display resultPolicy; use the typed request for the HTML fixture.
-  writeFileSync(join(oldCache, reportPath), reportHtml({ ...oldCurated, request: curated.request }));
+  writeFileSync(join(oldCache, reportPath), reportHtml(oldCurated));
   expect(planExecution(oldCache, oldCurated.id)).toEqual({ cacheHit: false, shouldRun: true });
   expect(() => verifyPublic(oldCache)).toThrow("Invalid or incomplete public report");
   expect(cached(oldCache, oldId)).toBe(true);
@@ -505,7 +504,7 @@ test("validates prepared compiler provenance and exact shard options without pro
   const stage = join(root, "staged");
   const stageCommand = join(checkout, "scripts/stage-public-reports.ts");
   execFileSync(process.execPath, [stageCommand, data, stage]);
-  expect(readFileSync(join(stage, `${report.id}.html`), "utf8")).toBe(reportHtml(report));
+  expect(readFileSync(join(stage, `${report.id}.html`), "utf8")).toBe(reportHtml(report, { showCoverage: true }));
   expect(JSON.parse(readFileSync(join(stage, "catalog.json"), "utf8")).combinations.find((c: { candidate: { id: string }; suite: { id: string } }) => c.candidate.id === "tsz" && c.suite.id === "full").candidate.version).toBe("v0.1.76");
   // A report relabeled to the new tuple but holding the old source/args is
   // still rejected even when its own ID is recomputed.
@@ -610,8 +609,10 @@ test("publishes a complete mixed shard, counts executions once, and preserves an
   verifyPublic(data);
   const staged = join(root, "staged");
   stagePublicReports(data, staged);
-  expect(readFileSync(join(staged, `${old.id}.html`), "utf8")).toBe(oldHtml);
-  expect(readFileSync(join(staged, `${report.id}.html`), "utf8")).toBe(reportHtml(report));
+  expect(readFileSync(join(staged, `${old.id}.html`), "utf8")).toBe(reportHtml(old, { showCoverage: true }));
+  const stagedReport = readFileSync(join(staged, `${report.id}.html`), "utf8");
+  expect(stagedReport).toBe(reportHtml(report, { showCoverage: true }));
+  expect(stagedReport).toContain("覆盖不完整｜官方实例总数、已还原数和实际执行数尚未核实｜已比较 2｜本次计划内未覆盖 1");
   for (const malformed of [
     { ...report, candidateFailures: [failed[0], failed[0]] },
     { ...report, candidateFailures: [failed[0], { ...failed[1], process: { ...failed[1].process, stderr: "hidden" } }] },

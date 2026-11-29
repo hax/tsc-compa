@@ -2,7 +2,7 @@
 // validation as the public writer, then stage only the indexed resources.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { publicCatalog, readIndex, verifyPublic } from "./public-evaluation.ts";
+import { publicCatalog, readIndex, reportHtml, verifyPublic, type Report } from "./public-evaluation.ts";
 
 export function stagePublicReports(data: string, output: string) {
   verifyPublic(data);
@@ -15,9 +15,9 @@ export function stagePublicReports(data: string, output: string) {
   writeJson("catalog.json", publicCatalog());
   writeJson("index.json", index);
   for (const { id } of index.reports) {
-    writeJson(`${id}.json`, JSON.parse(read(`${id}.json`)));
-    // verifyPublic already matched this exact UTF-8 text against reportHtml.
-    writeFileSync(join(output, `${id}.html`), read(`${id}.html`));
+    const report = JSON.parse(read(`${id}.json`)) as Report;
+    writeJson(`${id}.json`, report);
+    writeFileSync(join(output, `${id}.html`), reportHtml(report, { showCoverage: true }));
   }
 }
 

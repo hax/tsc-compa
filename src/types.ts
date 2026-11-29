@@ -3,6 +3,8 @@
 // 设计约束：本仓库不绑定任何实现。适配器可以把实现包成进程内的 API、
 // 每案起一次的 CLI，或者下面协议定义的批量进程（推荐）。
 
+import type { ProjectInput } from "./project-input.ts";
+
 export type Severity = "error" | "warning";
 
 export interface DiagnosticPosition { line: number; col: number }
@@ -34,11 +36,15 @@ export interface RelatedDiagnostic {
  * （tsc CLI 不给），比较时宽度缺失即跳过宽度比较。message 为可选。
  */
 export interface Diagnostic {
-  file: string;
-  line: number;
-  col: number;
+  file?: string;
+  line?: number;
+  col?: number;
+  /** null: the checker confirmed there is no source position; omitted: not available. */
+  location?: null;
   code: number;
-  severity: Severity;
+  /** TypeScript DiagnosticCategory: Warning=0, Error=1, Suggestion=2, Message=3. */
+  category?: number;
+  severity?: Severity;
   /**
    * 主诊断的标记跨度，单位与 col 相同（UTF-16 code unit）。CLI 文本没有范围时
    * 不填；不能用 end - start 之外的字节偏移冒充。
@@ -123,11 +129,22 @@ export interface OptionRejection {
 
 export type OutcomeStatus = "ok" | "skip" | "crash" | "timeout";
 
+/** A native CLI rejection with no TypeScript diagnostic code. */
+export interface CliConfigurationRejection {
+  kind: "cli-option-error";
+  message: string;
+}
+
 /** 适配器对一个用例的答复。非 ok 状态按 SKIP 分类统计，不进入兼容性分母。 */
 export interface CaseOutcome {
   id: string;
   status: OutcomeStatus;
   diagnostics: Diagnostic[];
+  /** Whether the checker was invoked, if not implied by its result. */
+  executed?: boolean;
+  /** The checker reported a configuration rejection; compare to the reference before treating it as incompatibility. */
+  disposition?: "configuration-rejected";
+  configurationRejection?: CliConfigurationRejection;
   skipReason?: string;
   message?: string;
   optionRejection?: OptionRejection;
@@ -193,5 +210,6 @@ export interface Adapter {
   readonly fixedOptions?: CompilerOptions;
   init?(): Promise<void>;
   check(input: CaseInput): Promise<CaseOutcome>;
+  checkProject?(id: string, input: ProjectInput): Promise<CaseOutcome>;
   close?(): Promise<void>;
 }

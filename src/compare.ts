@@ -4,6 +4,8 @@
 // 多报错误、漏报、错锚按新的对应关系汇总；错锚仍不重复计入 fp/miss。
 
 import { comparisonFields, compareDiagnostics, type ComparisonField, type ComparisonOptions, type DiagnosticComparison, type FieldStatus, type Verdict } from "./comparison.ts";
+import { coverageHeadline, type CaseCoverage, type CoverageSummary } from "./coverage.ts";
+import { formatDiagnosticLocation } from "./diagnostic.ts";
 import type { GateProfile, GateReport } from "./gate.ts";
 import type { RatchetStateRegression } from "./ratchet.ts";
 import type { CaseOutcome, CompilerOptions, Diagnostic, OptionRejection, ToolIdentity } from "./types.ts";
@@ -14,6 +16,8 @@ export interface CaseRecord {
   id: string;
   status: "ran" | "skip";
   skipReason?: string;
+  /** Per-case restoration and execution evidence, independent of diagnostics. */
+  coverage?: CaseCoverage;
   /** Structured evidence that the candidate declined this configuration. */
   optionRejection?: OptionRejection;
   /** 静态 + 运行期标签，见 src/classify.ts。 */
@@ -114,6 +118,7 @@ export interface RunMeta {
   expectationSource?: "tsc" | "official-baseline" | "ts7-api";
   generatedAt: string;
   selectedCases: number;
+  coverage?: CoverageSummary;
   executionFailures?: { id: string; side: "reference" | "candidate"; status: "crash" | "timeout"; reason: string }[];
   manifest?: { path: string; sha256: string; selectedIdsSha256: string; selectedTargetsSha256?: string; parsedInputsSha256: string; officialInputsSha256?: string };
   options?: { strategy: "defaults" | "aligned"; referenceBaseArgs: string[]; sharedArgs: string[]; candidateArgs: string[]; candidateEnvArgs: string[]; candidateEnvArgsIgnored?: true; onlyClasses: string[]; excludeClasses: string[] };
@@ -193,7 +198,7 @@ export interface Metrics {
   samples: { fp: string[]; miss: string[]; messageDiff: string[] };
 }
 
-const fmtDiag = (id: string, d: Diagnostic): string => `${id} ${d.file}:${d.line + 1}:${d.col + 1} TS${d.code}`;
+const fmtDiag = (id: string, d: Diagnostic): string => [id, formatDiagnosticLocation(d), `TS${d.code}`].filter(Boolean).join(" ");
 
 const topEntries = (m: Map<number, number>, n: number): [string, number][] =>
   [...m.entries()]
@@ -370,11 +375,12 @@ export function formatSummary(m: Metrics): string {
   const t = m.totals;
   const pct = (x: number | null): string => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
   const lines = [
-    `tsc-compa ${m.meta.suite} — 用例 ${t.cases}：完成 ${t.ran}，跳过 ${t.skipped}`,
+    `tsc-compa ${m.meta.suite} — ${t.cases} 条记录：已比较 ${t.ran}，未比较 ${t.skipped}`,
     `兼容：${m.comparison.compatibility.pass} 通过 / ${m.comparison.compatibility.fail} 失败 / ${m.comparison.compatibility.unknown} 无法确认；` +
       `严格一致：${m.comparison.strict.pass} 通过 / ${m.comparison.strict.fail} 失败 / ${m.comparison.strict.unknown} 无法确认`,
-    `假阳性 ${t.fpCases} 用例 / ${t.fpTotal} 条；覆盖 ${t.hitTotal}/${t.expectTotal} = ${pct(t.coverage)}；漏报 ${t.missTotal}；错锚 ${t.misanchorCases} 用例 / ${t.misanchorTotal} 条（不计入 fp/miss）`,
+    `假阳性 ${t.fpCases} 用例 / ${t.fpTotal} 条；诊断命中 ${t.hitTotal}/${t.expectTotal} = ${pct(t.coverage)}；漏报 ${t.missTotal}；错锚 ${t.misanchorCases} 用例 / ${t.misanchorTotal} 条（不计入 fp/miss）`,
   ];
+  if (m.meta.coverage !== undefined) lines.unshift(coverageHeadline(m.meta.coverage));
   if (m.byCode.fp.length > 0) lines.push(`top fp：${m.byCode.fp.map(([c, n]) => `${c}×${n}`).join(" ")}`);
   if (m.byCode.miss.length > 0) lines.push(`top miss：${m.byCode.miss.map(([c, n]) => `${c}×${n}`).join(" ")}`);
   for (const tag of ["suite:compiler", "suite:conformance"]) {
@@ -384,7 +390,7 @@ export function formatSummary(m: Metrics): string {
       `分类 ${tag}：跑 ${cls.ran}，假阳性 ${cls.fpCases} 例 / ${cls.fpTotal} 条，覆盖 ${pct(cls.coverage)}，错锚 ${cls.misanchorTotal} 条`,
     );
   }
-  if (m.skips.length > 0) lines.push(`skip：${m.skips.map(([r, n]) => `${r}×${n}`).join("、")}`);
+  if (m.skips.length > 0) lines.push(`未比较原因：${m.skips.map(([r, n]) => `${r}×${n}`).join("、")}`);
   if (m.optionCoverage !== undefined) {
     const { compared, rejected, byCategory } = m.optionCoverage;
     lines.push(`选项口径：实际比较 ${compared} 项；选项拒绝 ${rejected} 项（属于跳过，不进入比较分母）` +

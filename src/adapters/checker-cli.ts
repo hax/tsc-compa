@@ -14,7 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIXED_STRICT_ESNEXT, materializeCase } from "../case.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
-import { renderDiagnostics, utf16Width } from "./cli.ts";
+import type { ProjectInput } from "../project-input.ts";
+import { parseJsonProjectOutput, renderDiagnostics, utf16Width } from "./cli.ts";
+import { projectInvocationArgv, runProjectCli } from "./project-cli.ts";
 
 
 interface CheckerJsonDiagnostic {
@@ -49,6 +51,18 @@ export class CheckerCliAdapter implements Adapter {
     this.name = options.name ?? "checker-cli";
     this.bin = options.bin;
     this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  /** Shared project executor; `--json` remains the checker-specific output contract. */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    return runProjectCli(id, input, {
+      invocation: (materialized) => ({
+        args: [this.bin, "--json", ...projectInvocationArgv(materialized)],
+        timeoutMs: this.timeoutMs,
+        lastNormalExit: 1,
+      }),
+      parse: parseJsonProjectOutput,
+    });
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {

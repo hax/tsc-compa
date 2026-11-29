@@ -117,3 +117,14 @@ test("multiline end positions and nested diagnostic metadata affect strict field
   expect(result.strict).toBe("fail");
   expect(result.fields).toMatchObject({ width: "different", messageChain: "different", related: "different", location: "equal" });
 });
+
+test("known positionless and unknown-position diagnostics are distinct evidence", () => {
+  const global: Diagnostic = { code: 5023, location: null, category: 1, message: "Unknown compiler option." };
+  const unknown: Diagnostic = { code: 5023, category: 1 };
+  const source = d({ code: 5023 });
+  expect(compareDiagnostics([global], [global]).matches).toHaveLength(1);
+  expect(compareDiagnostics([global], [global]).compatibility).toBe("pass");
+  expect(compareDiagnostics([global], [source]).compatibility).toBe("fail");
+  expect(compareDiagnostics([global], [unknown]).compatibility).toBe("unknown");
+  expect(compareDiagnostics([], [{ code: 90010, location: null, category: 2 }]).compatibility).toBe("pass");
+});

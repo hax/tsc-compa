@@ -5,6 +5,7 @@
 - [`discover.ts`](discover.ts)、[`case.ts`](case.ts) 与 [`classify.ts`](classify.ts)：发现、解析和筛选用例。
 - [`baselines.ts`](baselines.ts)、[`tsc.ts`](tsc.ts) 与 [`officialBaseline.ts`](officialBaseline.ts)：选择参考配置、生成或读取参考诊断。
 - [适配器](adapters/README.md)负责运行候选；[`compare.ts`](compare.ts) 与 [`comparison.ts`](comparison.ts) 负责匹配诊断及判断兼容和严格一致。
+- [`project-input.ts`](project-input.ts) 定义项目输入；[`project-runner.ts`](project-runner.ts) 和 [`run-projects.ts`](run-projects.ts) 逐案记录还原、执行、比较及未覆盖原因。
 - [`gate.ts`](gate.ts)、[`ratchet.ts`](ratchet.ts)、[`report.ts`](report.ts) 分别负责门禁、回归记录和报告渲染；[`perf.ts`](perf.ts) 提供不影响门禁的性能附录。
 
 编排与部署逻辑放在[脚本目录](../scripts/README.md)，不混入诊断比较。改比较口径、CLI 或报告字段时，

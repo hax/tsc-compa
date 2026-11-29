@@ -252,9 +252,9 @@ function main(): void {
     const summary = aggregate(readJson<Plan>(planPath), root);
     mkdirSync(out, { recursive: true });
     writeJson(join(out, "summary.json"), summary);
-    const lines = ["# TS7 全量类型检查对照", "", `参考：\`${summary.source}\`；测试集：\`${summary.corpusRef}\``, "",
+    const lines = ["# TS7 官方类型检查对照", "", "**覆盖不完整：官方实例总数、已还原数和实际执行数尚未核实。下表的比较数不是官方覆盖率。**", "", `参考：\`${summary.source}\`；测试集：\`${summary.corpusRef}\``, "",
       `每个候选计划 ${summary.sourceFiles} 个源文件、${summary.records} 条配置记录（包括未展开的跳过项）。${summary.complete ? "所有分片已核对。" : `结果不完整：${summary.issues.length} 个问题。`}`, "",
-      "| 候选 | 分片 | 完成 / 跳过 | 兼容（通 / 败 / 未知） | 严格（通 / 败 / 未知） | 命中 / 期望 | 多报 / 漏报 / 错锚 |",
+      "| 候选 | 分片 | 已比较 / 未比较（计划内） | 兼容（通 / 败 / 未知） | 严格（通 / 败 / 未知） | 命中 / 期望 | 多报 / 漏报 / 错锚 |",
       "| --- | --- | --- | --- | --- | --- | --- |",
       ...summary.candidates.map((r) => `| ${r.candidate} | ${r.shards}/${summary.shards} | ${r.ran} / ${r.skipped} | ${r.compatibility.pass} / ${r.compatibility.fail} / ${r.compatibility.unknown} | ${r.strict.pass} / ${r.strict.fail} / ${r.strict.unknown} | ${r.hits} / ${r.expected} | ${r.fp} / ${r.missed} / ${r.misanchor} |`),
       "", "逐案明细见 `full-<候选>-<分片>` 产物；全部跳过原因与执行问题见 `full-summary` 中的 `summary.json`。", ""];
