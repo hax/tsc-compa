@@ -235,9 +235,12 @@ export function bunProjectParse(root: string, cwd: string, stdout: string, stder
   }
   const merged = mergeDiagnostics(root, stdout, stderr, cwd);
   const { diagnostics } = merged;
-  const optionError = diagnostics.length === 0 ? cliOptionError(stdout, stderr) : null;
+  const optionError = exitCode === 1 ? cliOptionError(stdout, stderr) : null;
   if (optionError !== null) {
-    return { status: "skip", diagnostics: [], reason: `Bun check 拒绝不支持的选项：${optionError}`, message: text.slice(0, 300) };
+    return { status: "ok", diagnostics, disposition: "configuration-rejected",
+      configurationRejection: { kind: "cli-option-error", message: optionError },
+      ...(diagnostics.length > 0 ? { fullText: renderedOf(diagnostics) } : {}),
+    };
   }
 
   // A parsed diagnostic is not complete evidence if the checker also printed

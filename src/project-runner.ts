@@ -6,13 +6,14 @@ import { isConfigurationRejection } from "./configuration-diagnostics.ts";
 import type { CaseOutcome } from "./types.ts";
 
 export type ProjectRestoration = { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string };
-export type ProjectReference = Pick<CaseOutcome, "diagnostics" | "fullText" | "exitCode" | "rawOutput" | "disposition">;
+export type ProjectReference = Pick<CaseOutcome, "diagnostics" | "fullText" | "exitCode" | "rawOutput" | "disposition" | "configurationRejection">;
 export type ReferenceEvidence = { status: "ok"; outcome: ProjectReference } | { status: "uncovered"; reason: string };
 export type ProjectChecker = (id: string, input: ProjectInput) => Promise<CaseOutcome>;
 
 export interface ProjectCaseRecord extends CaseRecord {
   coverage: CaseCoverage;
   processFailure?: CaseOutcome["processFailure"];
+  configurationRejection?: CaseOutcome["configurationRejection"];
   inputEvidence?: {
     sha256: string;
     cwd: string;
@@ -54,6 +55,7 @@ export async function runProjectCase(
     expectedExitCode: expected?.exitCode ?? null, actualExitCode: outcome.exitCode ?? null,
     expectedRawOutput: expected?.rawOutput, actualRawOutput: outcome.rawOutput,
     processFailure: outcome.processFailure,
+    configurationRejection: outcome.configurationRejection,
   };
   const unavailable = (stage: UncoveredStage, reason: string): ProjectCaseRecord =>
     ({ ...uncovered(id, stage, reason, true, executed), ...evidence });
@@ -67,10 +69,14 @@ export async function runProjectCase(
   }
   if (outcome.status !== "ok") return unavailable("diagnostics", reason);
   if (reference.status !== "ok") return unavailable("reference", reference.reason);
-  if (outcome.disposition === "configuration-rejected" && outcome.diagnostics.length > 0 &&
-      reference.outcome.disposition !== "configuration-rejected" &&
-      !reference.outcome.diagnostics.some(isConfigurationRejection)) {
-    return candidateResult("configuration-rejected", `${outcome.skipReason ?? "检查器拒绝了配置"}${outcome.message ? `：${outcome.message}` : ""}`);
+  const expectsRejection = reference.outcome.disposition === "configuration-rejected" || reference.outcome.diagnostics.some(isConfigurationRejection);
+  const nativeRejection = outcome.configurationRejection;
+  if (outcome.disposition === "configuration-rejected" && (outcome.diagnostics.length > 0 || nativeRejection !== undefined) && !expectsRejection) {
+    const detail = nativeRejection?.message ?? outcome.message;
+    return candidateResult("configuration-rejected", `${outcome.skipReason ?? "检查器拒绝了配置"}${detail ? `：${detail}` : ""}`);
+  }
+  if (nativeRejection !== undefined) {
+    return unavailable("diagnostics", "候选拒绝调用，但未提供可与参考对照的配置诊断");
   }
   const record = compareCase(id, reference.outcome.diagnostics, outcome.diagnostics, [], {
     equivalentCodes, expectedOutput: reference.outcome.fullText, actualOutput: outcome.fullText,
