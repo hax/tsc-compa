@@ -11,7 +11,7 @@
 
 ## 官方清单和候选评测分别运行
 
-- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 读取已固定的 TS 7.1 `compiler`／`conformance` Program 清单，再使用发布版后端分片执行。默认用同版本 `ts7-api` 校准；全量仅由显式手动执行或默认分支证据收集任务启动。最多 8 片；分片共用 80 分钟的超时额度。汇总工件 `official-project-summary` 对账每个 ID，即使缺片也会列出未覆盖并让 CI 失败。
+- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 读取已固定的 TS 7.1 `compiler`／`conformance` Program 清单，再使用发布版后端分片执行。默认用同版本 `ts7-api` 校准；全量仅由显式手动执行或默认分支证据收集任务启动。最多 8 片；分片共用 80 分钟的超时额度。汇总工件 `official-project-summary` 对账每个可执行 ID，即使缺片也会列出未覆盖并让 CI 失败。`summary.json` 的 `runnerExclusions` 单列官方排除的源用例、配置和原因，不并入测试器未覆盖或候选结果。
 - [`official-js-reference`](../.github/workflows/official-js-reference.yml) 核对固定 TS 5.9.3、6.0.3 的 `compiler`、`conformance`、ProjectRunner 参考诊断，以及 TranspileRunner 的输出基线。工件为 `official-js-inventory-<版本>`，不运行外部候选。
 - [`official-ts71-cli`](../.github/workflows/official-ts71-cli.yml) 和 [`official-ts71-build`](../.github/workflows/official-ts71-build.yml) 复用固定的官方调用记录，再用发布版原生程序回放可还原的检查与构建。
 - [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 校验已留存的官方 TranspileBaselineRunner 参考工件；核对时不运行候选，也不重新构建上游。

@@ -312,3 +312,21 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
     });
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
+
+test("official exclusions retain their IDs and reasons without changing candidate totals", () => {
+  const gated: OfficialInventoryEntry = { ...entries[0]!, id: "gated",
+    configuration: { ...entries[0]!.configuration!, executionGate: "skip-unsupported-option", executionGateReason: "module=system" } };
+  const skipped: OfficialInventoryEntry = { ...entries[1]!, id: "skipped", configuration: null,
+    status: "skipped-by-runner", runnerSkipReason: "skippedTests" };
+  fixture((root, write) => {
+    write(1, metaFor(["c"]), [compared("c")]);
+    const summary = aggregateOfficialProjects({ ...inventory, entries: [gated, skipped, entries[2]!] }, INVENTORY_HASH, root, 1);
+    expect(summary.errors).toEqual([]);
+    expect(summary.records.map(({ id }) => id)).toEqual(["c"]);
+    expect(summary.coverage).toMatchObject({ restored: 1, executed: 1, compared: 1, uncovered: 0 });
+    expect(summary.runnerExclusions).toEqual([
+      { id: "gated", suite: "compiler", source: "compiler/a.ts", kind: "configuration", gate: "skip-unsupported-option", reason: "module=system" },
+      { id: "skipped", suite: "compiler", source: "compiler/b.ts", kind: "source", reason: "skippedTests" },
+    ]);
+  });
+});

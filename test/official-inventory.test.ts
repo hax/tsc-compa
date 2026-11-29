@@ -67,7 +67,26 @@ describe("official inventory envelope", () => {
     expect(() => verifyOfficialInventory(alter((value) => { value.entries[1].id = value.entries[0].id; }))).toThrow("duplicate ID");
     expect(() => verifyOfficialInventory(alter((value) => { value.entries[0].sourceSha256 = ""; }))).toThrow("sourceSha256");
     expect(() => verifyOfficialInventory(alter((value) => { value.entries[0].reference.runnerDiagnosticCount = 1; }))).toThrow("contradicts official-run-zero");
-    expect(() => verifyOfficialInventory(alter((value) => { value.authority.categories[0].enumeratedInstances++; }))).toThrow("does not match categories");
+    expect(() => verifyOfficialInventory(alter((value) => { value.authority.categories[0].enumeratedInstances++; }))).toThrow("compiler.enumeratedInstances does not match entries");
+  });
+
+  test("rejects shifted category counts even when every global total still agrees", () => {
+    const valid = generateOfficialInventory("/nonexistent", raw([
+      config("target=es2015", "A(target=es2015).ts", 0),
+      config("target=es5", "A(target=es5).ts", 0, "skip-unsupported-option"),
+    ]));
+    for (const key of ["enumeratedSources", "runnerSkippedSources", "enumeratedInstances", "executionGatedInstances"] as const) {
+      const forged = structuredClone(valid);
+      forged.authority.categories[0]![key]--;
+      forged.authority.categories[1]![key]++;
+      expect(() => verifyOfficialInventory(forged)).toThrow(`compiler.${key} does not match entries`);
+    }
+    const missingReason = structuredClone(valid);
+    missingReason.entries[2]!.runnerSkipReason = "  ";
+    expect(() => verifyOfficialInventory(missingReason)).toThrow("skipped source with a reason");
+    const falseReason = structuredClone(valid);
+    falseReason.entries[0]!.configuration!.executionGateReason = "not excluded";
+    expect(() => verifyOfficialInventory(falseReason)).toThrow("executionGateReason contradicts the gate");
   });
 
   test("never promotes a missing baseline or gated configuration to official zero", () => {
