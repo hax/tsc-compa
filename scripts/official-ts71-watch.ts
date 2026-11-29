@@ -1,0 +1,189 @@
+// Observe real, pinned tsctests Watch/BuildWatch invocations. A phase records
+// the before/after VFS, file changes sent to the mock backend, official output and registered
+// watches without implementing or replacing the official test. This is
+// reference evidence only, not proof that a standalone external CLI replays
+// these mock-backend timelines.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
+import { sha256 } from "../src/provenance.ts";
+import { verifyCliInventory, type CliInventoryEvidence } from "./official-cli-inventory.ts";
+
+const packagePath = "tsc/internal/execute/tsctests";
+const baselineRoot = "tsc/testdata/baselines/reference";
+const probeFile = fileURLToPath(new URL("./fixtures/official-ts71-watch-probe_test.go.txt", import.meta.url));
+const byteOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const fail = (reason: string): never => { throw new Error(`Invalid Watch evidence: ${reason}`); };
+function replaceOnce(source: string, anchor: string, replacement: string): string {
+  if (source.indexOf(anchor) < 0 || source.indexOf(anchor) !== source.lastIndexOf(anchor)) return fail(`official anchor changed: ${anchor}`);
+  return source.replace(anchor, replacement);
+}
+
+export function instrumentWatchRunner(source: string): string {
+  let hooked = replaceOnce(source, "sys := newTestSys(test, false)", "sys := newTestSys(test, false)\n\t\twatchEvidence := beginWatchObservation(t, test, sys, scenario)");
+  hooked = replaceOnce(hooked, "result := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)",
+    `watchEvidence.phaseStart(-1, "initial", "initial-command", test.commandLineArgs, sys, nil)
+\t\tresult := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)
+\t\tif watchEvidence != nil {
+\t\t\twatchEvidence.commandCompleted(int(result.Status))
+\t\t\twatchEvidence.WatcherCreated = result.Watcher != nil
+\t\t}
+\t\twatchEvidence.phaseEnd(sys, result.Watcher != nil)`);
+  hooked = replaceOnce(hooked, "test.executeCommand(ctx, sys, baselineBuilder, commandLineArgs)",
+    `watchEvidence.phaseStart(index, do.caption, "new-command", commandLineArgs, sys, nil)
+\t\t\t\t\tcommandResult := test.executeCommand(ctx, sys, baselineBuilder, commandLineArgs)
+\t\t\t\t\twatchEvidence.commandCompleted(int(commandResult.Status))`);
+  hooked = replaceOnce(hooked, "sys.mockWatchBackend.SendChangedPaths(changedPaths)",
+    `watchEvidence.phaseStart(index, do.caption, "watch-cycle", nil, sys, changedPaths)
+\t\t\t\t\tsys.mockWatchBackend.SendChangedPaths(changedPaths)`);
+  hooked = replaceOnce(hooked, "result.Watcher.DoCycle()\n\t\t\t\t}\n", "result.Watcher.DoCycle()\n\t\t\t\t}\n\t\t\t\twatchEvidence.phaseEnd(sys, result.Watcher != nil)\n");
+  return replaceOnce(hooked, "\t\tbaseline.Run(t,", "\t\twatchEvidence.finish(baselineBuilder.String())\n\t\tbaseline.Run(t,");
+}
+
+function assertEvidence(value: unknown): asserts value is WatchObservation[] {
+  if (!Array.isArray(value)) fail("expected an array of observations");
+  for (const row of value as unknown[]) {
+    if (typeof row !== "object" || row === null) fail("observation is not an object");
+    const item = row as Record<string, unknown>;
+    if (typeof item.id !== "string" || !item.id || typeof item.baselinePath !== "string" ||
+        !/^(tscWatch|tsbuildWatch)\/.+\.js$/.test(item.baselinePath) || item.baselinePath.split("/").some((p) => !p || p === "." || p === "..") ||
+        typeof item.baselineSha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.baselineSha256) ||
+        typeof item.cwd !== "string" || !item.cwd || typeof item.caseSensitive !== "boolean" ||
+        typeof item.tty !== "boolean" || typeof item.watcherCreated !== "boolean" ||
+        typeof item.windowsRoot !== "string" ||
+        !(item.env === null || (typeof item.env === "object" && !Array.isArray(item.env) && Object.values(item.env).every((v) => typeof v === "string"))) ||
+        !Array.isArray(item.phases) || item.phases.length === 0) fail(`invalid invocation ${String(item.id)}`);
+    for (const [index, p] of (item.phases as WatchPhase[]).entries()) {
+      const operation = index === 0 ? "initial-command" : item.watcherCreated ? "watch-cycle" : "new-command";
+      if (typeof p !== "object" || p === null || p.operation !== operation || p.index !== index - 1 || typeof p.caption !== "string" || !p.caption ||
+          !(p.args === null || (Array.isArray(p.args) && p.args.every((v) => typeof v === "string"))) ||
+          (operation === "watch-cycle" ? p.args !== null || p.exitStatus !== null :
+            typeof p.exitStatus !== "number" || !Number.isSafeInteger(p.exitStatus) || p.exitStatus < 0) ||
+          (operation !== "watch-cycle" && Array.isArray(p.changes) && p.changes.length !== 0) ||
+          typeof p.output !== "string" || typeof p.registrations !== "string" || !Array.isArray(p.changes) ||
+          p.changes.some((c) => typeof c?.Path !== "string" || !c.Path || typeof c.Deleted !== "boolean")) fail(`invalid phase ${item.id}[${index}]`);
+      for (const snapshot of [p.before, p.after]) {
+        if (!Array.isArray(snapshot) || snapshot.some((f, i) => typeof f?.path !== "string" || !f.path ||
+          (f.kind !== "file" && f.kind !== "symlink") || !/^[a-f0-9]{64}$/.test(f.sha256) ||
+          (i > 0 && byteOrder(snapshot[i - 1]!.path, f.path) >= 0))) fail(`invalid snapshot ${item.id}[${index}]`);
+      }
+    }
+  }
+}
+
+type WatchFile = { path: string; kind: "file" | "symlink"; sha256: string };
+type WatchPhase = { index: number; caption: string; operation: "initial-command" | "new-command" | "watch-cycle";
+  args: string[] | null; exitStatus: number | null; changes: { Path: string; Deleted: boolean }[];
+  before: WatchFile[]; after: WatchFile[]; output: string; registrations: string };
+type WatchObservation = { id: string; baselinePath: string; baselineSha256: string; cwd: string; caseSensitive: boolean; tty: boolean;
+  env: Record<string, string> | null; windowsRoot: string; watcherCreated: boolean; phases: WatchPhase[] };
+
+export function readWatchCapture(value: unknown) {
+  if (typeof value !== "object" || value === null || !("observations" in value) || !("contents" in value) ||
+      typeof value.contents !== "object" || value.contents === null || Array.isArray(value.contents)) return fail("missing observations or content table");
+  const observations = value.observations;
+  assertEvidence(observations);
+  const referenced = new Set(observations.flatMap((row) => row.phases.flatMap((phase) =>
+    [...phase.before, ...phase.after].map((file) => file.sha256))));
+  const contents = value.contents as Record<string, unknown>;
+  for (const [digest, encoded] of Object.entries(contents)) {
+    if (!referenced.has(digest) || typeof encoded !== "string") return fail(`unexpected content entry: ${digest}`);
+    const bytes = Buffer.from(encoded, "base64");
+    if (bytes.toString("base64") !== encoded || sha256(bytes) !== digest) return fail(`content hash mismatch: ${digest}`);
+    referenced.delete(digest);
+  }
+  if (referenced.size > 0) return fail(`missing content: ${[...referenced][0]}`);
+  return { observations, contents };
+}
+
+export function reconcileWatchObservations(inventory: CliInventoryEvidence, observed: unknown, reference: (path: string) => string | null) {
+  assertEvidence(observed);
+  const expected = new Map(inventory.records.filter((row) => row.kind === "watch").map((row) => [row.id, row]));
+  const seen = new Map<string, WatchObservation>();
+  const issues: string[] = [];
+  const duplicate = new Set<string>();
+  for (const row of observed) {
+    if (!expected.has(row.id)) { issues.push(`unexpected Watch invocation: ${row.id}`); continue; }
+    if (seen.has(row.id)) { duplicate.add(row.id); issues.push(`duplicate Watch invocation: ${row.id}`); continue; }
+    seen.set(row.id, row);
+  }
+  const candidateGap = { status: "uncovered", reason: "candidate watch lifecycle and mock file events have not been replayed" } as const;
+  const records = [...expected.values()].map((entry) => {
+    const observation = seen.get(entry.id);
+    if (!observation || duplicate.has(entry.id)) return { id: entry.id, reference: "uncovered" as const,
+      reason: duplicate.has(entry.id) ? "duplicate reference observation" : "missing reference observation", candidate: candidateGap };
+    const refPath = `${entry.baseline}/${entry.scenario}/${entry.baselineId.slice(entry.baseline.length + 1).replaceAll(" ", "-")}.js`;
+    if (observation.baselinePath !== refPath || observation.phases.length !== entry.edits + 1 || observation.phases[0]!.changes.length !== 0 ||
+        JSON.stringify(observation.phases[0]!.args) !== JSON.stringify(entry.args) ||
+        JSON.stringify(Object.keys(observation.env ?? {}).sort(byteOrder)) !== JSON.stringify([...entry.envKeys].sort(byteOrder)) ||
+        observation.caseSensitive === entry.ignoreCase || observation.windowsRoot !== entry.windowsStyleRoot ||
+        observation.cwd !== (entry.cwd || "/home/src/workspaces/project")) {
+      return { id: entry.id, reference: "uncovered" as const, reason: "observation disagrees with independent invocation inventory", candidate: candidateGap };
+    }
+    const trusted = reference(refPath);
+    if (trusted === null || trusted !== observation.baselineSha256) return { id: entry.id, reference: "uncovered" as const,
+      reason: trusted === null ? "missing pinned baseline" : "official execution did not match the pinned baseline", candidate: candidateGap };
+    return { id: entry.id, reference: "baseline-matched" as const, observation,
+      candidate: candidateGap };
+  });
+  return { scope: "tsctests CLI watch and build-watch", runnerCommit: inventory.runnerCommit, officialInstances: records.length,
+    referenceMatched: records.filter((row) => row.reference === "baseline-matched").length,
+    candidateExecuted: 0, compared: 0, coverageComplete: false,
+    candidateGap: "候选尚未重现官方模拟文件事件、构建周期及注册 watcher 行为。", issues, records };
+}
+
+if (import.meta.main) {
+  const [checkoutArg, inventoryPath, outputPath, pattern, extra] = process.argv.slice(2);
+  if (!checkoutArg || !inventoryPath || !outputPath || extra !== undefined) throw new Error("Usage: official-ts71-watch.ts <pinned-checkout> <cli-inventory> <report> [Go -run pattern]");
+  const checkout = resolve(checkoutArg);
+  const git = (...args: string[]) => execFileSync("git", ["-C", checkout, ...args], { maxBuffer: 8 * 1024 * 1024 });
+  if (git("rev-parse", "HEAD").toString().trim() !== OFFICIAL_CLI_RUNNER_COMMIT) fail("wrong checkout");
+  if (git("status", "--porcelain", "--untracked-files=normal", "--", "tsc").length !== 0) fail("official checkout has tracked changes");
+  const inventoryBytes = readFileSync(inventoryPath);
+  const inventory = verifyCliInventory(JSON.parse(inventoryBytes.toString("utf8")));
+  const tmp = mkdtempSync(join(tmpdir(), "tsc-watch-probe-"));
+  try {
+    const fromGit = (name: string) => git("show", `${OFFICIAL_CLI_RUNNER_COMMIT}:${name}`);
+    const runner = fromGit(`${packagePath}/runner.go`);
+    const testMain = fromGit(`${packagePath}/testmain_test.go`);
+    const probe = readFileSync(probeFile);
+    const sources: Array<[string, string | Buffer]> = [
+      ["runner.go", instrumentWatchRunner(runner.toString("utf8"))],
+      ["testmain_test.go", replaceOnce(testMain.toString("utf8"), "\tm.Run()", "\tm.Run()\n\twriteWatchEvidence()")],
+      ["zz_watch_evidence_test.go", probe],
+    ];
+    const overlay = { Replace: Object.fromEntries(sources.map(([name, content]) => {
+      const path = join(tmp, name);
+      writeFileSync(path, content);
+      return [join(checkout, packagePath, name), path];
+    })) };
+    const overlayPath = join(tmp, "overlay.json");
+    writeFileSync(overlayPath, JSON.stringify(overlay));
+    const rawPath = join(tmp, "watch.json");
+    const env: NodeJS.ProcessEnv = { ...process.env, GOPROXY: "off", GOTOOLCHAIN: "local", GOWORK: "off", TSC_WATCH_EVIDENCE: rawPath };
+    // Keep inherited flags/test tracking from changing which reference tests run
+    // or writing a side report into a caller-provided directory.
+    delete env.GOFLAGS;
+    delete env.TSGO_BASELINE_TRACKING_DIR;
+    const proc = spawn(process.env.GO_BIN ?? "go", ["test", `-overlay=${overlayPath}`, "./internal/execute/tsctests", "-count=1", "-timeout=4m",
+      ...(pattern ? ["-run", pattern] : [])], { cwd: join(checkout, "tsc"), env, stdio: "inherit" });
+    const exit = await new Promise<number | null>((ok, reject) => { proc.once("error", reject); proc.once("exit", ok); });
+    if (exit !== 0) fail(`official runner failed (${exit})`);
+    const capture = readWatchCapture(JSON.parse(readFileSync(rawPath, "utf8")));
+    const report = reconcileWatchObservations(inventory, capture.observations, (name) => {
+      const path = `${baselineRoot}/${name}`;
+      try { return sha256(fromGit(path)); } catch (error) {
+        if (typeof error === "object" && error !== null && "stderr" in error && /does not exist in|exists on disk, but not in/.test(String(error.stderr))) return null;
+        throw error;
+      }
+    });
+    writeFileSync(outputPath, JSON.stringify({ schema: "tsc-compa-official-ts71-watch", version: 1, ...report, contents: capture.contents, authority: {
+      inventorySha256: sha256(inventoryBytes), runnerSha256: sha256(runner), testMainSha256: sha256(testMain), probeSha256: sha256(probe), filter: pattern ?? null,
+    } }, null, 2));
+    console.log(JSON.stringify({ officialInstances: report.officialInstances, referenceMatched: report.referenceMatched, issues: report.issues }));
+    if (report.issues.length > 0 || (!pattern && report.referenceMatched !== report.officialInstances)) process.exitCode = 1;
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
