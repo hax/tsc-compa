@@ -7,7 +7,8 @@ import {
 } from "../scripts/official-cli-inventory.ts";
 
 const record = (overrides: Record<string, unknown> = {}) => ({
-  test: "TestTscComposite", scenario: "composite", baseline: "tsc", id: "tsc/plain check",
+  test: "TestTscComposite", scenario: "composite", baseline: "tsc", baselineId: "tsc/plain check",
+  id: "TestTscComposite/tsc/plain_check",
   kind: "check", args: ["--composite", "false"], argsPresent: true, cwd: "", edits: 0, envKeys: [],
   outputIsTTY: false, ignoreCase: false, windowsStyleRoot: "",
   restoration: "one-shot-check-candidate", occurrences: 1, ...overrides,
@@ -23,9 +24,9 @@ test("a plain one-shot check is the only restoration candidate", () => {
 });
 
 test("watch and build are enumerated but never called restored", () => {
-  const watch = record({ id: "tscWatch/watch", baseline: "tscWatch", kind: "watch", args: ["--watch"], restoration: "not-supported",
+  const watch = record({ id: "TestWatch/tscWatch/watch", baselineId: "tscWatch/watch", baseline: "tscWatch", kind: "watch", args: ["--watch"], restoration: "not-supported",
     reason: "watch lifecycle is not a one-shot CLI invocation" });
-  const build = record({ id: "tsbuild/build", baseline: "tsbuild", kind: "build", args: ["--build"], restoration: "not-supported",
+  const build = record({ id: "TestBuildClean/tsbuild/build", baselineId: "tsbuild/build", baseline: "tsbuild", kind: "build", args: ["--build"], restoration: "not-supported",
     reason: "build/project runner call is enumerated from its original argv/cwd but not restored by this prototype" });
   const verified = evidence(watch, build);
   expect(verified.records.map(({ kind }) => kind)).toEqual(["watch", "build"]);
@@ -51,18 +52,18 @@ test("edits and runner host controls are not claimed restored", () => {
 });
 
 test("a stopBuildOnErrors case with nil argv is recorded as absent, not empty", () => {
-  const nilArgv = record({ id: "tsbuild/nil-argv", baseline: "tsbuild", kind: "build", args: null, argsPresent: false,
+  const nilArgv = record({ id: "TestBuildStop/tsbuild/nil-argv", baselineId: "tsbuild/nil-argv", baseline: "tsbuild", kind: "build", args: null, argsPresent: false,
     edits: 1, restoration: "not-supported", reason: "build case has edits" });
   expect(evidence(nilArgv).records[0]).toMatchObject({ args: null, argsPresent: false });
 });
 
 test("unrestored records need a reason; IDs and restorations are validated", () => {
   expect(() => evidence(record({ restoration: "not-supported" }))).toThrow("reason is required");
-  expect(() => evidence(record({ id: "same" }), record({ id: "same" }))).toThrow("duplicate ID");
+  expect(() => evidence(record({ id: "TestX/tsc/a", baselineId: "tsc/a" }), record({ id: "TestX/tsc/a", baselineId: "tsc/b" }))).toThrow("duplicate invocation ID");
+  expect(evidence(record({ id: "TestX/tsc/a", baselineId: "tsc/error" }), record({ id: "TestY/tsc/a", baselineId: "tsc/error" })).records).toHaveLength(2);
   expect(() => evidence(record({ kind: "cli" }))).toThrow("kind is unknown");
   expect(() => evidence(record({ restoration: "full-list" }))).toThrow("restoration is unknown");
-  expect(() => evidence(record({ occurrences: 0 }))).toThrow("at least one occurrence");
-  expect(evidence(record({ argsPresent: false, args: null, restoration: "not-supported", reason: "nil argv" })).records[0]!.args).toBeNull();
+  expect(evidence(record({ id: "TestX/tsc/nil", baselineId: "tsc/nil", argsPresent: false, args: null, restoration: "not-supported", reason: "nil argv" })).records[0]!.args).toBeNull();
   expect(() => evidence(record({ argsPresent: true, args: null }))).toThrow("args present but args are null");
 });
 
@@ -84,6 +85,14 @@ test("a checked-in evidence sample matches the validator and summary contract", 
     byKind: { check: 2, build: 1, watch: 0 },
     byRestoration: { "one-shot-check-candidate": 1, "not-supported": 2 },
   });
+});
+
+test("shared baseline IDs remain separate invocations and are counted, not merged", () => {
+  const a = record({ id: "TestA/tsc/shared", baselineId: "tsc/shared" });
+  const b = record({ id: "TestB/tsc/shared", baselineId: "tsc/shared", scenario: "different" });
+  const summary = summarizeCliInventory(evidence(a, b));
+  expect(summary).toMatchObject({ records: 2, baselineIds: 1, sharedBaselineIds: 1, sharedInvocationDelta: 1 });
+  expect(evidence(a, b).records.map(({ id }) => id)).toEqual(["TestA/tsc/shared", "TestB/tsc/shared"]);
 });
 
 test("the probe fixture targets the pinned runner entry", () => {

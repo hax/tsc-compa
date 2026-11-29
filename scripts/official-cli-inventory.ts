@@ -34,8 +34,10 @@ export interface CliInventoryRecord {
   scenario: string;
   /** The runner's own baseline folder, e.g. tsc / tsbuild / tscWatch. */
   baseline: string;
-  /** Stable ID: test + runner subtest path. */
+  /** Stable ID: the official runner's Go invocation t.Name(). */
   id: string;
+  /** Pre-existing baseline folder/scenario key, retained as a relation, not an ID. */
+  baselineId: string;
   kind: CliInventoryKind;
   /** Pristine argv; `null` means the runner field was nil (let the runner choose). */
   args: readonly string[] | null;
@@ -50,8 +52,6 @@ export interface CliInventoryRecord {
   windowsStyleRoot: string;
   restoration: CliRestoration;
   reason?: string;
-  /** Times this ID was observed; >1 remains one record. */
-  occurrences: number;
 }
 
 export interface CliCaptureFile {
@@ -64,6 +64,7 @@ export interface CliCaptureFile {
 export interface CliCaptureCase {
   test: string;
   id: string;
+  baselineId: string;
   files: readonly CliCaptureFile[];
   /** Effective runner cwd; the leading slash is rebased to project root. */
   cwd: string;
@@ -127,13 +128,13 @@ function recordOf(value: unknown, index: number): CliInventoryRecord {
     scenario: string(item.scenario, `records[${index}].scenario`),
     baseline: string(item.baseline, `records[${index}].baseline`),
     id: string(item.id, `records[${index}].id`),
+    baselineId: string(item.baselineId, `records[${index}].baselineId`),
     kind,
     args: argsPresent ? stringArray(item.args, `records[${index}].args`) : null,
     argsPresent,
     cwd: string(item.cwd, `records[${index}].cwd`),
     edits, envKeys, outputIsTTY, ignoreCase, windowsStyleRoot, restoration,
     ...(reason === undefined ? {} : { reason }),
-    occurrences: count(item.occurrences, `records[${index}].occurrences`),
   };
 }
 
@@ -145,9 +146,9 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
   const ids = new Set<string>();
   for (const record of records) {
     if (record.id.length === 0) fail("record ID is empty");
-    if (ids.has(record.id)) fail(`duplicate ID ${record.id}`);
+    if (ids.has(record.id)) fail(`duplicate invocation ID ${record.id}`);
     ids.add(record.id);
-    if (record.occurrences < 1) fail(`${record.id} must have at least one occurrence`);
+    if (record.baselineId.length === 0) fail(`${record.id} has an empty baselineId`);
   }
   const capturedRaw = root.captured === undefined ? [] : root.captured;
   if (!Array.isArray(capturedRaw)) fail("captured must be an array");
@@ -194,6 +195,7 @@ function captureOf(value: unknown, index: number): CliCaptureCase {
   return {
     test: string(item.test, `captured[${index}].test`),
     id: string(item.id, `captured[${index}].id`),
+    baselineId: string(item.baselineId, `captured[${index}].baselineId`),
     files: files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
     cwd,
     args,
@@ -254,7 +256,14 @@ export function capturePolicy(capture: CliCaptureCase): { policy: CliCapturePoli
 }
 
 export interface CliInventorySummary {
+  /** Actual Go subtest invocations, not unique baseline names. */
   records: number;
+  /** Distinct baseline folder/scenario keys; fewer than records when shared. */
+  baselineIds: number;
+  /** Baseline keys used by more than one invocation; not coalesced. */
+  sharedBaselineIds: number;
+  /** Extra invocations beyond one per baseline key. */
+  sharedInvocationDelta: number;
   restorable: number;
   captured: number;
   capturePolicies: Record<CliCapturePolicy, number>;
@@ -278,8 +287,14 @@ export function summarizeCliInventory(evidence: CliInventoryEvidence): CliInvent
       if (notable.length < 12) notable.push({ test: record.test, id: record.id, kind: record.kind, reason });
     }
   }
+  const baselineCounts = new Map<string, number>();
+  for (const record of evidence.records) baselineCounts.set(record.baselineId, (baselineCounts.get(record.baselineId) ?? 0) + 1);
+  const sharedBaselineIds = [...baselineCounts.values()].filter((count) => count > 1).length;
   return {
     records: evidence.records.length,
+    baselineIds: baselineCounts.size,
+    sharedBaselineIds,
+    sharedInvocationDelta: evidence.records.length - baselineCounts.size,
     restorable: byRestoration["one-shot-check-candidate"],
     captured: evidence.captured.length,
     capturePolicies: Object.fromEntries(CLI_CAPTURE_POLICIES.map((policy) => [policy, evidence.captured.filter((capture) => capturePolicy(capture).policy === policy).length])) as Record<CliCapturePolicy, number>,
@@ -333,16 +348,16 @@ export async function runCliProbe(
     if ((testmain.match(/\bm\.Run\(\)/g) ?? []).length !== 1) throw new Error("pinned testmain_test.go entry point changed");
     const hookedRunner = runner
       .replace(
-        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n",
-        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n\trecordCliInventory(t, test, scenario)\n",
+        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n\tt.Run(test.getBaselineSubFolder()+\"/\"+test.subScenario, func(t *testing.T) {\n\t\tt.Parallel()\n",
+        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n\tt.Run(test.getBaselineSubFolder()+\"/\"+test.subScenario, func(t *testing.T) {\n\t\tt.Parallel()\n\t\trecordCliInventory(t, test, scenario)\n",
       )
       .replace(
         "result := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)\n",
-        "recordCliInput(test, sys)\n\t\tresult := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)\n\t\trecordCliOutput(test, sys, result)\n",
+        "recordCliInput(t, test, sys)\n\t\tresult := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)\n\t\trecordCliOutput(t, test, sys, result)\n",
       );
     if (hookedRunner === runner || (hookedRunner.match(/recordCliInventory\(t, test, scenario\)/g) ?? []).length !== 1 ||
-        (hookedRunner.match(/recordCliInput\(test, sys\)/g) ?? []).length !== 1 ||
-        (hookedRunner.match(/recordCliOutput\(test, sys, result\)/g) ?? []).length !== 1) throw new Error("runner.go hook insertion failed");
+        (hookedRunner.match(/recordCliInput\(t, test, sys\)/g) ?? []).length !== 1 ||
+        (hookedRunner.match(/recordCliOutput\(t, test, sys, result\)/g) ?? []).length !== 1) throw new Error("runner.go hook insertion failed");
     const hookedTestmain = testmain
       .replace("import (\n", "import (\n\t\"os\"\n")
       .replace(/\bm\.Run\(\)/, "code := m.Run()\n\twriteCliInventory()\n\tos.Exit(code)");

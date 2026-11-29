@@ -22,14 +22,16 @@ command line」一例的显式转录，供 [`official-cli-fixture.test.ts`](../o
 不是官方 CLI 全套清单，也不代表尚不存在的运行器枚举接口。
 
 [`official-cli-inventory.sample.json`](official-cli-inventory.sample.json) 是真实 Go runner
-探针输出的三条代表性记录（编辑型 check、build、普通 one-shot check），供
+探针输出的三条代表性记录（编辑型 check、build、普通 one-shot check），每条以 Go 子测试名
+为 invocation ID、另带 `baselineId`，供
 [`official-cli-inventory.test.ts`](../official-cli-inventory.test.ts) 校验证据 schema、
 分类和汇总；它不是全量清单，也不替换生成的 `.cache` 产物。
 
 [`official-cli-batch1/batch1.json`](official-cli-batch1/batch1.json) 是固定 TS7 官方 runner 捕获并经真实 CLI
 复现的首批 17 个干净 one-shot 用例：只含执行前 VFS、实际 cwd、原 argv 和官方输出/状态，不含 build、watch、
-编辑回放或生成文件。供 [`official-cli-batch1.test.ts`](../official-cli-batch1.test.ts) 验证可复用输入；
-它不是官方 CLI 全套清单，其余 123 个捕获候选仍按策略标为未覆盖。
+编辑回放或生成文件。`id` 保留 Go 子测试名，`baselineId` 仅作关联；供
+[`official-cli-batch1.test.ts`](../official-cli-batch1.test.ts) 验证可复用输入。它不是官方 CLI 全套清单；
+其余 123 个捕获候选仍按策略标为未覆盖。
 
 新增或修改样本时注明读取它的测试及要覆盖的行为，只保留测试所需的内容。
 上游测试集、临时输出和完整运行报告不放在这里。

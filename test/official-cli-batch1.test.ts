@@ -5,7 +5,7 @@ import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
 import { capturePolicy, verifyCliInventory, summarizeCliInventory } from "../scripts/official-cli-inventory.ts";
 
 interface BatchFile { path: string; text?: string; symlink?: string }
-interface BatchCase { id: string; test: string; cwd: "."; sourceCwd: string; args: readonly string[] | null; files: readonly BatchFile[]; expected: { status: number; stdout: string; diagnostics: number } }
+interface BatchCase { id: string; baselineId: string; test: string; cwd: "."; sourceCwd: string; args: readonly string[] | null; files: readonly BatchFile[]; expected: { status: number; stdout: string; diagnostics: number } }
 interface BatchFixture { schema: string; version: 1; authority: { runnerCommit: string; inventorySha256: string; inventoryScope: string }; cases: readonly BatchCase[] }
 
 const batch = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "official-cli-batch1", "batch1.json"), "utf8")) as BatchFixture;
@@ -54,8 +54,9 @@ test.skipIf(!hasRealTsc)("first batch reproduces all 17 captured official CLI ou
 
 test("capture policy keeps only clean in-cwd one-shot checks", () => {
   const clean = {
-    test: "captured-official-cli", id: "tsc/clean", files: [{ path: "/p/a.ts", content: "export {}" }],
-    cwd: "/p", args: ["--noEmit"], output: "", status: 0, diagnostics: 0,
+    test: "captured-official-cli", id: "TestTsc/tsc/clean", baselineId: "tsc/clean",
+    files: [{ path: "/p/a.ts", content: "export {}" }], cwd: "/p", args: ["--noEmit"],
+    output: "", status: 0, diagnostics: 0,
   };
   expect(capturePolicy(clean).policy).toBe("restorable-now");
   expect(capturePolicy({ ...clean, output: "error TS1", status: 2 }).policy).toBe("failed-promise-check");
@@ -69,10 +70,10 @@ test("capture policy keeps only clean in-cwd one-shot checks", () => {
 test("batch fixture itself is a valid capture-shaped case set", () => {
   const evidence = verifyCliInventory({
     runnerCommit: batch.authority.runnerCommit,
-    records: batch.cases.map((entry) => ({ test: "TestTscCommandline", scenario: "commandLine", baseline: "tsc", id: entry.id,
+    records: batch.cases.map((entry) => ({ test: entry.test, scenario: "commandLine", baseline: "tsc", baselineId: entry.baselineId, id: entry.id,
       kind: "check", args: entry.args, argsPresent: true, cwd: entry.sourceCwd, edits: 0, envKeys: [], outputIsTTY: false,
-      ignoreCase: false, windowsStyleRoot: "", restoration: "one-shot-check-candidate", occurrences: 1 })),
-    captured: batch.cases.map((entry) => ({ test: "captured-official-cli", id: entry.id, files: entry.files.map((file) => ({ path: entry.sourceCwd + "/" + file.path, ...(file.symlink ? { symlink: file.symlink } : { content: file.text }) })), cwd: entry.sourceCwd, args: entry.args, output: entry.expected.stdout, status: entry.expected.status })),
+      ignoreCase: false, windowsStyleRoot: "", restoration: "one-shot-check-candidate" })),
+    captured: batch.cases.map((entry) => ({ test: "captured-official-cli", id: entry.id, baselineId: entry.baselineId, files: entry.files.map((file) => ({ path: entry.sourceCwd + "/" + file.path, ...(file.symlink ? { symlink: file.symlink } : { content: file.text }) })), cwd: entry.sourceCwd, args: entry.args, output: entry.expected.stdout, status: entry.expected.status, diagnostics: entry.expected.diagnostics })),
   });
   expect(summarizeCliInventory(evidence)).toMatchObject({ records: 17, captured: 17 });
 });

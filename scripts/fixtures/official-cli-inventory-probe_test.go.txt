@@ -2,17 +2,20 @@ package tsctests
 
 // Read-only overlay probe for the pinned TypeScript CLI test runner.
 //
-// The inventory records every tscInput seen at the shared run entry. A
-// capture-capable ordinary one-shot check additionally records the virtual
-// files present before execution, its raw cwd/argv, the runner's observed
-// output, and its observed diagnostics. Build/watch and cases with edits are
-// enumerated but explicitly not captured or called restored.
+// Every record is one actual Go subtest invocation: the subtest ID is the
+// runner's own t.Name(), while baselineId is the older directory/scenario key.
+// Several tscInput values may deliberately share one baseline ID; records are
+// appended, never coalesced. Capture-capable ordinary one-shot checks also
+// record the pre-execution VFS, effective cwd/argv, status/output, and direct
+// zero-diagnostic evidence. Build/watch and edits are enumerated outside the
+// capture set.
 
 import (
 	"encoding/json"
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 
@@ -25,7 +28,8 @@ type cliInventoryRecord struct {
 	Test             string   `json:"test"`
 	Scenario         string   `json:"scenario"`
 	Baseline         string   `json:"baseline"`
-	ID               string   `json:"id"`
+	BaselineID       string   `json:"baselineId"`
+	InvocationID     string   `json:"id"`
 	Kind             string   `json:"kind"`
 	Args             []string `json:"args"`
 	ArgsPresent      bool     `json:"argsPresent"`
@@ -37,7 +41,6 @@ type cliInventoryRecord struct {
 	WindowsStyleRoot string   `json:"windowsStyleRoot"`
 	Restoration      string   `json:"restoration"`
 	Reason           string   `json:"reason,omitempty"`
-	Occurrences      int      `json:"occurrences"`
 }
 
 type cliCaptureFile struct {
@@ -49,6 +52,7 @@ type cliCaptureFile struct {
 type cliCaptureCase struct {
 	Test        string           `json:"test"`
 	ID          string           `json:"id"`
+	BaselineID  string           `json:"baselineId"`
 	Files       []cliCaptureFile `json:"files"`
 	Cwd         string           `json:"cwd"`
 	Args        []string         `json:"args"`
@@ -64,8 +68,20 @@ type cliInventoryEvidence struct {
 }
 
 var cliInventoryMu sync.Mutex
-var cliInventorySeen = map[string]cliInventoryRecord{}
+var cliInventoryRecords []cliInventoryRecord
 var cliCaptureSeen = map[string]cliCaptureCase{}
+
+func cliBaselineID(test *tscInput) string {
+	return test.getBaselineSubFolder() + "/" + test.subScenario
+}
+
+func cliParentTestName(t *testing.T) string {
+	name := t.Name()
+	if slash := strings.IndexByte(name, '/'); slash >= 0 {
+		return name[:slash]
+	}
+	return name
+}
 
 func recordCliInventory(t *testing.T, test *tscInput, scenario string) {
 	if os.Getenv("TSC_CLI_INVENTORY_OUT") == "" {
@@ -102,28 +118,22 @@ func recordCliInventory(t *testing.T, test *tscInput, scenario string) {
 		restoration = "not-supported"
 		reason = "case uses a Windows-style virtual root; not represented by the initial one-shot fixture"
 	}
-	id := test.getBaselineSubFolder() + "/" + test.subScenario
 	envKeys := make([]string, 0, len(test.env))
 	for key := range test.env {
 		envKeys = append(envKeys, key)
 	}
 	sort.Strings(envKeys)
-	occurrences := 1
+	args := []string(nil)
+	if test.commandLineArgs != nil {
+		args = slices.Clone(test.commandLineArgs)
+	}
 	cliInventoryMu.Lock()
-	if prior, ok := cliInventorySeen[id]; ok {
-		occurrences = prior.Occurrences + 1
-	}
-	cliInventorySeen[id] = cliInventoryRecord{
-		Test: t.Name(), Scenario: scenario, Baseline: test.getBaselineSubFolder(), ID: id, Kind: category,
-		Args: func() []string {
-			if test.commandLineArgs == nil {
-				return nil
-			}
-			return slices.Clone(test.commandLineArgs)
-		}(), ArgsPresent: test.commandLineArgs != nil, Cwd: test.cwd, Edits: len(test.edits),
+	cliInventoryRecords = append(cliInventoryRecords, cliInventoryRecord{
+		Test: cliParentTestName(t), Scenario: scenario, Baseline: test.getBaselineSubFolder(), BaselineID: cliBaselineID(test),
+		InvocationID: t.Name(), Kind: category, Args: args, ArgsPresent: test.commandLineArgs != nil, Cwd: test.cwd, Edits: len(test.edits),
 		EnvKeys: envKeys, OutputIsTTY: test.outputIsTTY != nil, IgnoreCase: test.ignoreCase,
-		WindowsStyleRoot: test.windowsStyleRoot, Restoration: restoration, Reason: reason, Occurrences: occurrences,
-	}
+		WindowsStyleRoot: test.windowsStyleRoot, Restoration: restoration, Reason: reason,
+	})
 	cliInventoryMu.Unlock()
 }
 
@@ -133,7 +143,7 @@ func captureCapable(test *tscInput) bool {
 		len(test.env) == 0 && test.outputIsTTY == nil && !test.ignoreCase && test.windowsStyleRoot == ""
 }
 
-func captureCase(test *tscInput, sys *TestSys) *cliCaptureCase {
+func captureCase(test *tscInput, sys *TestSys, invocationID string) *cliCaptureCase {
 	if !captureCapable(test) {
 		return nil
 	}
@@ -164,26 +174,31 @@ func captureCase(test *tscInput, sys *TestSys) *cliCaptureCase {
 	if test.commandLineArgs != nil {
 		args = slices.Clone(test.commandLineArgs)
 	}
-	copy := &cliCaptureCase{Test: "captured-official-cli", ID: test.getBaselineSubFolder() + "/" + test.subScenario,
-		Files: files, Cwd: sys.GetCurrentDirectory().AsString(), Args: args}
-	return copy
+	return &cliCaptureCase{
+		Test: "captured-official-cli", ID: invocationID, BaselineID: cliBaselineID(test),
+		Files: files, Cwd: sys.GetCurrentDirectory().AsString(), Args: args,
+	}
 }
 
-func recordCliInput(test *tscInput, sys *TestSys) {
-	base := captureCase(test, sys)
+func recordCliInput(t *testing.T, test *tscInput, sys *TestSys) {
+	base := captureCase(test, sys, t.Name())
 	if base == nil {
 		return
 	}
 	cliInventoryMu.Lock()
+	if _, exists := cliCaptureSeen[base.ID]; exists {
+		cliInventoryMu.Unlock()
+		panic("capture: duplicate invocation ID " + base.ID)
+	}
 	cliCaptureSeen[base.ID] = *base
 	cliInventoryMu.Unlock()
 }
 
-func recordCliOutput(test *tscInput, sys *TestSys, result tsc.CommandLineResult) {
+func recordCliOutput(t *testing.T, test *tscInput, sys *TestSys, result tsc.CommandLineResult) {
 	if !captureCapable(test) {
 		return
 	}
-	id := test.getBaselineSubFolder() + "/" + test.subScenario
+	id := t.Name()
 	cliInventoryMu.Lock()
 	captured, ok := cliCaptureSeen[id]
 	cliInventoryMu.Unlock()
@@ -209,16 +224,13 @@ func writeCliInventory() {
 		return
 	}
 	cliInventoryMu.Lock()
-	records := make([]cliInventoryRecord, 0, len(cliInventorySeen))
-	for _, record := range cliInventorySeen {
-		records = append(records, record)
-	}
+	records := append([]cliInventoryRecord(nil), cliInventoryRecords...)
 	captured := make([]cliCaptureCase, 0, len(cliCaptureSeen))
 	for _, item := range cliCaptureSeen {
 		captured = append(captured, item)
 	}
 	cliInventoryMu.Unlock()
-	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
+	sort.Slice(records, func(i, j int) bool { return records[i].InvocationID < records[j].InvocationID })
 	sort.Slice(captured, func(i, j int) bool { return captured[i].ID < captured[j].ID })
 	data, err := json.MarshalIndent(cliInventoryEvidence{RunnerCommit: cliInventoryRunnerCommit, Records: records, Captured: captured}, "", "  ")
 	if err != nil {
