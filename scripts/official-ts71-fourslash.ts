@@ -46,14 +46,23 @@ function lines(text: string): unknown[] {
 }
 
 const nonnegativeInteger = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
-function validDiagnostic(value: unknown) {
-  const item = object(value);
-  const range = object(item.range);
+function validRange(value: unknown) {
+  const range = object(value);
   const start = object(range.start), end = object(range.end);
   return nonnegativeInteger(start.line) && nonnegativeInteger(start.character) && nonnegativeInteger(end.line) && nonnegativeInteger(end.character) &&
-    (end.line > start.line || (end.line === start.line && end.character >= start.character)) && typeof item.message === "string" &&
+    (end.line > start.line || (end.line === start.line && end.character >= start.character));
+}
+function validDiagnostic(value: unknown) {
+  const item = object(value);
+  const related = item.relatedInformation;
+  return validRange(item.range) && typeof item.message === "string" &&
     (item.code === undefined || typeof item.code === "string" || Number.isSafeInteger(item.code)) &&
-    (item.severity === undefined || (nonnegativeInteger(item.severity) && item.severity >= 1 && item.severity <= 4));
+    (item.severity === undefined || (nonnegativeInteger(item.severity) && item.severity >= 1 && item.severity <= 4)) &&
+    (related === undefined || (Array.isArray(related) && related.every((value) => {
+      const entry = object(value);
+      const location = object(entry.location);
+      return typeof entry.message === "string" && typeof location.uri === "string" && validRange(location.range);
+    })));
 }
 
 export function reconcileFourSlash(list: string, execution: string, captured: string, goExit: number,
@@ -70,6 +79,7 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
   type Terminal = "pass" | "skip" | "fail";
   const started = new Set<string>();
   const results = new Map<string, Terminal>();
+  const openSubtests = new Map<string, number>();
   const output = new Map<string, string[]>();
   let packageStarted = false;
   let packageTerminal: Terminal | undefined;
@@ -93,18 +103,21 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
     }
     if (!packageStarted) return fail("test event before package start");
     if (typeof id !== "string" || !registeredNames.has(id.split("/", 1)[0]!)) return fail(`unregistered Go test ${String(id)}`);
+    const owner = id.split("/", 1)[0]!;
     if (action === "run") {
       // Go subtest names can themselves contain a slash, so only the
       // independently registered top-level ancestor is required here.
-      if (id.includes("/")) {
-        const parent = id.split("/", 1)[0]!;
-        if (!started.has(parent) || results.has(parent)) return fail(`subtest without a live top-level test: ${id}`);
+      if (id !== owner) {
+        if (!started.has(owner) || results.has(owner)) return fail(`subtest without a live top-level test: ${id}`);
+        openSubtests.set(owner, (openSubtests.get(owner) ?? 0) + 1);
       }
       if (started.has(id)) return fail(`duplicate start for ${id}`);
       started.add(id);
     }
     if (action === "pass" || action === "skip" || action === "fail") {
       if (results.has(id) || !started.has(id)) return fail(`duplicate terminal event or no start for ${id}`);
+      if (id === owner && (openSubtests.get(owner) ?? 0) > 0) return fail(`top-level test ended with live subtests: ${id}`);
+      if (id !== owner) openSubtests.set(owner, (openSubtests.get(owner) ?? 0) - 1);
       results.set(id, action);
     }
     if (action === "output" && typeof row.Output === "string" && /^\s+\S.*\.go:\d+:/.test(row.Output)) {

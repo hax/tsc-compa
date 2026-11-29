@@ -39,9 +39,12 @@ test("fails closed on missing registrations, terminal events and uncorrelated ca
   expect(() => reconcile(lines(...events), lines({ ...call, response: { id: 23 } }), 0)).toThrow("response ID mismatch");
   expect(() => reconcile(lines(events[0], events.at(-1), ...events.slice(1, -1)), lines(call), 0)).toThrow("event after package result");
   expect(() => reconcile(lines(...events.slice(0, -1), event("TestExample/late", "run")), lines(call), 0)).toThrow("without a live top-level test");
+  expect(() => reconcile(lines(...events.slice(0, 3), events[4], events[3], ...events.slice(5)), lines(call), 0)).toThrow("ended with live subtests");
   expect(() => reconcile(lines(...events), lines(call, call), 0)).toThrow("duplicate diagnostic request");
   expect(() => reconcile(lines(...events), lines({ ...call, answered: false }), 0)).toThrow("unanswered request");
   expect(() => reconcile(lines(...events), lines({ ...call, response: { jsonrpc: "2.0", id: 2, error: null } }), 0)).toThrow();
   expect(() => reconcile(lines(...events), lines({ ...call, response: { ...call.response, result: { kind: "full", items: [null] } } }), 0)).toThrow();
+  expect(() => reconcile(lines(...events), lines({ ...call, response: { ...call.response, result: { kind: "full",
+    items: [{ ...call.response.result.items[0], relatedInformation: [null] }] } } }), 0)).toThrow();
   expect(() => reconcileFourSlash(registered.replace("TestSkipped\n", ""), lines(...events), lines(call), 0, pinned)).toThrow("pinned registration differs");
 });
