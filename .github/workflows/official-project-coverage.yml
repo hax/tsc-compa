@@ -222,9 +222,11 @@ jobs:
           - version: "5.9.3"
             corpus: c63de15a992d37f0d6cec03ac7631872838602cb
             instances: 13737
+            projects: 634
           - version: "6.0.3"
             corpus: 050880ce59e30b356b686bd3144efe24f875ebc8
             instances: 14973
+            projects: 632
     name: Official JS inventory / TypeScript ${{ matrix.version }}
     steps:
       - uses: actions/checkout@v4
@@ -257,6 +259,7 @@ jobs:
         env:
           VERSION: ${{ matrix.version }}
           INSTANCES: ${{ matrix.instances }}
+          PROJECTS: ${{ matrix.projects }}
         run: |
           set -euo pipefail
           bun scripts/official-js-inventory.ts generate "$VERSION" reference/js-corpus official-js/inventory.json
@@ -266,10 +269,13 @@ jobs:
           bun scripts/official-js-inventory.ts from-execution "$VERSION" official-js/execution.json official-js/executed-inventory.json
           bun scripts/official-js-inventory.ts verify "$VERSION" official-js/executed-inventory.json > official-js/executed-verified.json
           jq -e --argjson count "$INSTANCES" '.verified.instances == $count and (.verified.verifiedZero + .verified.verifiedNonzero) == $count' official-js/executed-verified.json
+          bun scripts/official-js-project-inventory.ts "$VERSION" reference/js-corpus official-js/projects-inventory.json
+          jq -e --argjson count "$PROJECTS" '.coverage.official == $count and .coverage.uncovered == $count' official-js/projects-inventory.json
           {
             echo "## TypeScript $VERSION official JS reference checks"
             echo 'Coverage incomplete: this verifies compiler/conformance reference executions only; no external candidate is compared.'
             jq '.verified' official-js/executed-verified.json
+            jq -r '.coverage | "ProjectRunner: \(.official) official project instances enumerated; \(.uncovered) not executed or compared by this report."' official-js/projects-inventory.json
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
