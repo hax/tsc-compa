@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { generateOfficialJsInventory, verifyOfficialJsInventory, type RawOfficialJsRunner } from "../src/official-js-inventory.ts";
 import { buildRawExecution, sourceAndLabelOf, type ExecutionProbe } from "../scripts/official-js-execution.ts";
 
@@ -125,7 +127,6 @@ describe("official JS execution evidence", () => {
   });
 
   test("an executed nonzero record without an official errors file is rejected by the probe", () => {
-    const source = "compiler/importHelpersWithExportStarAs.ts";
     const probe = {
       runner: { root: "/r", packageVersion: "6.0.3", instrumentation: "runtime wrapper" },
       registration: { describeCalls: 1, itCalls: 1, errors: [] },
@@ -143,7 +144,7 @@ describe("official JS execution evidence", () => {
         baselineFailure: null,
       }],
     } satisfies ExecutionProbe;
-    expect(() => buildRawExecution(probe, "/private/tmp/ts-js-runner-6.0.3", "/private/tmp/ts-js-runner-6.0.3/tests/baselines/reference", "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8")).toThrow("has no official errors baseline");
+    expect(() => buildRawExecution(probe, "/nonexistent-runner", "/nonexistent-baselines", "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8")).toThrow("has no official errors baseline");
   });
 
   test("execution evidence is tied to its configured name and input units", () => {
@@ -188,12 +189,19 @@ describe("official JS execution evidence", () => {
         ...record,
       }],
     } satisfies ExecutionProbe);
-    const root = "/private/tmp/ts-js-runner-6.0.3";
+    const root = mkdtempSync(join(tmpdir(), "tsc-official-js-fixture-"));
+    const reference = join(root, "tests/baselines/reference");
     const expected = [{ id: `${source}#${label}`, source, label }];
-    const raw = buildRawExecution(probe({}), root, `${root}/tests/baselines/reference`, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected);
-    expect(raw.files[0]!.configurations[0]!.execution).toMatchObject({ configuredName, diagnosticCount: 0, baselinePassed: true });
-    expect(() => buildRawExecution(probe({ baselinePassed: false, baselineFailure: "changed" }), root, `${root}/tests/baselines/reference`, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected)).toThrow("did not pass");
-    expect(() => buildRawExecution(probe({}, [{ fullTitle: "x", message: "failed" }]), root, `${root}/tests/baselines/reference`, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected)).toThrow("failing tests");
-    expect(() => buildRawExecution(probe({}), root, `${root}/tests/baselines/reference`, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", [{ id: `${source}#default`, source, label: "" }])).toThrow("does not match the verified inventory");
+    try {
+      for (const path of [join(root, "tests/cases", source), join(root, "built/local/run.js")]) {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, "/* fixture bytes */");
+      }
+      const raw = buildRawExecution(probe({}), root, reference, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected);
+      expect(raw.files[0]!.configurations[0]!.execution).toMatchObject({ configuredName, diagnosticCount: 0, baselinePassed: true });
+      expect(() => buildRawExecution(probe({ baselinePassed: false, baselineFailure: "changed" }), root, reference, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected)).toThrow("did not pass");
+      expect(() => buildRawExecution(probe({}, [{ fullTitle: "x", message: "failed" }]), root, reference, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", expected)).toThrow("failing tests");
+      expect(() => buildRawExecution(probe({}), root, reference, "6.0.3", "050880ce59e30b356b686bd3144efe24f875ebc8", [{ id: `${source}#default`, source, label: "" }])).toThrow("does not match the verified inventory");
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
