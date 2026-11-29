@@ -271,6 +271,32 @@ function posixDirname(path: string): string {
 const OFFICIAL_TEST_LIB_ROOT = "/.lib";
 const PROJECT_TEST_LIB_ROOT = ".lib";
 
+/** The pinned parser only looks for reference pragmas in leading comment trivia. */
+function leadingLineComments(text: string): { start: number; end: number }[] {
+  const comments: { start: number; end: number }[] = [];
+  const trivia = /[\s\uFEFF]*/y;
+  const line = /[^\r\n\u2028\u2029]*/y;
+  let pos = text.startsWith("#!") ? text.search(/[\r\n\u2028\u2029]/) : 0;
+  if (pos < 0) return comments;
+  while (pos < text.length) {
+    trivia.lastIndex = pos;
+    trivia.exec(text);
+    pos = trivia.lastIndex;
+    if (text.startsWith("/*", pos)) {
+      const end = text.indexOf("*/", pos + 2);
+      if (end < 0) break;
+      pos = end + 2;
+    } else if (text.startsWith("//", pos)) {
+      const start = pos;
+      line.lastIndex = pos;
+      line.exec(text);
+      pos = line.lastIndex;
+      comments.push({ start, end: pos });
+    } else break;
+  }
+  return comments;
+}
+
 /**
  * 官方 harness 的 includeLibDir 只看 inputFiles 内容是否出现 `/.lib/`，
  * 为真时把整个 `testdata/tests/lib` 树复制进虚拟 FS。这里只读取同一目录，
@@ -532,19 +558,26 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     return cwd === "." ? relative : posix.normalize(`${cwd}/${relative}`);
   };
   /** 只重写 triple-slash `reference path="/.lib/..."`；不改 import/require 等源码语义。 */
-  const rebaseTestLibReference = (text: string, file: string): string => text.replace(
-    /^([\t ]*\/\/\/[\t ]*<reference[\t ]+(?:preserve[\t ]*=[\t ]*(?:"(?:true|false)"|'(?:true|false)')[\t ]+)?path[\t ]*=[\t ]*)(["'])\/\.lib\/([^"'\r\n]+)\2(?=(?:[\t ]+preserve[\t ]*=[\t ]*(?:"(?:true|false)"|'(?:true|false)'))?[\t ]*\/>[\t ]*\r?$)/gm,
-    (_match: string, prefix: string, quote: string, target: string) => {
+  const rebaseTestLibReference = (text: string, file: string): string => {
+    let from = 0;
+    let output = "";
+    for (const { start, end } of leadingLineComments(text)) {
+      const match = /^(\/\/\/[\t ]*<reference[\t ]+(?:preserve[\t ]*=[\t ]*(?:"(?:true|false)"|'(?:true|false)')[\t ]+)?path[\t ]*=[\t ]*)(["'])\/\.lib\/([^"']+)\2(?=(?:[\t ]+preserve[\t ]*=[\t ]*(?:"(?:true|false)"|'(?:true|false)'))?[\t ]*\/>[\t ]*$)/.exec(text.slice(start, end));
+      if (!match) continue;
+      const [original, prefix, quote, target] = match;
+      if (original === undefined || prefix === undefined || quote === undefined || target === undefined) continue;
       const reference = `${OFFICIAL_TEST_LIB_ROOT}/${target}`;
       if (!libTree.has(reference)) {
         unsupported.push(`官方测试库映射缺失：${reference}`);
-        return _match;
+        continue;
       }
       const projectReference = relativeSymlinkTarget(file, `${PROJECT_TEST_LIB_ROOT}/${target}`);
       libRewrites.push({ file, reference, projectReference });
-      return `${prefix}${quote}${projectReference}${quote}`;
-    },
-  );
+      output += text.slice(from, start) + `${prefix}${quote}${projectReference}${quote}`;
+      from = start + original.length;
+    }
+    return output + text.slice(from);
+  };
   const normalizedUnits: { original: string; path: string; text: string; symlinks: string[] }[] = [];
   for (const unit of allUnits) {
     const rebased = rebaseOfficialPath(unit.path, `@filename ${unit.path}`);

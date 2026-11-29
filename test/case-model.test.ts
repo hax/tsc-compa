@@ -291,3 +291,17 @@ test("preserves the official triple-slash preserve attribute when rebasing its p
     expect(result.project.files[0]).toMatchObject({ text: expect.stringContaining('path="../.lib/react16.d.ts" preserve="true"') });
   } finally { rmSync(libDir, { recursive: true, force: true }); }
 });
+
+test.each([
+  'export const value = `\n/// <reference path="/.lib/react16.d.ts" />\n`;',
+  '/*\n/// <reference path="/.lib/react16.d.ts" />\n*/\nexport const value = 1;',
+  'export const value = 1;\n/// <reference path="/.lib/react16.d.ts" />',
+])("does not rewrite a reference outside leading comment trivia: %s", (text) => {
+  const libDir = fixtureLibDir();
+  try {
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/not-pragma.ts", libDir, text });
+    expect(result.status).toBe("unsupported");
+    if (result.status !== "unsupported") return;
+    expect(result.details.join("；")).toContain("输入仍有无法重基的官方虚拟根路径 /.lib");
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});
