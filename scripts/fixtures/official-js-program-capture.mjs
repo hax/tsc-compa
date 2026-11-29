@@ -314,7 +314,7 @@ if (loadError === null) {
       const config = compileCalls.get(suiteTitle)?.effectiveConfigFile;
       const unit = inputFiles[0];
       const configDocument = config && typeof unit?.content === "string" &&
-        /(^|[\\/])tsconfig\.json$/i.test(unit.unitName) && sha256(unit.content) === config.sha256
+        /(^|[\\/])(?:tsconfig|jsconfig)\.json$/i.test(unit.unitName) && sha256(unit.content) === config.sha256
         ? { unitName: String(unit.unitName), text: unit.content } : undefined;
       baselineResults.set(suiteTitle, {
         configDocument,

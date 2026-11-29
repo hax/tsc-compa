@@ -476,7 +476,7 @@ function verifyConfigDocument(value: unknown, config: OfficialJsProgramOptions["
   const record = object(value, "options.configDocument");
   const unitName = text(record.unitName, "options.configDocument.unitName");
   const source = text(record.text, "options.configDocument.text");
-  if (!/(^|\/)tsconfig\.json$/i.test(unitName.replaceAll("\\", "/")) || key(unitName) !== key(config.fileName)) {
+  if (!/(^|\/)(?:tsconfig|jsconfig)\.json$/i.test(unitName.replaceAll("\\", "/")) || key(unitName) !== key(config.fileName)) {
     return fail("configDocument path does not match the parsed config");
   }
   if (source.length !== config.length || sha256(source) !== config.sha256) return fail("configDocument bytes do not match the parsed config");

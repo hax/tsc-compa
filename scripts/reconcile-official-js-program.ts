@@ -17,26 +17,27 @@ function identifier(row: unknown): string {
   return row.id;
 }
 
-function verifyDocumentsAgainstExecution(record: OfficialJsProgramInput, execution: RawOfficialJsExecutionEvidence) {
-  let expected = execution.inputFiles;
+/** CompilerTest prepends the first parsed config to the diagnostics units,
+ * but the runner removes it from the Program files before compiling. Derive
+ * this role from the independent runner observation, not the capture. */
+export function verifyDocumentsAgainstExecution(record: OfficialJsProgramInput, execution: RawOfficialJsExecutionEvidence) {
+  const first = execution.inputFiles[0];
+  const configUnit = first !== undefined && /(?:^|[\\/])(?:tsconfig|jsconfig)\.json$/i.test(first.name) ? first : undefined;
   const config = record.options.configFile;
-  if (config !== null) {
-    // The JS runner passes this document to its config parser, then removes it
-    // from the Program writes. The independent diagnostics hook still sees it.
-    const key = (path: string) => {
-      const absolute = normalizedAbsolutePath(path, record.vfsCwd);
-      return record.caseSensitive ? absolute : absolute.toLowerCase();
-    };
-    const configPath = key(config.fileName);
-    const candidates = expected.flatMap(({ name, sha256 }, index) =>
-      /(?:^|\/)tsconfig\.json$/i.test(name.replaceAll("\\", "/")) && key(name) === configPath && sha256 === config.sha256 ? [index] : []);
-    if (candidates.length !== 1) throw new Error("Capture config identity does not match one document in the independently executed reference");
-    const configIndex = candidates[0]!;
-    if (record.options.configDocument !== undefined && expected[configIndex]!.name !== record.options.configDocument.unitName) {
+  if ((configUnit === undefined) !== (config === null)) {
+    throw new Error("Capture config role does not match the independently executed reference");
+  }
+  if (configUnit !== undefined && config !== null) {
+    // Both pinned JS runners resolve config paths against vfs.srcFolder,
+    // independently of the compile call's possibly overridden working directory.
+    if (config.fileName !== normalizedAbsolutePath(configUnit.name, "/.src") || config.sha256 !== configUnit.sha256) {
+      throw new Error("Capture config identity does not match the independently executed reference");
+    }
+    if (record.options.configDocument !== undefined && configUnit.name !== record.options.configDocument.unitName) {
       throw new Error("Capture config document spelling does not match the independently executed reference");
     }
-    expected = expected.filter((_, index) => index !== configIndex);
   }
+  const expected = configUnit === undefined ? execution.inputFiles : execution.inputFiles.slice(1);
   if (expected.length !== record.documents.length || expected.some(({ name, sha256 }, index) => {
     const document = record.documents[index];
     return name !== document?.unitName || sha256 !== document.sha256;
