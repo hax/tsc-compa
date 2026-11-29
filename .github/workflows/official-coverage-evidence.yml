@@ -1,4 +1,4 @@
-# Collect all three independent producers under one trusted default-branch run.
+# Collect the existing read-only reference producers under one trusted default-branch run.
 # The read-only caller never saves public reports or runs an arbitrary candidate.
 name: Collect official coverage evidence
 

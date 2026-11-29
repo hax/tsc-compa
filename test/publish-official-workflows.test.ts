@@ -44,7 +44,7 @@ test("publisher downloads fixed producer artifacts by ID, never a PR artifact UR
 });
 
 
-test("the trusted producer is read-only and calls exactly the three independently runnable fixed suites", () => {
+test("the trusted producer is read-only and does not build or invoke the Go TS7 worker", () => {
   const workflow = read(".github/workflows/official-coverage-evidence.yml");
   expect(workflow).toContain("name: Collect official coverage evidence");
   expect(workflow).not.toContain("pull_request");
@@ -56,6 +56,7 @@ test("the trusted producer is read-only and calls exactly the three independentl
     expect(read(`.github/workflows/${child}.yml`)).toMatch(/^  workflow_call:/m);
   }
   expect(workflow.match(/github.ref == format/g)).toHaveLength(3);
+  expect(workflow).not.toContain("official-ts71-transpile.yml");
   expect(workflow).toContain("adapter: ts7-api");
   expect(workflow).not.toContain("inputs.adapter");
 });

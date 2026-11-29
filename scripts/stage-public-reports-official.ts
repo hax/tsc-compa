@@ -27,6 +27,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 
 export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
 export const OFFICIAL_COVERAGE_FORMAT = "jsonl+gzip" as const;
@@ -233,7 +234,8 @@ function parseSource(value: unknown, version: OfficialCoverageVersion, kind: Off
   if (source.commit !== pin.commit) fail(`source.commit is not pinned ${pin.commit}`);
   if (source.tag !== pin.tag) fail(`source.tag must be ${pin.tag === null ? "null" : pin.tag}`);
   const runnerSha256 = hash(source.runnerSha256, "source.runnerSha256", true);
-  if ((kind === "js-reference" || kind === "js-projects-reference") && runnerSha256 === null) {
+  if ((kind === "js-reference" || kind === "js-projects-reference" || (kind === "transpile-reference" && version !== "7.1.0-beta")) &&
+      runnerSha256 === null) {
     fail("official-runner snapshots require the built runner SHA-256");
   }
   const workflow = text(source.workflow, "source.workflow");
@@ -734,6 +736,12 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
     if (outcomes!.passed !== passed || outcomes!.failed !== failed || outcomes!.notRun !== notRun ||
         passed + failed + notRun !== rows.length) {
       fail(`${snapshot.id} referenceOutcomes do not match its per-case evidence`);
+    }
+    try {
+      verifyOfficialTranspileDenominator(snapshot.version, rows.map((entry) => String(object(entry, "evidence row").id)),
+        [...sourceHashes.keys()]);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
     }
     if (snapshot.version === "7.1.0-beta") {
       for (const entry of rows) {

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage, writeMergedOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
+import { OFFICIAL_TRANSPILE_IDS } from "../scripts/official-transpile-reference.ts";
 
 const sha256 = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
 const pin = {
@@ -394,12 +395,14 @@ test("the real data-branch merge output can be read and staged twice", () => {
 });
 
 
-const transpileRow = (id: string, source = "transpile/demo.ts") => ({
-  id, source, configuration: id.slice(id.indexOf("#") + 1, id.lastIndexOf(":")),
-  kind: id.endsWith(":declaration") ? "declaration" : "js", officialTest: `transpile test ${source}`,
+const transpileRow = (id: string) => ({
+  id, source: id.slice(0, id.indexOf("#")), configuration: id.slice(id.indexOf("#") + 1, id.lastIndexOf(":")),
+  kind: id.endsWith(":declaration") ? "declaration" : "js", officialTest: `transpile test ${id}`,
   coverage: { result: "uncovered", stage: "input", restored: false, executed: false, reason: "candidate replay absent" },
   referenceCheck: { status: "passed" }, sourceSha256: "d".repeat(64), baselineSha256: "e".repeat(64),
 });
+
+const transpileRows = () => OFFICIAL_TRANSPILE_IDS["5.9.3"].map((id) => transpileRow(id));
 
 function transpileSnapshot(rows: Row[], overrides: Record<string, unknown> = {}) {
   return {
@@ -412,17 +415,14 @@ function transpileSnapshot(rows: Row[], overrides: Record<string, unknown> = {})
 }
 
 test("transpile reference keeps every row unexecuted and never renders a candidate compatibility rate", () => withData((root) => {
-  const rows: Row[] = [
-    transpileRow("transpile/demo.ts#default:js"),
-    transpileRow("transpile/demo.ts#default:declaration"),
-  ];
+  const rows = transpileRows();
   writeSnapshot(root, transpileSnapshot(rows), rows);
   stagePublicOfficialCoverage(root, join(root, "site"));
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("官方 TranspileRunner 的输出基线核对");
   expect(html).toContain("不是候选转译或诊断兼容率");
   expect(html).toContain("未比较不等于通过");
-  expect(html).toContain("官方输出基线：通过 2，失败 0，未完成核对 0");
+  expect(html).toContain("官方输出基线：通过 37，失败 0，未完成核对 0");
   expect(html).not.toContain("诊断命中：");
 }));
 
@@ -431,31 +431,21 @@ test("transpile duplicate, missing, wrong-source and candidate-executed rows are
     writeSnapshot(root, transpileSnapshot(rows, overrides), rows);
     expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow(pattern);
   });
-  const row = transpileRow("transpile/demo.ts#default:js");
-  check([row, row], "duplicate ID");
-  check([{ ...row, source: "transpile/other.ts" }], "does not match its source");
-  check([{ ...row, coverage: { result: "compared", restored: true, executed: true } }], "must remain an unattempted input-stage gap");
-  check([row], "categories.instances must sum", { categories: [{ name: "transpile", instances: 2 }] });
-  check([row], "referenceOutcomes do not match", { referenceOutcomes: { passed: 0, failed: 1, notRun: 0 } });
-  check([{ ...row, sourceSha256: null }], "sourceSha256 must be a string");
-  check([{ ...row, baselineSha256: "not-a-hash" }], "baselineSha256 must be a lowercase SHA-256");
-  const ts71 = transpileRow("transpile/demo.ts#default:js");
-  const ts71Snapshot = { ...transpileSnapshot([ts71]), id: "transpile-7.1.0-beta", version: "7.1.0-beta",
-    source: { repository: "microsoft/TypeScript", commit: pin["7.1.0-beta"].commit, tag: null,
-      runnerSha256: null, workflow: "official-ts71-transpile" } };
-  withData((root) => {
-    writeSnapshot(root, ts71Snapshot, [ts71]);
-    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("requires the pinned runner source hash");
+  const rows = transpileRows();
+  const row = rows[0]!;
+  check([...rows, row], "duplicate ID");
+  check([{ ...row, source: "transpile/other.ts" }, ...rows.slice(1)], "does not match its source");
+  check([{ ...row, coverage: { result: "compared", restored: true, executed: true } }, ...rows.slice(1)], "must remain an unattempted input-stage gap");
+  check(rows, "categories.instances must sum", { categories: [{ name: "transpile", instances: 2 }] });
+  check(rows, "referenceOutcomes do not match", { referenceOutcomes: { passed: 0, failed: 1, notRun: 0 } });
+  check([{ ...row, sourceSha256: null }, ...rows.slice(1)], "sourceSha256 must be a string");
+  check([{ ...row, baselineSha256: "not-a-hash" }, ...rows.slice(1)], "baselineSha256 must be a lowercase SHA-256");
+  check([...rows.slice(1)], "transpile reference denominator is not the pinned 37 instances");
+  check(rows, "official-runner snapshots require the built runner SHA-256", {
+    source: { repository: "microsoft/TypeScript", commit: pin["5.9.3"].commit, tag: "v5.9.3",
+      runnerSha256: null, workflow: "official-js-reference" },
   });
-  withData((root) => {
-    writeSnapshot(root, { ...ts71Snapshot, transpileSourceSha256: "f".repeat(64) }, [ts71]);
-    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("not the pinned TS7 TranspileBaselineRunner source");
-  });
-  withData((root) => {
-    writeSnapshot(root, { ...ts71Snapshot, transpileSourceSha256: "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2" }, [ts71]);
-    stagePublicOfficialCoverage(root, join(root, "site"));
-  });
-  check([row], "candidate identity is only valid", {
+  check(rows, "candidate identity is only valid", {
     candidate: { adapter: "tsc-cli", version: "7.1.0-beta",
       wrapperSha256: "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd", sdkSha256: null,
       nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70" },
@@ -477,4 +467,23 @@ test("omitted optional transpile evidence is reported as a gap, not a zero-case 
   const staged = JSON.parse(readFileSync(join(output, "official-coverage", "index.json"), "utf8"));
   expect(staged.snapshots).toEqual([]);
   expect(staged.gaps).toHaveLength(1);
+}));
+
+test("rejects a self-consistent truncated official denominator with pinned total and IDs", () => withData((root) => {
+  const rows = transpileRows();
+  const truncated = rows.slice(1);
+  writeSnapshot(root, transpileSnapshot(truncated), truncated);
+  expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("transpile reference denominator is not the pinned 37 instances");
+
+  withData((root) => {
+    const ids = OFFICIAL_TRANSPILE_IDS["5.9.3"];
+    const replacement = "transpile/declarationAsyncAndGeneratorFunctions.ts#replacement:js";
+    const substituted = rows.map((row, index) => index === 0 ? {
+      ...row, id: replacement, source: "transpile/declarationAsyncAndGeneratorFunctions.ts", configuration: "replacement", kind: "js",
+    } : row);
+    const snapshot = transpileSnapshot(substituted);
+    writeSnapshot(root, snapshot, substituted);
+    expect(ids).toHaveLength(37);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("transpile reference IDs are not the pinned official ID set");
+  });
 }));

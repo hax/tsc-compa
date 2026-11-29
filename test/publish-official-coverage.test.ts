@@ -8,6 +8,7 @@ import {
   buildOfficialCoverage, writeOfficialCoverage, type OfficialCoverageBuildOptions,
 } from "../scripts/publish-official-coverage.ts";
 import { stagePublicOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
+import { OFFICIAL_TRANSPILE_IDS } from "../scripts/official-transpile-reference.ts";
 
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 const HASH = "a".repeat(64);
@@ -359,21 +360,20 @@ test.skipIf(!Object.values(transpileFixtures).every(existsSync))(
 
 function transpileInventory(root: string, overrides: Record<string, unknown> = {}): string {
   const path = join(root, "transpile-inventory.json");
+  const records = OFFICIAL_TRANSPILE_IDS["5.9.3"].map((id) => ({ id, source: id.slice(0, id.indexOf("#")),
+    configuration: id.slice(id.indexOf("#") + 1, id.lastIndexOf(":")), kind: id.endsWith(":declaration") ? "declaration" : "js",
+    officialTest: `transpile test ${id}`,
+    coverage: { result: "uncovered", stage: "input", reason: "no candidate replay", restored: false, executed: false },
+    referenceCheck: { status: "passed" } }));
+  const sources = [...new Set(records.map(({ source }) => source))].map((source) => ({ source, sha256: "d".repeat(64) }));
   writeFileSync(path, JSON.stringify({
     schema: "tsc-compa-official-js-transpile", version: 1,
     authority: { category: "transpile", corpus: { version: "5.9.3", commit: pins["5.9.3"].commit, tag: "v5.9.3" },
       runnerSha256: "a".repeat(64) },
-    coverage: { sources: 1, official: 2, restored: 0, executed: 0, compared: 0, uncovered: 2 },
-    sources: [{ source: "transpile/demo.ts", sha256: "d".repeat(64) }],
-    referenceChecks: { passed: 2, failed: 0, "not-verified": 0, otherFailures: [] },
-    records: [
-      { id: "transpile/demo.ts#default:js", source: "transpile/demo.ts", configuration: "default", kind: "js",
-        officialTest: "transpile demo js", coverage: { result: "uncovered", stage: "input", reason: "no candidate replay", restored: false, executed: false },
-        referenceCheck: { status: "passed" } },
-      { id: "transpile/demo.ts#default:declaration", source: "transpile/demo.ts", configuration: "default", kind: "declaration",
-        officialTest: "transpile demo declaration", coverage: { result: "uncovered", stage: "input", reason: "no candidate replay", restored: false, executed: false },
-        referenceCheck: { status: "passed" } },
-    ],
+    coverage: { sources: sources.length, official: records.length, restored: 0, executed: 0, compared: 0, uncovered: records.length },
+    sources,
+    referenceChecks: { passed: records.length, failed: 0, "not-verified": 0, otherFailures: [] },
+    records,
     ...overrides,
   }));
   return path;
@@ -466,4 +466,54 @@ test("rejects a transpile inventory pinned to another version", () => withRoot((
   }));
   expect(() => buildOfficialCoverage({ transpile: [{ version: "5.9.3", inventory: path }] }))
     .toThrow("pinned corpus");
+}));
+
+test("binds JS TranspileRunner to its sibling execution inventory and requires it for both official JS versions", () => withRoot((root) => {
+  const five = JSON.parse(readFileSync(transpileInventory(root), "utf8"));
+  const forge = (source: string, value: Record<string, any>) => {
+    writeFileSync(source, JSON.stringify(value));
+    return source;
+  };
+  const executedDir = jsExecuted(root, "5.9.3");
+  const executed = JSON.parse(readFileSync(join(executedDir, "executed-inventory.json"), "utf8"));
+  expect(() => buildOfficialCoverage({
+    jsInventory: [{ version: "5.9.3", directory: executedDir }],
+  })).not.toThrow();
+  expect(buildOfficialCoverage({
+    jsInventory: [{ version: "5.9.3", directory: executedDir }],
+  }).index.snapshots.map(({ kind, version }) => `${kind}:${version}`))
+    .toEqual(["js-reference:5.9.3"]);
+  const mismatch = JSON.parse(readFileSync(transpileInventory(root), "utf8"));
+  mismatch.authority.runnerSha256 = "b".repeat(64);
+  writeFileSync(join(root, "runner-mismatch.json"), JSON.stringify(mismatch));
+  expect(() => buildOfficialCoverage({
+    jsInventory: [{ version: "5.9.3", directory: executedDir }],
+    transpile: [{ version: "5.9.3", inventory: join(root, "runner-mismatch.json") }],
+  })).toThrow("is not bound to its sibling execution inventory");
+  expect(buildOfficialCoverage({
+    jsInventory: [{ version: "5.9.3", directory: executedDir }],
+    transpile: [{ version: "5.9.3", inventory: transpileInventory(root) }],
+  }).index.snapshots.map(({ kind, version }) => `${kind}:${version}`))
+    .toEqual(["js-reference:5.9.3", "transpile-reference:5.9.3"]);
+  expect(buildOfficialCoverage({ transpile: [{ version: "5.9.3", inventory: forge(join(root, "solo.json"), five) }] })
+    .index.snapshots[0]!.source.runnerSha256).toBe(executed.authority.runnerSha256);
+}));
+
+test("rejects a self-consistent truncated official denominator at ingestion and staging", () => withRoot((root) => {
+  const truncated = JSON.parse(readFileSync(transpileInventory(root), "utf8"));
+  truncated.records = truncated.records.slice(1);
+  truncated.coverage.official = truncated.records.length;
+  truncated.coverage.uncovered = truncated.records.length;
+  truncated.referenceChecks.passed = truncated.records.length;
+  writeFileSync(join(root, "truncated.json"), JSON.stringify(truncated));
+  expect(() => buildOfficialCoverage({ transpile: [{ version: "5.9.3", inventory: join(root, "truncated.json") }] }))
+    .toThrow("transpile reference denominator is not the pinned 37 instances");
+}));
+
+test("rejects a JS TranspileRunner snapshot without its required runner hash", () => withRoot((root) => {
+  const built = buildOfficialCoverage({ transpile: [{ version: "5.9.3", inventory: transpileInventory(root) }] });
+  built.index.snapshots[0]!.source.runnerSha256 = null;
+  writeOfficialCoverage(join(root, "data", "official-coverage"), built);
+  expect(() => stagePublicOfficialCoverage(join(root, "data"), join(root, "site")))
+    .toThrow("official-runner snapshots require the built runner SHA-256");
 }));

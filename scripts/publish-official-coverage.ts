@@ -27,6 +27,7 @@ import { gzipSync } from "node:zlib";
 import { writeMergedOfficialCoverage, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
+import { verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 
 const HASH = /^[a-f0-9]{64}$/;
 const ARTIFACT = /^[a-z0-9][a-z0-9._-]{0,127}$/;
@@ -273,6 +274,11 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
   const passed = records.filter(({ referenceCheck }) => referenceCheck.status === "passed").length;
   const failed = records.filter(({ referenceCheck }) => referenceCheck.status === "failed").length;
   const notRun = records.filter(({ referenceCheck }) => referenceCheck.status === "not-verified").length;
+  try {
+    verifyOfficialTranspileDenominator(version, records.map(({ id }) => id), [...coveredSources]);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   const coverage = object(inventory.coverage, "transpile.coverage");
   const sourceCount = coveredSources.size;
   if (count(coverage.sources, "transpile.coverage.sources") !== sourceCount ||
@@ -771,6 +777,13 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
       options.cliFixture.workflow, options.cliFixture.libs), producer });
   }
   if (candidates.length === 0) fail("no official coverage inputs were provided");
+  for (const version of ["5.9.3", "6.0.3"] as const) {
+    const reference = candidates.find((snapshot) => snapshot.kind === "js-reference" && snapshot.version === version);
+    const transpile = candidates.find((snapshot) => snapshot.kind === "transpile-reference" && snapshot.version === version);
+    if (reference !== undefined && transpile !== undefined && reference.source.runnerSha256 !== transpile.source.runnerSha256) {
+      fail(`official JS ${version} TranspileRunner runner SHA-256 is not bound to its sibling execution inventory`);
+    }
+  }
   const kinds = new Set<string>();
   for (const snapshot of candidates) {
     const key = `${snapshot.kind}:${snapshot.version}`;
