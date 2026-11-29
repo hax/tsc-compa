@@ -27,7 +27,8 @@ import { gzipSync } from "node:zlib";
 import { writeMergedOfficialCoverage, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
-import { OFFICIAL_TRANSPILE_REFERENCE, verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
+import { OFFICIAL_TRANSPILE_REFERENCE, lockedTranspileProjectionSha256, transpileProjectionSha256,
+  verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 
 const HASH = /^[a-f0-9]{64}$/;
 const ARTIFACT = /^[a-z0-9][a-z0-9._-]{0,127}$/;
@@ -195,7 +196,8 @@ type TranspileRecord = { id: string; source: string; configuration: string; kind
 
 function transpileSnapshot(inputPath: string, version: Version, workflowNameOverride?: string) {
   rejectTransientFile(inputPath);
-  const inventory = object(readJson(inputPath), "transpile-inventory.json");
+  const rawBytes = readFileSync(inputPath);
+  const inventory = object(JSON.parse(rawBytes.toString("utf8")), "transpile-inventory.json");
   const schema = version === "7.1.0-beta" ? "tsc-compa-official-ts71-transpile" : "tsc-compa-official-js-transpile";
   if (inventory.schema !== schema || inventory.version !== 1) fail(`${version} transpile inventory has an unexpected schema`);
   const authority = object(inventory.authority, "transpile.authority");
@@ -209,6 +211,10 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
     ? hash(authority.sourceSha, "transpile.authority.sourceSha")! : null;
   if (transpileSourceSha256 !== null && transpileSourceSha256 !== TS7_TRANSPILE_SOURCE_SHA256) {
     fail("TS7 transpile inventory is not the pinned TranspileBaselineRunner source");
+  }
+  if (version === "7.1.0-beta" &&
+      sha256(rawBytes) !== OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].inventorySha256) {
+    fail("TS7 transpile inventory bytes are not the pinned cached member");
   }
   const rawSources = inventory.sources;
   const sourceHashes = new Map<string, string>();
@@ -278,6 +284,14 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
     verifyOfficialTranspileDenominator(version, records.map(({ id }) => id), [...coveredSources]);
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
+  }
+  if (version === "7.1.0-beta") {
+    let expectedProjection: string;
+    try { expectedProjection = lockedTranspileProjectionSha256(); }
+    catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+    if (transpileProjectionSha256(records as unknown as Row[]) !== expectedProjection) {
+      fail("TS7 transpile inventory projection does not match the cached official member");
+    }
   }
   const coverage = object(inventory.coverage, "transpile.coverage");
   const sourceCount = coveredSources.size;

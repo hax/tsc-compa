@@ -4,6 +4,8 @@
 // It is not derived from a producer summary, so a truncated artifact cannot be
 // made publishable by lowering its row, source or pass counts consistently.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 
 export const OFFICIAL_TRANSPILE_REFERENCE = {
   "5.9.3": {
@@ -22,6 +24,7 @@ export const OFFICIAL_TRANSPILE_REFERENCE = {
     instances: 41,
     sources: 25,
     idsSha256: "74f93a794798efc258c8a42bfd23cf6bea61fcad316d4fcbdc28617708127ff7",
+    inventorySha256: "42444b2808002aa14a0fce6a67e561494b1a73191de1da87d0b23d325584bc57",
     release: Object.freeze({
       sourceBlob: "config/evidence/ts71/transpile.json.gz",
       sourceSha256: "84381544f1ba7532f3f20ff7167beccd3eea3828824cf8fe04015ce00d9a3d8e",
@@ -162,6 +165,56 @@ export const OFFICIAL_TRANSPILE_IDS: Record<OfficialTranspileReferenceVersion, r
 
 export function transpileIdsSha256(ids: readonly string[]): string {
   return createHash("sha256").update(JSON.stringify([...ids].sort())).digest("hex");
+}
+
+type Row = Record<string, unknown>;
+type Projection = { id: string; source: string; configuration: string; kind: string; officialTest: string;
+  coverage: { result: unknown; stage: unknown; restored: unknown; executed: unknown; reason: unknown };
+  referenceCheck: { status: unknown }; sourceSha256: unknown; baselineSha256: unknown };
+
+function projectTranspileRow(row: Row): Projection {
+  const id = String(row.id), source = String(row.source), kind = String(row.kind);
+  const suffix = `:${kind}`;
+  const configuration = id.startsWith(`${source}#`) && id.endsWith(suffix)
+    ? id.slice(source.length + 1, -suffix.length) : "";
+  const coverage = (row.coverage ?? {}) as Row;
+  const rawReference = row.referenceCheck;
+  const status = typeof rawReference === "object" && rawReference !== null
+    ? (rawReference as Row).status : rawReference;
+  return { id, source, configuration, kind, officialTest: String(row.officialTest),
+    coverage: { result: coverage.result, stage: coverage.stage, restored: coverage.restored,
+      executed: coverage.executed, reason: coverage.reason },
+    referenceCheck: { status }, sourceSha256: row.sourceSha256, baselineSha256: row.baselineSha256 };
+}
+
+/** Canonical publisher projection. Raw cache rows contain extra producer fields;
+ * publication keeps only this fixed row contract. */
+export function projectTranspileRows(rows: readonly Row[]): Projection[] {
+  return rows.map(projectTranspileRow).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Canonical publisher projection digest. Used to compare consumed and staged rows
+ * with the byte-locked cached worker output. */
+export function transpileProjectionSha256(rows: readonly Row[]): string {
+  return createHash("sha256").update(JSON.stringify(projectTranspileRows(rows))).digest("hex");
+}
+
+let lockedProjection: string | undefined;
+
+/** Hash the exact projection recovered from the in-repo cached reference blob.
+ * The compressed bytes are pinned by the release lock and the decompressed
+ * member is checked by the caller against inventorySha256. */
+export function lockedTranspileProjectionSha256(): string {
+  if (lockedProjection !== undefined) return lockedProjection;
+  const release = OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].release;
+  const bytes = readFileSync(new URL("../config/evidence/ts71/transpile.json.gz", import.meta.url));
+  if (createHash("sha256").update(bytes).digest("hex") !== release.sourceSha256) {
+    throw new Error("cached TS7 reference blob SHA-256 differs from the lock");
+  }
+  const raw = JSON.parse(gunzipSync(bytes).toString("utf8")) as Row;
+  if (raw.authority === undefined || !Array.isArray(raw.records)) throw new Error("cached TS7 reference shape is invalid");
+  lockedProjection = transpileProjectionSha256(raw.records as Row[]);
+  return lockedProjection;
 }
 
 export function verifyOfficialTranspileDenominator(

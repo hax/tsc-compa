@@ -27,7 +27,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { OFFICIAL_TRANSPILE_REFERENCE, verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
+import { lockedTranspileProjectionSha256, OFFICIAL_TRANSPILE_REFERENCE, transpileProjectionSha256,
+  verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 
 export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
 export const OFFICIAL_COVERAGE_FORMAT = "jsonl+gzip" as const;
@@ -42,6 +43,7 @@ const ROW_ID = /^[^\u0000-\u001f]{1,300}$/;
 const AGGREGATOR_WORKFLOW = ".github/workflows/official-coverage-evidence.yml";
 const WORKFLOW_PATTERN = /^(?:\.github\/workflows\/)?[a-z0-9][a-z0-9-]{0,63}(?:\.yml)?$/;
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
+type Row = Record<string, unknown>;
 
 const PINS = {
   "5.9.3": { commit: "c63de15a992d37f0d6cec03ac7631872838602cb", tag: "v5.9.3" },
@@ -746,7 +748,8 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
     }
     if (snapshot.version === "7.1.0-beta") {
       const expected = OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].release;
-      if (snapshot.release === null || snapshot.release.sourceSha256 !== expected.sourceSha256 ||
+      if (snapshot.release === null || snapshot.release.sourceBlob !== expected.sourceBlob ||
+          snapshot.release.sourceSha256 !== expected.sourceSha256 ||
           snapshot.release.runId !== expected.runId || snapshot.release.artifactId !== expected.artifactId ||
           snapshot.release.artifactMember !== expected.artifactMember || snapshot.release.artifactZipSha256 !== expected.artifactZipSha256) {
         fail(`${snapshot.id} cached release provenance is not the pinned 0788bb0 reference artifact`);
@@ -790,6 +793,13 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
       fail(error instanceof Error ? error.message : String(error));
     }
     if (snapshot.version === "7.1.0-beta") {
+      const expectedProjection = (() => {
+        try { return lockedTranspileProjectionSha256(); }
+        catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+      })();
+      if (transpileProjectionSha256(rows as Row[]) !== expectedProjection) {
+        fail(`${snapshot.id} cached release evidence is not the exact pinned projection`);
+      }
       for (const entry of rows) {
         const row = object(entry, "evidence row");
         const status = object(row.referenceCheck, "referenceCheck").status;
@@ -901,6 +911,20 @@ export function readOfficialCoverage(sourceDir: string): OfficialCoverageRead {
     file: snapshot.evidence.file,
     bytes: validateEvidence(snapshot, sourceDir),
   }));
+  const jsRunnerByBatch = new Map<string, { snapshot: OfficialCoverageSnapshot; runnerSha256: string }>();
+  for (const snapshot of snapshots) {
+    if (snapshot.kind !== "js-reference" && (snapshot.kind !== "transpile-reference" || snapshot.version === "7.1.0-beta")) continue;
+    const producer = snapshot.producer;
+    if (producer === null) continue;
+    const key = `${snapshot.version}:${producer.runId}:${producer.runAttempt}`;
+    const runnerSha256: string | null = snapshot.source.runnerSha256;
+    if (runnerSha256 === null) fail(`${snapshot.id} requires its official runner SHA-256`);
+    const sibling = jsRunnerByBatch.get(key);
+    if (sibling !== undefined && sibling.runnerSha256 !== snapshot.source.runnerSha256) {
+      fail(`${snapshot.id} and ${sibling.snapshot.id} are from the same producer batch but claim different runner SHA-256 values`);
+    }
+    jsRunnerByBatch.set(key, { snapshot, runnerSha256: runnerSha256! });
+  }
   const expectedEvidence = new Set<string>(snapshots.map((snapshot) => snapshot.evidence.file.split("/").at(-1)!));
   const evidenceDir = join(sourceDir, "evidence");
   if (snapshots.length === 0) {

@@ -538,3 +538,24 @@ test("replays the cached TS7 worker output through publisher and Pages with rele
   expect(html).toContain("b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f");
   expect(html).not.toContain("诊断命中：");
 }), 30_000);
+
+test("rejects mutated cached TS7 bytes and same-ID projection tampering at ingestion", () => withRoot((root) => {
+  const worker = join(root, "artifacts", "transpile-inventory.json");
+  const replay = spawnSync(process.execPath, ["scripts/reuse-official-ts71-reference.ts", "transpile", worker], {
+    cwd: join(import.meta.dir, ".."), encoding: "utf8", timeout: 20_000,
+  });
+  expect(replay.status).toBe(0);
+  const exact = readFileSync(worker, "utf8");
+  const source = JSON.parse(exact);
+  const reserialized = join(root, "reserialized.json");
+  writeFileSync(reserialized, JSON.stringify(source));
+  expect(() => buildOfficialCoverage({ transpile: [{ version: "7.1.0-beta", inventory: reserialized }] }))
+    .toThrow("bytes are not the pinned cached member");
+  const changed = { ...source, records: source.records.map((row: Record<string, unknown>, index: number) => index === 0
+    ? { ...row, referenceCheck: "failed", baselineSha256: "0".repeat(64) } : row) };
+  const tampered = join(root, "tampered.json");
+  writeFileSync(tampered, JSON.stringify(changed));
+  expect(() => buildOfficialCoverage({ transpile: [{ version: "7.1.0-beta", inventory: tampered }] }))
+    .toThrow("bytes are not the pinned cached member");
+  expect(buildOfficialCoverage({ transpile: [{ version: "7.1.0-beta", inventory: worker }] }).index.snapshots).toHaveLength(1);
+}), 20_000);

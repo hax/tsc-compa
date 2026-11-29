@@ -3,10 +3,10 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage, writeMergedOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
-import { OFFICIAL_TRANSPILE_IDS } from "../scripts/official-transpile-reference.ts";
+import { OFFICIAL_TRANSPILE_IDS, projectTranspileRows, transpileProjectionSha256 } from "../scripts/official-transpile-reference.ts";
 
 const sha256 = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
 const pin = {
@@ -437,6 +437,21 @@ function ts7TranspileSnapshot(rows: Row[], overrides: Record<string, unknown> = 
   };
 }
 
+// Recover the exact locked TS7 projection once, so positive fixtures use the
+// genuine cache bytes while adversarial tests only change the field under test.
+const lockedTs7Rows: Row[] = (() => {
+  const bytes = gunzipSync(readFileSync(new URL("../config/evidence/ts71/transpile.json.gz", import.meta.url)));
+  return (JSON.parse(bytes.toString("utf8")) as { records: Row[] }).records;
+})();
+const ts7Rows = () => projectTranspileRows(lockedTs7Rows).map((row) => ({ ...row }));
+
+function ts7TranspileSnapshotFor(rows: Row[], overrides: Record<string, unknown> = {}) {
+  const passed = rows.filter((row) => (row.referenceCheck as Row | undefined)?.status === "passed").length;
+  return ts7TranspileSnapshot(rows, {
+    referenceOutcomes: { passed, failed: rows.length - passed, notRun: 0 }, ...overrides,
+  });
+}
+
 test("transpile reference keeps every row unexecuted and never renders a candidate compatibility rate", () => withData((root) => {
   const rows = transpileRows();
   writeSnapshot(root, transpileSnapshot(rows), rows);
@@ -512,22 +527,72 @@ test("rejects a self-consistent truncated official denominator with pinned total
 }));
 
 test("TS7 cached release evidence must carry the exact 0788bb0 artifact provenance", () => withData((root) => {
-  const rows = OFFICIAL_TRANSPILE_IDS["7.1.0-beta"].map((id) => transpileRow(id));
+  const rows = ts7Rows();
+  expect(transpileProjectionSha256(rows)).toBe(transpileProjectionSha256(lockedTs7Rows));
   withData((root) => {
-    const value = ts7TranspileSnapshot(rows);
+    const value = ts7TranspileSnapshotFor(rows);
     delete (value as Record<string, unknown>).release;
     writeSnapshot(root, value, rows);
     expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("requires cached release artifact provenance");
   });
   withData((root) => {
-    writeSnapshot(root, ts7TranspileSnapshot(rows, { release: { ...ts7Release, artifactZipSha256: "f".repeat(64) } }), rows);
+    writeSnapshot(root, ts7TranspileSnapshotFor(rows, { release: { ...ts7Release, sourceBlob: "config/evidence/ts71/cli.json.gz" } }), rows);
     expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("not the pinned 0788bb0 reference artifact");
   });
   withData((root) => {
-    writeSnapshot(root, ts7TranspileSnapshot(rows), rows);
+    writeSnapshot(root, ts7TranspileSnapshotFor(rows, { release: { ...ts7Release, artifactZipSha256: "f".repeat(64) } }), rows);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("not the pinned 0788bb0 reference artifact");
+  });
+  withData((root) => {
+    writeSnapshot(root, ts7TranspileSnapshotFor(rows), rows);
     stagePublicOfficialCoverage(root, join(root, "site"));
     const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
     expect(html).toContain("原 Actions run 46288892782");
     expect(html).toContain("不重新构建 Go");
   });
+  withData((root) => {
+    const mutated = ts7Rows();
+    mutated[0] = { ...mutated[0], referenceCheck: { status: "failed" }, baselineSha256: "0".repeat(64) };
+    writeSnapshot(root, ts7TranspileSnapshotFor(mutated), mutated);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("cached release evidence is not the exact pinned projection");
+  });
+}));
+
+test("same-producer JS reference and TranspileRunner snapshots must agree on the runner digest", () => withData((root) => {
+  const writeBundle = (root: string, runnerSha256: string | null) => {
+    const reference = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as Record<string, unknown>;
+    const rows = transpileRows();
+    const transpile = transpileSnapshot(rows) as Record<string, unknown>;
+    reference.producer = producer(321);
+    transpile.producer = producer(321);
+    if (runnerSha256 === null) {
+      (transpile.source as Record<string, unknown>).runnerSha256 = null;
+    } else {
+      (transpile.source as Record<string, unknown>).runnerSha256 = runnerSha256;
+    }
+    const source = join(root, "official-coverage");
+    mkdirSync(join(source, "evidence"), { recursive: true });
+    const index = { schemaVersion: 1, gaps: [], snapshots: [reference, transpile] };
+    for (const [value, valueRows] of [[reference, jsRows], [transpile, rows]] as const) {
+      const raw = valueRows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+      const bytes = gzipSync(Buffer.from(raw));
+      const id = value.id as string;
+      value.evidence = { ...(value.evidence as Record<string, unknown>), file: `evidence/${id}.jsonl.gz`,
+        format: "jsonl+gzip", bytes: bytes.byteLength, records: valueRows.length, sha256: sha256(bytes) };
+      writeFileSync(join(source, "evidence", `${id}.jsonl.gz`), bytes);
+    }
+    writeFileSync(join(source, "index.json"), JSON.stringify(index));
+    return root;
+  };
+  expect(() => stagePublicOfficialCoverage(withIndex((root) => writeBundle(root, "f".repeat(64))), join(tmpDir(), "site")))
+    .toThrow("same producer batch but claim different runner SHA-256");
+  const mixedGenerations = withIndex((root) => {
+    writeBundle(root, "a".repeat(64));
+    const indexPath = join(root, "official-coverage", "index.json");
+    const index = JSON.parse(readFileSync(indexPath, "utf8"));
+    index.snapshots[1].producer = producer(322);
+    writeFileSync(indexPath, JSON.stringify(index));
+    return root;
+  });
+  expect(stagePublicOfficialCoverage(mixedGenerations, join(tmpDir(), "mixed-site"))).toEqual({ snapshots: 2, records: jsRows.length + OFFICIAL_TRANSPILE_IDS["5.9.3"].length });
 }));
