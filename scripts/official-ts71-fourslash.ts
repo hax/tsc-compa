@@ -13,6 +13,7 @@ const packageImport = "github.com/microsoft/TypeScript/tsc/internal/fourslash/te
 const clientFile = "tsc/internal/testutil/lsptestutil/lspclient.go";
 const baselineFile = "tsc/internal/testutil/baseline/baseline.go";
 const method = "textDocument/diagnostic";
+const pinnedTopLevel = { count: 4562, sha256: "686d8d9321e084fee736b18538166774930c5a83dac4ea056c1972067c6cc6c7" };
 const fail = (reason: string): never => { throw new Error(`Invalid official FourSlash evidence: ${reason}`); };
 const replace = (text: string, anchor: string, value: string) => {
   if (!text.includes(anchor) || text.indexOf(anchor) !== text.lastIndexOf(anchor)) return fail(`pinned source anchor changed: ${anchor}`);
@@ -20,11 +21,14 @@ const replace = (text: string, anchor: string, value: string) => {
 };
 
 export function instrumentFourSlashClient(source: string) {
-  return replace(replace(source, "import (", 'import (\n\t"os"'),
+  let observed = replace(source, "import (", 'import (\n\t"os"\n\t"sync/atomic"');
+  observed = replace(observed, "type LSPClient struct {", "var fourSlashObservationSession atomic.Uint64\n\ntype LSPClient struct {\n\tfourSlashSession uint64");
+  observed = replace(observed, "client := &LSPClient{", "client := &LSPClient{\n\tfourSlashSession: fourSlashObservationSession.Add(1),");
+  return replace(observed,
     "resp, ok := c.SendRequestWorker(t, req, reqID)", `resp, ok := c.SendRequestWorker(t, req, reqID)
     if req.Method == lsproto.MethodTextDocumentDiagnostic {
         path := os.Getenv("TSC_FOURSLASH_REQUESTS")
-        row, err := json.Marshal(map[string]any{"test": t.Name(), "method": req.Method, "request": req, "response": resp, "answered": ok})
+        row, err := json.Marshal(map[string]any{"test": t.Name(), "session": c.fourSlashSession, "method": req.Method, "request": req, "response": resp, "answered": ok})
         if err != nil { t.Fatalf("capture diagnostic request: %v", err) }
         f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
         if err != nil { t.Fatalf("open diagnostic evidence: %v", err) }
@@ -41,31 +45,61 @@ function lines(text: string): unknown[] {
   return text.split("\n").filter(Boolean).map((s) => JSON.parse(s));
 }
 
-export function reconcileFourSlash(list: string, execution: string, captured: string, goExit: number) {
-  const top = list.split(/\r?\n/).filter((line) => /^Test\S+$/.test(line));
+const nonnegativeInteger = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+function validDiagnostic(value: unknown) {
+  const item = object(value);
+  const range = object(item.range);
+  const start = object(range.start), end = object(range.end);
+  return nonnegativeInteger(start.line) && nonnegativeInteger(start.character) && nonnegativeInteger(end.line) && nonnegativeInteger(end.character) &&
+    (end.line > start.line || (end.line === start.line && end.character >= start.character)) && typeof item.message === "string" &&
+    (item.code === undefined || typeof item.code === "string" || Number.isSafeInteger(item.code)) &&
+    (item.severity === undefined || (nonnegativeInteger(item.severity) && item.severity >= 1 && item.severity <= 4));
+}
+
+export function reconcileFourSlash(list: string, execution: string, captured: string, goExit: number,
+  expected = pinnedTopLevel) {
+  const top = list.trimEnd().split(/\r?\n/);
+  const footer = top.pop();
+  const fields = footer?.split(/\s+/);
+  if (fields?.length !== 3 || fields[0] !== "ok" || fields[1] !== packageImport || !top.every((id) => /^Test\S+$/.test(id))) {
+    return fail("unexpected Go registration output");
+  }
+  if (top.length !== expected.count || sha256([...top].sort().join("\n")) !== expected.sha256) return fail("pinned registration differs");
   const registeredNames = new Set(top);
   if (top.length === 0 || registeredNames.size !== top.length) return fail("empty or duplicate Go registration");
   type Terminal = "pass" | "skip" | "fail";
   const started = new Set<string>();
   const results = new Map<string, Terminal>();
   const output = new Map<string, string[]>();
+  let packageStarted = false;
   let packageTerminal: Terminal | undefined;
   for (const value of lines(execution)) {
     const row = object(value);
     const { Test: id, Action: action } = row;
     if (row.Package !== packageImport) return fail("unexpected Go package");
+    if (packageTerminal !== undefined) return fail("Go event after package result");
     if (id === undefined) {
+      if (action === "start") {
+        if (packageStarted) return fail("duplicate Go package start");
+        packageStarted = true;
+        continue;
+      }
+      if (!packageStarted) return fail("Go event before package start");
       if (action === "pass" || action === "skip" || action === "fail") {
-        if (packageTerminal !== undefined) return fail("duplicate Go package result");
+        if (started.size !== results.size) return fail("package ended with incomplete tests");
         packageTerminal = action;
       }
       continue;
     }
+    if (!packageStarted) return fail("test event before package start");
     if (typeof id !== "string" || !registeredNames.has(id.split("/", 1)[0]!)) return fail(`unregistered Go test ${String(id)}`);
     if (action === "run") {
       // Go subtest names can themselves contain a slash, so only the
       // independently registered top-level ancestor is required here.
-      if (id.includes("/") && !started.has(id.split("/", 1)[0]!)) return fail(`subtest without top-level test: ${id}`);
+      if (id.includes("/")) {
+        const parent = id.split("/", 1)[0]!;
+        if (!started.has(parent) || results.has(parent)) return fail(`subtest without a live top-level test: ${id}`);
+      }
       if (started.has(id)) return fail(`duplicate start for ${id}`);
       started.add(id);
     }
@@ -80,20 +114,36 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
     }
   }
   const requests = new Map<string, Record<string, unknown>[]>();
+  const requestIdentities = new Set<string>();
   for (const value of lines(captured)) {
     const row = object(value);
     const request = object(row.request);
-    const { test } = row;
+    const { test, session } = row;
     if (typeof test !== "string" || !started.has(test) || row.method !== method || request.method !== method ||
-        typeof object(object(request.params).textDocument).uri !== "string" || typeof row.answered !== "boolean") {
+        request.jsonrpc !== "2.0" || typeof object(object(request.params).textDocument).uri !== "string" ||
+        !nonnegativeInteger(session) || session === 0 || typeof row.answered !== "boolean") {
       return fail(`unexpected diagnostic call for ${String(test)}`);
     }
     const response = row.answered ? object(row.response) : null;
-    if (typeof request.id !== "number" || !Number.isSafeInteger(request.id) ||
-        (response !== null && request.id !== response.id)) return fail(`diagnostic response ID mismatch for ${test}`);
-    if (response !== null && response.error === undefined) {
-      const result = object(response.result);
-      if (result.kind !== "full" || !Array.isArray(result.items)) return fail(`unrecognized diagnostic response for ${test}`);
+    if (!row.answered && row.response !== null) return fail(`unexpected response for unanswered request: ${test}`);
+    if (!nonnegativeInteger(request.id) || (response !== null && (request.id !== response.id || response.jsonrpc !== "2.0"))) {
+      return fail(`diagnostic response ID mismatch for ${test}`);
+    }
+    const identity = `${session}:${request.id}`;
+    if (requestIdentities.has(identity)) return fail(`duplicate diagnostic request ${identity}`);
+    requestIdentities.add(identity);
+    if (response !== null) {
+      const hasResult = Object.hasOwn(response, "result"), hasError = Object.hasOwn(response, "error");
+      if (hasResult === hasError) return fail(`unrecognized diagnostic response for ${test}`);
+      if (hasError) {
+        const error = object(response.error);
+        if (!Number.isSafeInteger(error.code) || typeof error.message !== "string") return fail(`malformed diagnostic error for ${test}`);
+      } else {
+        const result = object(response.result);
+        if (result.kind !== "full" || !Array.isArray(result.items) || !result.items.every(validDiagnostic)) {
+          return fail(`unrecognized diagnostic response for ${test}`);
+        }
+      }
     }
     const list = requests.get(test) ?? [];
     list.push(row);
