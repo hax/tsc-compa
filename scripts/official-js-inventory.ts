@@ -5,8 +5,8 @@
 // registers. Configurations and settings therefore come from the official
 // `compilerRunner` of that exact tag, not from the locally installed compiler.
 // Reference diagnostics are read from that checkout's own `tests/baselines`
-// directory; a missing `.errors.txt` is only a zero when the same configuration
-// has another emitted artifact.
+// directory. A missing `.errors.txt` is not proof of zero diagnostics, even
+// if the official runner published another artifact for the same configuration.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
   OFFICIAL_JS_CORPORA, OFFICIAL_JS_SUITES,
   type OfficialJsReferenceEvidence, type OfficialJsVersion, type RawOfficialJsConfiguration, type RawOfficialJsFile, type RawOfficialJsRunner,
-  baselineStem, generateOfficialJsInventory, settingsFromLabel,
+  baselineStem, generateOfficialJsInventory, settingsFromLabel, verifyOfficialJsInventory,
 } from "../src/official-js-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 
@@ -236,18 +236,21 @@ export function checkoutCommit(runnerRoot: string): string {
 }
 
 function main(): void {
-  const [command = "generate", versionArg, runnerRootArg, outputArg] = process.argv.slice(2);
-  if (command !== "generate" && command !== "verify") throw new Error("Usage: official-js-inventory.ts generate|verify <5.9.3|6.0.3> [runner-root] [output]");
+  const [command, versionArg, pathArg, outputArg] = process.argv.slice(2);
+  const usage = "Usage: official-js-inventory.ts generate <5.9.3|6.0.3> <runner-root> [output] | verify <5.9.3|6.0.3> <inventory.json>";
+  if ((command !== "generate" && command !== "verify") || pathArg === undefined) throw new Error(usage);
   const version = versionArg as OfficialJsVersion;
+  if (!Object.hasOwn(OFFICIAL_JS_CORPORA, version)) throw new Error(`unknown version ${String(versionArg)}`);
   const pin = OFFICIAL_JS_CORPORA[version];
-  if (pin === undefined) throw new Error(`unknown version ${String(versionArg)}`);
-  const runnerRoot = resolve(runnerRootArg ?? `/private/tmp/ts-js-runner-${version}`);
-  const output = resolve(outputArg ?? join(".cache", `official-js-inventory-${version}.json`));
   if (command === "verify") {
-    const inventory = JSON.parse(readFileSync(output, "utf8"));
+    if (outputArg !== undefined) throw new Error(usage);
+    const inventory = verifyOfficialJsInventory(JSON.parse(readFileSync(resolve(pathArg), "utf8")));
+    if (inventory.authority.corpus.version !== version) throw new Error(`inventory does not use requested version ${version}`);
     process.stdout.write(`${JSON.stringify({ verified: inventory.summary, authority: inventory.authority }, null, 2)}\n`);
     return;
   }
+  const runnerRoot = resolve(pathArg);
+  const output = resolve(outputArg ?? join(".cache", `official-js-inventory-${version}.json`));
   const commit = checkoutCommit(runnerRoot);
   if (commit !== pin.commit) throw new Error(`runner checkout HEAD ${commit} is not pinned ${pin.commit}`);
   const probe = runProbe(runnerRoot, output);

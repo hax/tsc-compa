@@ -210,6 +210,70 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  js-inventory:
+    needs: inventory
+    if: needs.inventory.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "5.9.3"
+            corpus: c63de15a992d37f0d6cec03ac7631872838602cb
+            instances: 13737
+          - version: "6.0.3"
+            corpus: 050880ce59e30b356b686bd3144efe24f875ebc8
+            instances: 14973
+    name: Official JS inventory / TypeScript ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: ${{ matrix.corpus }}
+          path: reference/js-corpus
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the pinned official JS test runner
+        working-directory: reference/js-corpus
+        env:
+          CORPUS: ${{ matrix.corpus }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORPUS"
+          npm ci --ignore-scripts
+          npm run build:tests:notypecheck
+          git diff --exit-code
+      - name: Enumerate and reconcile runner registrations (not execution)
+        env:
+          VERSION: ${{ matrix.version }}
+          INSTANCES: ${{ matrix.instances }}
+        run: |
+          set -euo pipefail
+          bun scripts/official-js-inventory.ts generate "$VERSION" reference/js-corpus official-js/inventory.json
+          bun scripts/official-js-inventory.ts verify "$VERSION" official-js/inventory.json > official-js/verified.json
+          jq -e --argjson count "$INSTANCES" '.verified.instances == $count and .verified.verifiedZero == 0' official-js/verified.json
+          {
+            echo "## TypeScript $VERSION official JS runner registrations"
+            echo 'Coverage incomplete: no candidate cases were executed or compared by this job.'
+            jq '.verified' official-js/verified.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-js-inventory-${{ matrix.version }}
+          path: official-js/
+          if-no-files-found: warn
+          retention-days: 30
+
   real-cli:
     needs: inventory
     if: needs.inventory.result == 'success'
