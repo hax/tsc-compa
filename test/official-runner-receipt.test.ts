@@ -41,3 +41,9 @@ test("official unit and symlink receipts are independently reconciled before exe
     status: "uncovered", reason: expect.stringContaining("符号链接"),
   });
 });
+
+test("the official suggestion-collection condition is preserved independently of compiler options", () => {
+  expect(applyOfficialRunnerReceipt(input, { ...receipt, captureSuggestions: true })).toMatchObject({
+    status: "ok", input: { program: { captureSuggestions: true } },
+  });
+});

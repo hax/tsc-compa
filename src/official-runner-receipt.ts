@@ -20,7 +20,6 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
   { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string } {
   const gap = (reason: string) => ({ status: "uncovered" as const, reason });
   if (!receipt.caseSensitive) return gap("官方 Program 使用不区分大小写的文件系统；当前会话未还原");
-  if (receipt.captureSuggestions) return gap("官方 Program 要求收集建议诊断；当前输入尚未交付这一条件");
   if (receipt.baseDirectory !== receipt.cwd) return gap("官方 Program 的基准目录不同于运行器工作目录；当前会话未还原");
   if (input.invocation.kind !== "files") return gap("官方 Program 需要原始项目配置及官方运行器条件；当前调用未还原");
   try {
@@ -51,6 +50,7 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
     const result: ProjectInput = { ...input, invocation: { ...input.invocation, args: [] }, program: {
       diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit", compilerOptions,
       preCompilerOptions: { ...compilerOptions, traceResolution: false },
+      captureSuggestions: receipt.captureSuggestions,
     } };
     const validation = validateProjectInput(result);
     return validation.ok ? { status: "ok", input: result } : gap(validation.issues.map(({ message }) => message).join("；"));

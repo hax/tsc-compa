@@ -533,6 +533,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // 相对项目根。显式 @currentDirectory 按官方 ToRootedDirectoryPath 规则重基。
   // 这是运行器条件，不是编译器默认值；注入方式见 runner.harness。
   for (const name of ["libfiles", "includebuiltfile", "usecasesensitivefilenames", "runexternalcode", "capturesuggestions", "reportdiagnostics"]) {
+    if (source.runnerProvidesProgramOptions === true && name === "capturesuggestions") continue;
     if (optionMap.has(name)) unsupported.push(`官方运行器条件 @${name} 尚未还原`);
   }
   const rawCurrent = optionMap.get("currentdirectory")?.value;
