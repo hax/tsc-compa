@@ -8,14 +8,14 @@ import { resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { calibrationCaseId, officialCliProject, officialCliReference, verifyOfficialCliCalibration } from "../src/official-cli-fixture.ts";
-import { identifyTool, sha256 } from "../src/provenance.ts";
+import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite } from "../src/run-projects.ts";
 
 export function officialCliMeta(calibration: ReturnType<typeof verifyOfficialCliCalibration>, fixturePath: string, raw: string,
   adapter: Awaited<ReturnType<typeof createAdapter>>): RunMeta {
   const id = calibrationCaseId(calibration);
   const reference = { path: `${calibration.authority.source}#${calibration.authority.test}`, version: calibration.authority.runnerCommit, sha256: calibration.authority.sourceSha256 };
-  const candidate = adapter.toolIdentity ?? identifyTool(adapter.name.includes(":") ? adapter.name.split(":", 2)[1] : undefined);
+  const candidate = identifyProjectAdapter(adapter.name, adapter.toolIdentity);
   return { suite: "官方真实 CLI 单例校准（非清单）", corpus: `microsoft/TypeScript@${calibration.authority.runnerCommit}`,
     corpusRef: `microsoft/TypeScript@${calibration.authority.runnerCommit}`, adapter: adapter.name, mode: "official",
     verdictEligible: adapter.checkProject !== undefined, tscVersion: calibration.authority.runnerCommit, tscBin: reference.path,

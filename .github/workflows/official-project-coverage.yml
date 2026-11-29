@@ -1,7 +1,7 @@
 # Official project-runner coverage (draft).
 #
 # Full runs use the pinned TS7 official runner to enumerate compiler/conformance
-# instances, then execute the inventory in shards. This is deliberately not a
+# Program instances, then execute the inventory via the official async API in shards. This is deliberately not a
 # claim of complete official-suite coverage: transpile, tsbuild, projects, CLI,
 # fourslash, LSP, and category/version combinations remain outside this run.
 #
@@ -21,9 +21,9 @@ on:
         type: number
         default: 8
       adapter:
-        description: "Candidate adapter name"
+        description: "Program-capable candidate adapter (CLI candidates cannot execute Program cases)"
         type: string
-        default: "tsc-cli:node_modules/typescript-7-1/bin/tsc"
+        default: "ts7-api"
 
 permissions:
   contents: read
@@ -80,6 +80,13 @@ jobs:
             exit 1
           fi
           echo 'Calibration gate passed: 5/5 compared, 5/5 compatibility pass.'
+      - name: Calibrate the pinned official CLI invocation separately
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-fixture.ts test/fixtures/official-cli-composite.json \
+            tsc-cli:node_modules/typescript-7-1/bin/tsc .cache/official-cli-calibration
+          jq -e '.meta.coverage.compared == 1 and .comparison.compatibility.pass == 1' \
+            .cache/official-cli-calibration/metrics.json
       - name: Step summary
         if: always()
         run: |
@@ -110,6 +117,18 @@ jobs:
             .cache/project-calibration/details.json
             .cache/project-calibration/report.md
             .cache/project-calibration/report.html
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload official CLI calibration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-cli-calibration-pr
+          path: |
+            .cache/official-cli-calibration/metrics.json
+            .cache/official-cli-calibration/details.json
+            .cache/official-cli-calibration/report.md
+            .cache/official-cli-calibration/report.html
           if-no-files-found: warn
           retention-days: 7
 
@@ -229,7 +248,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Run official project shard
         env:
-          ADAPTER: ${{ inputs.adapter || 'tsc-cli:node_modules/typescript-7-1/bin/tsc' }}
+          ADAPTER: ${{ inputs.adapter || 'ts7-api' }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.inventory.outputs.shards }}
         run: bun scripts/official-project-suite.ts inventory/official-inventory.json reference/corpus "$ADAPTER" out "$SHARD/$SHARDS"
