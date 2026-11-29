@@ -210,13 +210,43 @@ describe("TscCliAdapter 输出分类", () => {
     expect(outcome.rawOutput?.stdout).toContain("something unexpected");
   });
 
-  test("非空 pretty 诊断 → skip（unsupported），不当作零诊断", async () => {
-    const outcome = await withFake(
-      '#!/bin/sh\necho "\u001b[96ma.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m TS2322: bad"\nexit 2\n',
-    );
-    expect(outcome.status).toBe("skip");
-    expect(outcome.skipReason).toContain("pretty");
-    expect(outcome.rawOutput?.stdout).toContain("TS2322");
+  test("完整 pretty 诊断由严格解析器读取，原始 stdout 原样保留", async () => {
+    const stdout = [
+      "\u001b[96ma.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mType 'string' is not assignable to type 'number'.",
+      "",
+      "\u001b[7m1\u001b[0m const x: number = \"s\";",
+      "\u001b[7m \u001b[0m \u001b[91m      ~\u001b[0m",
+      "",
+      "",
+      "Found 1 error in a.ts\u001b[90m:1\u001b[0m",
+      "",
+    ].join("\n");
+    const outcome = await withFake(`#!/bin/sh\nprintf '%s' '${stdout.replaceAll("'", "'\\''")}'\nexit 2\n`);
+    expect(outcome.status).toBe("ok");
+    expect(outcome.diagnostics).toMatchObject([
+      { file: "a.ts", line: 0, col: 6, code: 2322, severity: "error" },
+    ]);
+    expect(outcome.rawOutput?.stdout).toBe(stdout);
+    expect(outcome.fullText).not.toContain("\u001b[");
+    expect(outcome.fullText).not.toContain("const x: number");
+  });
+
+  test("pretty 诊断中的未知行或错误摘要不一致 → skip，不丢原始字节", async () => {
+    const unknown = [
+      "\u001b[96ma.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mbad.",
+      "",
+      "something nobody can classify",
+      "",
+      "Found 1 error in a.ts\u001b[90m:1\u001b[0m",
+      "",
+    ].join("\n");
+    const mismatch = unknown.replace("Found 1 error", "Found 2 errors");
+    for (const stdout of [unknown, mismatch]) {
+      const outcome = await withFake(`#!/bin/sh\nprintf '%s' '${stdout.replaceAll("'", "'\\''")}'\nexit 2\n`);
+      expect(outcome.status).toBe("skip");
+      expect(outcome.skipReason).toContain("pretty");
+      expect(outcome.rawOutput?.stdout).toBe(stdout);
+    }
   });
 
   test("无位置配置诊断 → skip，保留原文", async () => {

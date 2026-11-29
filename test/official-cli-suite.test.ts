@@ -119,3 +119,50 @@ test("--project is handled like -p and capture bytes remain the raw reference", 
   expect(await entry!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args: projectArgs } } });
   expect(await entry!.reference()).toMatchObject({ status: "ok", outcome: { rawOutput: { stdout: projectCapture.output, stderr: "" } } });
 });
+
+
+test("captured pretty diagnostics parse into diagnostics and keep raw stdout bytes", async () => {
+  const stdout = [
+    "\u001b[96msrc/main.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mType 'string' is not assignable to type 'number'.",
+    "",
+    "\u001b[7m1\u001b[0m const x: number = \"s\";",
+    "\u001b[7m \u001b[0m \u001b[91m      ~\u001b[0m",
+    "",
+    "  \u001b[96mtsconfig.json\u001b[0m:\u001b[93m2\u001b[0m:\u001b[93m3\u001b[0m - The expected type comes from here.",
+    "    \u001b[7m2\u001b[0m {}",
+    "    \u001b[7m \u001b[0m \u001b[96m  ~\u001b[0m",
+    "",
+    "",
+    "Found 1 error in src/main.ts\u001b[90m:1\u001b[0m",
+    "",
+  ].join("\n");
+  const [entry] = plan([oneShot], [{ ...capture, output: stdout, status: 2, diagnostics: undefined }]);
+  const reference = await entry!.reference();
+  expect(reference).toMatchObject({ status: "ok", outcome: {
+    diagnostics: [{ file: "src/main.ts", line: 0, col: 6, code: 2322, related: [{ file: "tsconfig.json", line: 1, col: 2 }] }],
+    rawOutput: { stdout },
+    exitCode: 2,
+  } });
+  expect(reference.status === "ok" && reference.outcome.fullText).not.toContain("\u001b[");
+  expect(reference.status === "ok" && reference.outcome.fullText).not.toContain("const x: number");
+});
+
+test("pretty references reject unknown stdout and summary/count disagreement", async () => {
+  const valid = [
+    "\u001b[96msrc/main.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m7\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mbad.",
+    "\u001b[7m1\u001b[0m x",
+    "\u001b[7m \u001b[0m \u001b[91m~\u001b[0m",
+    "",
+    "Found 1 error in src/main.ts\u001b[90m:1\u001b[0m",
+    "",
+  ].join("\n");
+  for (const stdout of [
+    valid.replace("bad.", "bad.\nunknown trace line"),
+    valid.replace("Found 1 error", "Found 2 errors"),
+    valid.replace("\u001b[91merror\u001b[0m", "\u001b[91msomething-else\u001b[0m"),
+    valid + "Errors  Files\n     2  src/main.ts:1\n",
+  ]) {
+    const [entry] = plan([oneShot], [{ ...capture, output: stdout, status: 2, diagnostics: undefined }]);
+    expect(await entry!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("pretty") });
+  }
+});

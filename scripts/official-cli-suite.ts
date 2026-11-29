@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
 import { parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
-import { parsePrettyDiagnostics } from "./official-cli-pretty.ts";
+import { parsePrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_TS_VERSION } from "../src/official-inventory.ts";
 import { validateProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
@@ -246,7 +246,12 @@ function withoutRaw(diagnostic: Diagnostic): Diagnostic {
 }
 
 function prettyReferenceFor(capture: CliCaptureCase): ReferenceEvidence {
-  const parsed = parsePrettyDiagnostics(capture.output);
+  // Diagnostic messages embed absolute case paths. Rebase those before parsing
+  // so the reference uses the same case-relative namespace as the candidate;
+  // rawOutput below still keeps the captured bytes untouched.
+  const normalized = normalizeCapturedReferencePaths(capture.output, capture.cwd);
+  if (normalized.status !== "ok") return { status: "uncovered", reason: normalized.reason };
+  const parsed = parsePrettyDiagnostics(normalized.text);
   if (parsed.status !== "ok") return { status: "uncovered", reason: `captured pretty output is not faithfully parseable: ${parsed.reason}` };
   // Every header and related entry carries a path already relative to the
   // captured cwd. Absolute virtual paths are rejected instead of rewritten,

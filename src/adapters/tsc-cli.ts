@@ -16,7 +16,8 @@ import { processFailure } from "./process-failure.ts";
 import { parseExtendedDiagnostics } from "../perf.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
 import type { ProjectInput } from "../project-input.ts";
-import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { caseRelativePath, containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { parsePrettyDiagnostics } from "./pretty-diagnostics.ts";
 import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 export interface ParsedTscOutput {
@@ -64,15 +65,49 @@ export function parseTscOutput(tmp: string, text: string): Diagnostic[] {
   return parseTscOutputDetailed(tmp, text).diagnostics;
 }
 
+type PrettyCandidate =
+  | { status: "ok"; diagnostics: Diagnostic[]; rendered: string }
+  | { status: "unsupported"; reason: string };
+
+/** Map pretty-output paths back to the project root; out-of-tree paths stay a collection gap. */
+function prettyCandidate(root: string, cwd: string, text: string): PrettyCandidate {
+  const parsed = parsePrettyDiagnostics(text);
+  if (parsed.status !== "ok") return { status: "unsupported", reason: parsed.reason };
+  const diagnostics: Diagnostic[] = [];
+  for (const diagnostic of parsed.diagnostics) {
+    let file = diagnostic.file;
+    if (file !== undefined) {
+      const absolute = isAbsolute(file) ? file : resolve(cwd, file);
+      file = caseRelativePath(root, absolute);
+      if (file === undefined) return { status: "unsupported", reason: `诊断路径在项目目录外：${diagnostic.file}` };
+    }
+    const related = diagnostic.related?.map((entry) => {
+      if (entry.file === undefined) return entry;
+      const absolute = isAbsolute(entry.file) ? entry.file : resolve(cwd, entry.file);
+      const relative = caseRelativePath(root, absolute);
+      return relative === undefined ? entry : { ...entry, file: relative };
+    });
+    diagnostics.push({ ...diagnostic, ...(file === undefined ? {} : { file }), ...(related === undefined ? {} : { related }) });
+  }
+  return { status: "ok", diagnostics, rendered: parsed.rendered };
+}
+
 export function tscProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
   const text = `${stdout}${stderr}`;
   if (exitCode < 0 || exitCode > 2) {
     return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: text.slice(0, 200) };
   }
-  const parsedRoot = parsePlainDiagnostics(root, cwd, text, { preserveProject: true });
-  if (parsedRoot.headerLines === 0 && parsedRoot.diagnostics.length === 0 && looksLikePrettyDiagnostics(text)) {
-    return { status: "skip", diagnostics: [], reason: "实现输出为 pretty 诊断（暂不支持可靠解析）", message: text.slice(0, 500) };
+  if (looksLikePrettyDiagnostics(text)) {
+    const pretty = prettyCandidate(root, cwd, text);
+    if (pretty.status !== "ok") {
+      return { status: "skip", diagnostics: [], reason: `实现输出为 pretty 诊断但无法严格解析：${pretty.reason}`, message: text.slice(0, 500) };
+    }
+    if (pretty.diagnostics.some(isConfigurationRejection)) {
+      return { status: "ok", diagnostics: pretty.diagnostics, disposition: "configuration-rejected", fullText: pretty.rendered };
+    }
+    return { status: "ok", diagnostics: pretty.diagnostics, fullText: pretty.rendered, checkMs: parseExtendedDiagnostics(text)?.checkMs };
   }
+  const parsedRoot = parsePlainDiagnostics(root, cwd, text, { preserveProject: true });
   // Positionless TS diagnostics are valid comparison evidence. Keep the
   // original ordered mix of positioned and positionless diagnostics.
   const diagnostics = parsedRoot.projectDiagnostics ?? parsedRoot.diagnostics;
@@ -219,16 +254,27 @@ export class TscCliAdapter implements Adapter {
       const rawOutput = { stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
       const exitCode = r.status;
 
-      // pretty 诊断带有源码标注/ANSI，当前不能可靠恢复 UTF-16 位置、续行和顺序；
-      // 明确报告 unsupported，绝不把非空的 pretty 输出当成零诊断。
-      if (parsed.headerLines === 0 && parsed.diagnostics.length === 0 && looksLikePrettyDiagnostics(text)) {
+      if (looksLikePrettyDiagnostics(text)) {
+        const pretty = prettyCandidate(tmp, tmp, text);
+        if (pretty.status !== "ok") {
+          return {
+            id: input.id,
+            status: "skip",
+            diagnostics: [],
+            skipReason: `实现输出为 pretty 诊断但无法严格解析：${pretty.reason}`,
+            message: text.slice(0, 500),
+            exitCode,
+            rawOutput,
+          };
+        }
         return {
           id: input.id,
-          status: "skip",
-          diagnostics: [],
-          skipReason: "实现输出为 pretty 诊断（暂不支持可靠解析）",
-          message: text.slice(0, 500),
+          status: "ok",
+          diagnostics: pretty.diagnostics,
+          fullText: pretty.rendered,
           exitCode,
+          checkMs: parseExtendedDiagnostics(text)?.checkMs,
+          ...(pretty.diagnostics.some(isConfigurationRejection) ? { disposition: "configuration-rejected" as const } : {}),
           rawOutput,
         };
       }

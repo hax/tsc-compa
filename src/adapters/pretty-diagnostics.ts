@@ -15,13 +15,15 @@
 // summary lines is not evidence of zero diagnostics. Raw stdout bytes are
 // never normalized or rewritten here; callers keep them as `rawOutput`.
 
-import type { Diagnostic, Severity } from "../src/types.ts";
+import type { Diagnostic, Severity } from "../types.ts";
 
 const SGR = /\x1b\[[0-9;]*m/g;
 const ESCAPE = /\x1b/;
 const PRIMARY = /^(.+?):(\d+):(\d+) - (error|warning|suggestion|message) TS(\d+): ?(.*)$/;
 const UNPOSITIONED = /^(error|warning|suggestion|message) TS(\d+): ?(.*)$/;
 const RELATED = /^ {2}(.+?):(\d+):(\d+) - (.*)$/;
+const RELATED_RAW = /^ {2}\x1b\[96m(.+?)\x1b\[0m:\x1b\[93m(\d+)\x1b\[0m:\x1b\[93m(\d+)\x1b\[0m - (.*)$/;
+const ELIDED_GUTTER = /^\s*\.\.\.$/;
 const GUTTER = /^(\s*)(\d+) (.*)$/;
 const SQUIGGLE = /^\s*[~^]+\s*$/;
 const FOUND = /^Found (\d+) errors?\b.*$/;
@@ -175,19 +177,20 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
     }
 
     if (current !== null) {
-      if (current.sawSnippet || current.diagnostic.related !== undefined) {
-        const relation = RELATED.exec(line);
-        if (relation !== null) {
-          const message = relation[4]!;
-          current.diagnostic.related = [
-            ...(current.diagnostic.related ?? []),
-            { file: relation[1]!, line: Number(relation[2]) - 1, col: Number(relation[3]) - 1, message },
-          ];
-          current.lines.push(`  ${relation[1]}:${relation[2]}:${relation[3]} - ${message}`);
-          relatedCount++;
-          current.sawSnippet = false;
-          continue;
-        }
+      // A related location is recognized only through its cyan SGR styling.
+      // Otherwise message-chain lines may look identical after an
+      // unpositioned diagnostic.
+      const relation = RELATED_RAW.test(rawLines[index]!) ? RELATED.exec(line) : null;
+      if (relation !== null) {
+        const message = relation[4]!;
+        current.diagnostic.related = [
+          ...(current.diagnostic.related ?? []),
+          { file: relation[1]!, line: Number(relation[2]) - 1, col: Number(relation[3]) - 1, message },
+        ];
+        current.lines.push(`  ${relation[1]}:${relation[2]}:${relation[3]} - ${message}`);
+        relatedCount++;
+        current.sawSnippet = false;
+        continue;
       }
       const gutter = GUTTER.exec(line);
       if (gutter !== null && index + 1 < stripped.length && SQUIGGLE.test(stripped[index + 1]!)) {
@@ -197,7 +200,10 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
         index++;
         continue;
       }
-      if (SQUIGGLE.test(line)) return fail(`source squiggle without a gutter at line ${index + 1}`);
+      if (ELIDED_GUTTER.test(line)) {
+        current.sawSnippet = true;
+        continue;
+      }
       if (/^\s+/.test(line)) {
         // Flattened message-chain/explanation continuation. Preserve exact
         // indentation and text, but not ANSI styling.
