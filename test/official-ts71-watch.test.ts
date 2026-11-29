@@ -57,3 +57,26 @@ test("stored Watch snapshots retain exact binary bytes and fail closed when cont
   expect(() => readWatchCapture({ observations, contents: { [digest]: "eA==" } })).toThrow("content hash mismatch");
   expect(() => readWatchCapture({ observations, contents: { ...contents, [hash]: "" } })).toThrow("unexpected content entry");
 });
+
+test("filtered runs cannot shrink the pinned denominator or ignore invalid observed evidence", async () => {
+  const { runWatchReconciliation, retainedWatchContents } = await import("../scripts/official-ts71-watch.ts");
+  const lines = (await Bun.file(new URL("../scripts/fixtures/official-ts71-watch-invocations.jsonl", import.meta.url)).text()).trim().split("\n");
+  const pinned = { ...inventory, records: lines.map((line) => ({ kind: "watch", ...JSON.parse(line) }) as CliInventoryRecord) };
+  const entry = pinned.records.find(({ id }) => id.endsWith("watch_rebuilds_when_file_is_modified"))!;
+  const row = makeObservation();
+  const observed = { ...row, id: entry.id, cwd: "/home/src/workspaces/project",
+    baselinePath: `${entry.baseline}/${entry.scenario}/${entry.baselineId.slice(entry.baseline.length + 1).replaceAll(" ", "-")}.js` };
+  expect(runWatchReconciliation(pinned, [observed], () => hash, true)).toMatchObject({
+    officialInstances: 107, referenceMatched: 1, referenceObserved: 1, issues: [], success: true,
+  });
+  expect(runWatchReconciliation(pinned, [], () => hash, true)).toMatchObject({ success: false, issues: ["filter matched no official Watch invocation"] });
+  expect(runWatchReconciliation(pinned, [{ ...observed, tty: false }], () => hash, true)).toMatchObject({
+    officialInstances: 107, referenceMatched: 0, referenceObserved: 1, issues: [expect.stringContaining("TTY")], success: false,
+  });
+  expect(runWatchReconciliation(pinned, [observed], () => null, true)).toMatchObject({
+    officialInstances: 107, referenceMatched: 0, issues: [expect.stringContaining("missing pinned baseline")], success: false,
+  });
+  expect(() => runWatchReconciliation({ ...pinned, records: [entry] }, [observed], () => hash, true)).toThrow("all 107");
+  expect(() => runWatchReconciliation({ ...pinned, records: pinned.records.map((r) => r === entry ? { ...r, edits: r.edits + 1 } : r) }, [observed], () => hash, true)).toThrow("edits");
+  expect(retainedWatchContents([], { [hash]: "not retained" })).toEqual({});
+});

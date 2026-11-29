@@ -4,17 +4,18 @@
 // reference evidence only, not proof that a standalone external CLI replays
 // these mock-backend timelines.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 import { sha256 } from "../src/provenance.ts";
-import { verifyCliInventory, type CliInventoryEvidence } from "./official-cli-inventory.ts";
+import { verifyCliInventory, type CliInventoryEvidence, type CliInventoryRecord } from "./official-cli-inventory.ts";
 
 const packagePath = "tsc/internal/execute/tsctests";
 const baselineRoot = "tsc/testdata/baselines/reference";
 const probeFile = fileURLToPath(new URL("./fixtures/official-ts71-watch-probe_test.go.txt", import.meta.url));
+const manifestFile = fileURLToPath(new URL("./fixtures/official-ts71-watch-invocations.jsonl", import.meta.url));
 const byteOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const fail = (reason: string): never => { throw new Error(`Invalid Watch evidence: ${reason}`); };
 function replaceOnce(source: string, anchor: string, replacement: string): string {
@@ -99,6 +100,41 @@ export function readWatchCapture(value: unknown) {
   return { observations, contents };
 }
 
+type WatchInvocation = Pick<CliInventoryRecord, "id" | "baseline" | "scenario" | "baselineId" | "cwd" |
+  "args" | "edits" | "envKeys" | "outputIsTTY" | "ignoreCase" | "windowsStyleRoot">;
+
+function watchManifest(inventory: CliInventoryEvidence) {
+  const bytes = readFileSync(manifestFile, "utf8");
+  const pinned = bytes.trimEnd().split("\n").map((line) => JSON.parse(line) as WatchInvocation);
+  const rows = inventory.records.filter((entry) => entry.kind === "watch").sort((a, b) => byteOrder(a.id, b.id));
+  if (pinned.length !== 107 || rows.length !== pinned.length || new Set(pinned.map(({ id }) => id)).size !== pinned.length) {
+    return fail(`expected all 107 pinned Watch invocations, got ${rows.length}`);
+  }
+  for (const [index, row] of rows.entries()) {
+    const wanted = pinned[index]!;
+    for (const field of Object.keys(wanted) as (keyof WatchInvocation)[]) {
+      if (JSON.stringify(wanted[field]) !== JSON.stringify(row[field])) return fail(`pinned Watch inventory differs at ${wanted.id}: ${field}`);
+    }
+  }
+  return { rows, sha256: sha256(bytes) };
+}
+
+export function runWatchReconciliation(inventory: CliInventoryEvidence, observed: unknown,
+  reference: (path: string) => string | null, filter: boolean) {
+  const manifest = watchManifest(inventory);
+  const report = reconcileWatchObservations({ ...inventory, records: manifest.rows }, observed, reference);
+  const issues = [...report.issues];
+  if (filter && report.referenceObserved === 0) issues.push("filter matched no official Watch invocation");
+  return { ...report, issues, manifestSha256: manifest.sha256,
+    success: issues.length === 0 && (filter || report.referenceMatched === report.officialInstances) };
+}
+
+export function retainedWatchContents(observations: readonly WatchObservation[], contents: Readonly<Record<string, unknown>>) {
+  const hashes = new Set(observations.flatMap((row) => row.phases.flatMap((phase) =>
+    [...phase.before, ...phase.after].map((file) => file.sha256))));
+  return Object.fromEntries([...hashes].map((digest) => [digest, contents[digest]]));
+}
+
 export function reconcileWatchObservations(inventory: CliInventoryEvidence, observed: unknown, reference: (path: string) => string | null) {
   assertEvidence(observed);
   const expected = new Map(inventory.records.filter((row) => row.kind === "watch").map((row) => [row.id, row]));
@@ -115,21 +151,28 @@ export function reconcileWatchObservations(inventory: CliInventoryEvidence, obse
     const observation = seen.get(entry.id);
     if (!observation || duplicate.has(entry.id)) return { id: entry.id, reference: "uncovered" as const,
       reason: duplicate.has(entry.id) ? "duplicate reference observation" : "missing reference observation", candidate: candidateGap };
+    const reject = (reason: string) => {
+      issues.push(`${entry.id}: ${reason}`);
+      return { id: entry.id, reference: "uncovered" as const, reason, candidate: candidateGap };
+    };
     const refPath = `${entry.baseline}/${entry.scenario}/${entry.baselineId.slice(entry.baseline.length + 1).replaceAll(" ", "-")}.js`;
     if (observation.baselinePath !== refPath || observation.phases.length !== entry.edits + 1 || observation.phases[0]!.changes.length !== 0 ||
         JSON.stringify(observation.phases[0]!.args) !== JSON.stringify(entry.args) ||
         JSON.stringify(Object.keys(observation.env ?? {}).sort(byteOrder)) !== JSON.stringify([...entry.envKeys].sort(byteOrder)) ||
         observation.caseSensitive === entry.ignoreCase || observation.windowsRoot !== entry.windowsStyleRoot ||
         observation.cwd !== (entry.cwd || "/home/src/workspaces/project")) {
-      return { id: entry.id, reference: "uncovered" as const, reason: "observation disagrees with independent invocation inventory", candidate: candidateGap };
+      return reject("observation disagrees with independent invocation inventory");
     }
+    // The pinned TestSys defaults to TTY=true. The inventory boolean only says
+    // whether an explicit override exists, not its value; don't infer that value.
+    if (entry.outputIsTTY || !observation.tty) return reject("effective TTY cannot be corroborated by the invocation inventory");
     const trusted = reference(refPath);
-    if (trusted === null || trusted !== observation.baselineSha256) return { id: entry.id, reference: "uncovered" as const,
-      reason: trusted === null ? "missing pinned baseline" : "official execution did not match the pinned baseline", candidate: candidateGap };
-    return { id: entry.id, reference: "baseline-matched" as const, observation,
-      candidate: candidateGap };
+    if (trusted === null || trusted !== observation.baselineSha256) return reject(
+      trusted === null ? "missing pinned baseline" : "official execution did not match the pinned baseline");
+    return { id: entry.id, reference: "baseline-matched" as const, observation, candidate: candidateGap };
   });
-  return { scope: "tsctests CLI watch and build-watch", runnerCommit: inventory.runnerCommit, officialInstances: records.length,
+  return { scope: "baseline-backed tsctests tscInput.run watch and build-watch invocations", runnerCommit: inventory.runnerCommit, officialInstances: records.length,
+    referenceObserved: seen.size,
     referenceMatched: records.filter((row) => row.reference === "baseline-matched").length,
     candidateExecuted: 0, compared: 0, coverageComplete: false,
     candidateGap: "候选尚未重现官方模拟文件事件、构建周期及注册 watcher 行为。", issues, records };
@@ -144,6 +187,7 @@ if (import.meta.main) {
   if (git("status", "--porcelain", "--untracked-files=normal", "--", "tsc").length !== 0) fail("official checkout has tracked changes");
   const inventoryBytes = readFileSync(inventoryPath);
   const inventory = verifyCliInventory(JSON.parse(inventoryBytes.toString("utf8")));
+  watchManifest(inventory); // Reject incomplete or substituted input before building the probe.
   const tmp = mkdtempSync(join(tmpdir(), "tsc-watch-probe-"));
   try {
     const fromGit = (name: string) => git("show", `${OFFICIAL_CLI_RUNNER_COMMIT}:${name}`);
@@ -173,17 +217,19 @@ if (import.meta.main) {
     const exit = await new Promise<number | null>((ok, reject) => { proc.once("error", reject); proc.once("exit", ok); });
     if (exit !== 0) fail(`official runner failed (${exit})`);
     const capture = readWatchCapture(JSON.parse(readFileSync(rawPath, "utf8")));
-    const report = reconcileWatchObservations(inventory, capture.observations, (name) => {
+    const report = runWatchReconciliation(inventory, capture.observations, (name) => {
       const path = `${baselineRoot}/${name}`;
       try { return sha256(fromGit(path)); } catch (error) {
         if (typeof error === "object" && error !== null && "stderr" in error && /does not exist in|exists on disk, but not in/.test(String(error.stderr))) return null;
         throw error;
       }
-    });
-    writeFileSync(outputPath, JSON.stringify({ schema: "tsc-compa-official-ts71-watch", version: 1, ...report, contents: capture.contents, authority: {
+    }, Boolean(pattern));
+    const observations = report.records.flatMap((row) => row.reference === "baseline-matched" ? [row.observation] : []);
+    mkdirSync(dirname(resolve(outputPath)), { recursive: true });
+    writeFileSync(outputPath, JSON.stringify({ schema: "tsc-compa-official-ts71-watch", version: 1, ...report, contents: retainedWatchContents(observations, capture.contents), authority: {
       inventorySha256: sha256(inventoryBytes), runnerSha256: sha256(runner), testMainSha256: sha256(testMain), probeSha256: sha256(probe), filter: pattern ?? null,
     } }, null, 2));
     console.log(JSON.stringify({ officialInstances: report.officialInstances, referenceMatched: report.referenceMatched, issues: report.issues }));
-    if (report.issues.length > 0 || (!pattern && report.referenceMatched !== report.officialInstances)) process.exitCode = 1;
+    if (!report.success) process.exitCode = 1;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
