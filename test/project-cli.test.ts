@@ -51,13 +51,14 @@ describe("shared project-input materialization", () => {
       { path: "repo/tsconfig.json", text: "{}" },
       { path: "repo/src/a.ts", text: "" },
     ], (m, root) => {
-      const nested = materializeProjectInput(root, input(
+      const nestedRoot = join(root, "second");
+      const nested = materializeProjectInput(nestedRoot, input(
         [{ path: "repo/tsconfig.json", text: "{}" }, { path: "repo/src/a.ts", text: "" }],
         { kind: "project", configPath: "repo/tsconfig.json" },
         "repo",
       ));
-      expect(nested.cwd).toBe(join(root, "repo"));
-      expect(nested.invocation).toEqual({ kind: "project", configPath: join(root, "repo/tsconfig.json") });
+      expect(nested.cwd).toBe(join(nestedRoot, "repo"));
+      expect(nested.invocation).toEqual({ kind: "project", configPath: join(nestedRoot, "repo/tsconfig.json") });
       expect(m.invocation).toEqual({ kind: "project", configPath: join(root, "tsconfig.json") });
     });
   });

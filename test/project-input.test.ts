@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializeProjectInput, validateProjectInput, type ProjectInput } from "../src/project-input.ts";
@@ -12,6 +12,27 @@ function fixture(run: (root: string) => void): void {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test("physical materialization cannot overwrite an existing file or collapse differently spelled paths", () => {
+  for (const [first, second] of [["D.ts", "d.ts"], ["Src/first.ts", "src/second.ts"]] as const) fixture((dir) => {
+    writeFileSync(join(dir, "volume-probe"), "");
+    const insensitive = existsSync(join(dir, "VOLUME-PROBE"));
+    const input: ProjectInput = { cwd: ".", invocation: { kind: "cli", args: [] },
+      files: [{ path: first, text: "one" }, { path: second, text: "two" }] };
+    if (insensitive) expect(() => materializeProjectInput(dir, input)).toThrow("宿主文件系统不能独立创建");
+    else {
+      expect(materializeProjectInput(dir, input).files).toHaveLength(2);
+      expect(readFileSync(join(dir, second), "utf8")).toBe("two");
+    }
+    expect(readFileSync(join(dir, first), "utf8")).toBe("one");
+  });
+  fixture((dir) => {
+    writeFileSync(join(dir, "preexisting.ts"), "sentinel");
+    expect(() => materializeProjectInput(dir, { cwd: ".", invocation: { kind: "cli", args: [] },
+      files: [{ path: "preexisting.ts", text: "do not overwrite" }] })).toThrow("不能独立创建文件");
+    expect(readFileSync(join(dir, "preexisting.ts"), "utf8")).toBe("sentinel");
+  });
+});
 
 test("普通嵌套文件与其目录前缀共享路径是合法输入", () => {
   const input: ProjectInput = {
@@ -51,8 +72,6 @@ test("文件或链接本身占用 required directory 时才冲突", () => {
 
 test("符号链接 target 相对链接目录解析，不相对项目根", () => {
   fixture((root) => {
-    mkdirSync(join(root, "lib"), { recursive: true });
-    writeFileSync(join(root, "lib", "index.ts"), "export const value = 1;");
     const input: ProjectInput = {
       files: [
         { path: "lib/index.ts", text: "export const value = 1;" },
@@ -72,8 +91,6 @@ test("符号链接 target 相对链接目录解析，不相对项目根", () => 
 
 test("materialize 原样保留含 .. 的相对 target，不用 resolve 改写", () => {
   fixture((root) => {
-    mkdirSync(join(root, "target"), { recursive: true });
-    writeFileSync(join(root, "target", "index.ts"), "export {};");
     const input: ProjectInput = {
       files: [
         { path: "target/index.ts", text: "export {};" },

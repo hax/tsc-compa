@@ -17,8 +17,8 @@
 // - `target` 不得是绝对路径。官方用例里的绝对虚拟链接在还原阶段重基；
 //   只有重基后目标仍在项目根内、语义不变时才作为可交付输入。
 
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { posix, resolve, sep } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, posix, resolve, sep } from "node:path";
 
 export type ProjectFile =
   | { path: string; text: string; kind?: "file" }
@@ -349,14 +349,37 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
   };
 
   const cwd = absolute(input.cwd === "." ? "" : input.cwd);
-  mkdirSync(cwd, { recursive: true });
+  mkdirSync(root, { recursive: true });
+  // A real volume can alias two different virtual paths (e.g. D.ts/d.ts
+  // or src/Src), even though the shared input is valid in a case-sensitive
+  // VFS. Fail before running rather than overwrite a file or merge folders.
+  const directories = new Set([root]);
+  const makeDirectory = (path: string) => {
+    if (directories.has(path)) return;
+    makeDirectory(dirname(path));
+    try {
+      mkdirSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!readdirSync(dirname(path)).includes(basename(path)) || !lstatSync(path).isDirectory()) {
+        throw new Error(`宿主文件系统不能独立创建目录：${path.slice(rootPrefix.length)}`);
+      }
+    }
+    directories.add(path);
+  };
+  makeDirectory(cwd);
 
   const filePaths: string[] = [];
   for (const file of input.files) {
     if (!isFile(file)) continue;
     const full = absolute(file.path);
-    mkdirSync(posix.dirname(full), { recursive: true });
-    writeFileSync(full, file.text);
+    makeDirectory(dirname(full));
+    try {
+      writeFileSync(full, file.text, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`宿主文件系统不能独立创建文件：${file.path}`);
+      throw error;
+    }
     filePaths.push(full);
   }
 
@@ -364,8 +387,8 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
   for (const file of input.files) {
     if (isFile(file)) continue;
     const full = absolute(file.path);
-    mkdirSync(posix.dirname(full), { recursive: true });
-    if (existsSync(full)) throw new Error(`符号链接路径已存在：${file.path}`);
+    makeDirectory(dirname(full));
+    if (lstatSync(full, { throwIfNoEntry: false }) !== undefined) throw new Error(`符号链接路径已存在：${file.path}`);
     try {
       // 关键：原始 relative target 原样交给文件系统；不先 resolve 再改写，
       // 因为 target 中的 `..` 可能穿过 target 内部的链接。
