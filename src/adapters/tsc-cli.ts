@@ -10,14 +10,14 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
 import { processFailure } from "./process-failure.ts";
 import { parseExtendedDiagnostics } from "../perf.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
 import type { ProjectInput } from "../project-input.ts";
-import { caseRelativePath, containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
-import { parsePrettyDiagnostics } from "./pretty-diagnostics.ts";
+import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { parseProjectPrettyDiagnostics } from "./pretty-diagnostics.ts";
 import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 export interface ParsedTscOutput {
@@ -69,27 +69,9 @@ type PrettyCandidate =
   | { status: "ok"; diagnostics: Diagnostic[]; rendered: string }
   | { status: "unsupported"; reason: string };
 
-/** Map pretty-output paths back to the project root; out-of-tree paths stay a collection gap. */
+/** Map pretty-output paths back to the project root. */
 function prettyCandidate(root: string, cwd: string, text: string): PrettyCandidate {
-  const parsed = parsePrettyDiagnostics(text);
-  if (parsed.status !== "ok") return { status: "unsupported", reason: parsed.reason };
-  const diagnostics: Diagnostic[] = [];
-  for (const diagnostic of parsed.diagnostics) {
-    let file = diagnostic.file;
-    if (file !== undefined) {
-      const absolute = isAbsolute(file) ? file : resolve(cwd, file);
-      file = caseRelativePath(root, absolute);
-      if (file === undefined) return { status: "unsupported", reason: `诊断路径在项目目录外：${diagnostic.file}` };
-    }
-    const related = diagnostic.related?.map((entry) => {
-      if (entry.file === undefined) return entry;
-      const absolute = isAbsolute(entry.file) ? entry.file : resolve(cwd, entry.file);
-      const relative = caseRelativePath(root, absolute);
-      return relative === undefined ? entry : { ...entry, file: relative };
-    });
-    diagnostics.push({ ...diagnostic, ...(file === undefined ? {} : { file }), ...(related === undefined ? {} : { related }) });
-  }
-  return { status: "ok", diagnostics, rendered: parsed.rendered };
+  return parseProjectPrettyDiagnostics(root, cwd, text);
 }
 
 export function tscProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {

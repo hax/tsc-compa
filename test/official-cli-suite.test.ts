@@ -5,6 +5,8 @@ import { parsePrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases } from "../scripts/official-cli-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
+import { tscProjectParse } from "../src/adapters/tsc-cli.ts";
+import { compareDiagnostics } from "../src/comparison.ts";
 
 const cwd = "/work/project";
 const args = ["--noEmit", "src/main.ts"];
@@ -160,14 +162,45 @@ test("pretty references reject unknown stdout and summary/count disagreement", a
     "",
   ].join("\n");
   for (const stdout of [
+    `${valid.split("\n")[0]}\n`,
     valid.replace("bad.", "bad.\nunknown trace line"),
     valid.replace("Found 1 error", "Found 2 errors"),
+    valid.replace(/Found .*\n/, "Found 1 error: fatal compiler worker aborted unexpectedly; output incomplete\n"),
+    valid.replace("src/main.ts\u001b[90m:1", "src/main.ts\u001b[90m:99"),
+    valid.replace("\u001b[7m1\u001b[0m x", "\u001b[7m1\u001b[0m x\u001b[2J"),
+    valid.replace("Found 1 error", "  99 fatal compiler worker aborted unexpectedly\n  ~\nFound 1 error"),
+    valid.replace("Found 1 error", "\u001b[7m99\u001b[0m unknown worker message\n\u001b[7m  \u001b[0m \u001b[91m~\u001b[0m\nFound 1 error"),
     valid.replace("\u001b[91merror\u001b[0m", "\u001b[91msomething-else\u001b[0m"),
     valid + "Errors  Files\n     2  src/main.ts:1\n",
   ]) {
     const [entry] = plan([oneShot], [{ ...capture, output: stdout, status: 2, diagnostics: undefined }]);
     expect(await entry!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("pretty") });
   }
+});
+
+test("real pretty reference and candidate rebase every path field against their own root and preserve external prose", async () => {
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/official-cli-pretty.actual.json", import.meta.url), "utf8"));
+  const { capture: missing, record } = fixture.cases[1];
+  const external = `${missing.cwd}-other/outside.ts`;
+  const edit = (root: string) => missing.output
+    .replace(`${missing.cwd}/src/`, `${root}/src/`)
+    .replace(" not found.", ` not found. Alternate location: '${external}'.`);
+  const [entry] = plan([record], [{ ...missing, output: edit(missing.cwd) }]);
+  const reference = await entry!.reference();
+  const restored = await entry!.restore();
+  const host = "/private/tmp/tsc-compa-project-rebase-test";
+  const stdout = edit(host);
+  const parsed = tscProjectParse(host, host, stdout, "", missing.status);
+  if (reference.status !== "ok" || restored.status !== "ok" || parsed.status !== "ok") throw new Error("relative diagnostic fixture did not parse");
+  const compared = normalizeCandidateOutcome({ id: missing.id, ...parsed, rawOutput: { stdout, stderr: "" } }, restored.input, true);
+  expect(reference.outcome.diagnostics[0]!.message).toContain("'src/");
+  expect(reference.outcome.diagnostics[0]!.message).toContain(external);
+  expect(reference.outcome.diagnostics[0]!.fullText).toContain(external);
+  expect(compared.diagnostics).toEqual(reference.outcome.diagnostics);
+  expect(compared.fullText).toBe(reference.outcome.fullText);
+  expect(compareDiagnostics(reference.outcome.diagnostics, compared.diagnostics, {
+    expectedOutput: reference.outcome.fullText, actualOutput: compared.fullText,
+  }).fields).toMatchObject({ message: "equal", output: "equal" });
 });
 
 

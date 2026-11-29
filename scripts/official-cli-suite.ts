@@ -17,15 +17,16 @@
 import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
-import { parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
-import { parsePrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
+import { looksLikePrettyDiagnostics, parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
+import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
+import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_TS_VERSION } from "../src/official-inventory.ts";
 import { validateProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
-import type { CaseOutcome, Diagnostic, RelatedDiagnostic } from "../src/types.ts";
+import type { CaseOutcome, Diagnostic } from "../src/types.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord } from "./official-cli-inventory.ts";
 
 const HELP_OR_NON_CHECK = new Set([
@@ -246,43 +247,13 @@ function withoutRaw(diagnostic: Diagnostic): Diagnostic {
 }
 
 function prettyReferenceFor(capture: CliCaptureCase): ReferenceEvidence {
-  // Parse first: absolute paths inside diagnostic messages are preserved
-  // verbatim unless they are actual case-owned locations. Only then rebase
-  // the parsed values against the captured cwd, so a message literal such as
-  // `/div` or an SDK path is not mistaken for a file location.
-  const parsed = parsePrettyDiagnostics(capture.output);
+  const parsed = parseProjectPrettyDiagnostics(capture.cwd, capture.cwd, capture.output);
   if (parsed.status !== "ok") return { status: "uncovered", reason: `captured pretty output is not faithfully parseable: ${parsed.reason}` };
-  const rebaseOwned = (path: string): string | { external: string } => {
-    const token = path.startsWith("/") ? path : undefined;
-    if (token === undefined) return path;
-    const normalized = normalizeCapturedReferencePaths(token, capture.cwd);
-    return normalized.status === "ok" ? normalized.text : { external: path };
-  };
-  const diagnostics: Diagnostic[] = [];
-  for (const diagnostic of parsed.diagnostics) {
-    let file = diagnostic.file;
-    if (file !== undefined && isAbsolutePath(file)) {
-      const rebased = rebaseOwned(file);
-      if (typeof rebased === "string") file = rebased;
-      else return { status: "uncovered", reason: `captured pretty diagnostic header is outside the case tree: ${rebased.external}` };
-    }
-    const related: RelatedDiagnostic[] = [];
-    for (const entry of diagnostic.related ?? []) {
-      let relatedFile = entry.file;
-      if (relatedFile !== undefined && isAbsolutePath(relatedFile)) {
-        const rebased = rebaseOwned(relatedFile);
-        // Related text may name an SDK or external path; retain it verbatim.
-        if (typeof rebased === "string") relatedFile = rebased;
-      }
-      related.push({ ...entry, ...(relatedFile === undefined ? {} : { file: relatedFile }) });
-    }
-    diagnostics.push({ ...diagnostic, ...(file === undefined ? {} : { file }), ...(diagnostic.related === undefined ? {} : { related }) });
-  }
   return {
     status: "ok",
     outcome: {
-      diagnostics: diagnostics.map(withoutRaw),
-      fullText: parsed.rendered.replaceAll(capture.cwd.replace(/\/+$/, ""), "."),
+      diagnostics: parsed.diagnostics.map(withoutRaw),
+      fullText: parsed.rendered,
       exitCode: capture.status,
       rawOutput: { stdout: capture.output, stderr: "" },
     },
@@ -384,7 +355,11 @@ function normalizeDiagnostic(diagnostic: Diagnostic, normalize: (text: string) =
 }
 
 /** Rebase candidate output against the same case paths used by the reference. */
-export function normalizeCandidateOutcome(outcome: CaseOutcome, input: ProjectInput): CaseOutcome {
+export function normalizeCandidateOutcome(outcome: CaseOutcome, input: ProjectInput, sharedPrettyParser = false): CaseOutcome {
+  // The TSC adapter's pretty parser already applies the project's actual root.
+  // Don't guess another root from the normalized output or discard its prose.
+  if (sharedPrettyParser && outcome.rawOutput !== undefined &&
+      looksLikePrettyDiagnostics(`${outcome.rawOutput.stdout}${outcome.rawOutput.stderr}`)) return outcome;
   if (outcome.diagnostics.length === 0 && outcome.fullText === undefined) return outcome;
   let unsafe: string | undefined;
   const normalize = (text: string): string => {
@@ -437,7 +412,7 @@ async function main(args: string[]): Promise<void> {
       instances: inventory.records.filter((record) => record.kind === kind).length }));
     const check = adapter.checkProject?.bind(adapter);
     await runProjectSuite({ cases, enumeratedCategories: categories },
-      check === undefined ? undefined : async (id, input) => normalizeCandidateOutcome(await check(id, input), input),
+      check === undefined ? undefined : async (id, input) => normalizeCandidateOutcome(await check(id, input), input, adapter instanceof TscCliAdapter),
       meta, { dir: out, report: true });
   } finally {
     await adapter.close?.();
