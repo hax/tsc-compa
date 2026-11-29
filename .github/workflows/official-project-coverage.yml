@@ -21,7 +21,7 @@ on:
         type: number
         default: 8
       adapter:
-        description: "Program-capable candidate adapter (CLI candidates cannot execute Program cases)"
+        description: "Program candidate: ts7-api for calibration, or tsrs-async for the pinned external candidate"
         type: string
         default: "ts7-api"
 
@@ -226,6 +226,9 @@ jobs:
           path: inventory
       - name: Install deps
         run: bun install --frozen-lockfile
+      - name: Install the pinned candidate SDK for TSRS
+        if: inputs.adapter == 'tsrs-async'
+        run: bun install --cwd config/tsrs-async --frozen-lockfile --registry=https://registry.npmjs.org
       - name: Run official project shard
         env:
           ADAPTER: ${{ inputs.adapter || 'ts7-api' }}

@@ -75,7 +75,7 @@ export async function createAdapter(name: string, options: CreateAdapterOptions 
     useCaseSensitiveFileNames: true,
     programTimeoutMs: 30_000,
   } : {});
-  if (name === "tsrs-async") return createTsrsAsyncAdapter();
+  if (name === "tsrs-async") return createTsrsAsyncAdapter(options.officialProgram === true ? { programRoot: "/", programTimeoutMs: 30_000 } : {});
   if (name === "bun-check" || name.startsWith("bun-check:")) {
     // 只用显式指定的固定版本：不把当前 runner 的 Bun 当成候选。
     const embedded = name.startsWith("bun-check:") ? name.slice("bun-check:".length) : "";

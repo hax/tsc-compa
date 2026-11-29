@@ -15,7 +15,7 @@ const VERSION = pilotPackage.dependencies.tsrs;
 const INSTALL_DIR = "config/tsrs-async";
 
 interface TsrsAsyncModule {
-  API?: new (options: { cwd: string; tsserverPath?: string }) => ProjectApiClientLike;
+  API?: new (options: { cwd: string; tsserverPath?: string; useCaseSensitiveFileNames?: boolean }) => ProjectApiClientLike;
   formatDiagnostics?: ApiDiagnosticFormatter;
 }
 
@@ -42,7 +42,7 @@ function tsrsLibraryDirectory(backendPath: string): string {
   return directory;
 }
 
-export async function createTsrsAsyncAdapter(options: Pick<Ts7ApiAdapterOptions, "timeoutMs" | "closeGraceMs"> = {}): Promise<Adapter> {
+export async function createTsrsAsyncAdapter(options: Pick<Ts7ApiAdapterOptions, "timeoutMs" | "closeGraceMs" | "programRoot" | "programTimeoutMs"> = {}): Promise<Adapter> {
   if (process.env.TSRS_BINARY) {
     throw new Error("tsrs-async 仅使用固定 npm 后端；请取消设置 TSRS_BINARY");
   }
@@ -102,6 +102,10 @@ export async function createTsrsAsyncAdapter(options: Pick<Ts7ApiAdapterOptions,
     moduleName: modulePath,
     tsserverPath: backendPath,
     apiFactory: async () => new asyncModule.API!({ cwd: process.cwd(), tsserverPath: backendPath }),
+    ...(options.programRoot === undefined ? {} : {
+      programApiFactory: async ({ cwd, caseSensitive }: { cwd: string; caseSensitive: boolean }) =>
+        new asyncModule.API!({ cwd, tsserverPath: backendPath, useCaseSensitiveFileNames: caseSensitive }),
+    }),
     formatter,
     projectExecution: {
       sdkLibraryFiles: sdkLibraryFiles(libraryDirectory),
@@ -117,9 +121,9 @@ export async function createTsrsAsyncAdapter(options: Pick<Ts7ApiAdapterOptions,
     name: "tsrs-async",
     kind: "api",
     supportsOptions: true,
-    // The actual TSRS factory has no matching Program cwd/root, so synthetic
-    // official Programs stay invocation-uncovered until that is wired.
-    supportsProgramInput: false,
+    // Ordinary callers keep the normal project entry; an official Program
+    // uses a separate session for its exact virtual cwd and case policy.
+    supportsProgramInput: perCase.supportsProgramInput,
     toolIdentity: { ...backend, sdk },
     init: () => perCase.init(),
     check: (input) => perCase.check(input),
