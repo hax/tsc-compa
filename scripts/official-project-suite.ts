@@ -25,6 +25,21 @@ function localPath(root: string, path: string): string {
   return full;
 }
 
+/** Go preserves non-UTF-8 bytes unless it is decoding a UTF-16 BOM. */
+function readOfficialSource(bytes: Buffer, expectedSha256: string): { status: "ok"; text: string } | { status: "uncovered"; reason: string } {
+  const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const officialBytes = bom ? bytes.subarray(3) : bytes;
+  const decoded = decodeCaseText(bytes);
+  if (sha256(utf16 ? decoded : officialBytes) !== expectedSha256) {
+    return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
+  }
+  if (!utf16 && !Buffer.from(decoded, "utf8").equals(officialBytes)) {
+    return { status: "uncovered", reason: "官方源文件含无效 UTF-8 字节；当前 API 只能交付文本，不能用替换字符冒充原始输入" };
+  }
+  return { status: "ok", text: decoded };
+}
+
 function readReference(checkout: string, entry: OfficialInventoryEntry, cwd: string, files: readonly { path: string }[]): ReferenceEvidence {
   const ref = entry.reference;
   if (ref.status === "official-run-zero") return { status: "ok", outcome: { diagnostics: [], fullText: "" } };
@@ -85,8 +100,9 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
     restore() {
       if (entry.status !== "enumerated" || entry.configuration === null) return { status: "uncovered", reason: "官方运行器排除此源用例" };
       const corpus = join(checkout, "tsc/testdata/tests/cases");
-      const raw = decodeCaseText(readFileSync(localPath(corpus, entry.source)));
-      if (sha256(raw) !== entry.sourceSha256) return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
+      const source = readOfficialSource(readFileSync(localPath(corpus, entry.source)), entry.sourceSha256);
+      if (source.status !== "ok") return source;
+      const raw = source.text;
       if (options.requireRunnerInput === true && entry.configuration.runnerInput === undefined) {
         return { status: "uncovered", reason: "官方清单没有记录本案的实际 Program 输入" };
       }

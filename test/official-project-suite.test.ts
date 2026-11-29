@@ -182,3 +182,18 @@ test("uncovered project rows report the actual unsupported operation as well as 
     expect(result).toMatchObject({ status: "uncovered", reason: expect.stringContaining("嵌入 tsconfig 与官方 overlay 并存") });
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
+
+test("byte-exact invalid UTF-8 is a transport gap, not a source hash mismatch or restored replacement text", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-official-invalid-utf8-"));
+  try {
+    const source = "compiler/invalid-utf8.ts";
+    const file = join(checkout, "tsc/testdata/tests/cases", source);
+    const bytes = Buffer.concat([Buffer.from("const value = /"), Buffer.from([0x80]), Buffer.from("/u;\n")]);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]));
+    const original = { ...entry(source, {}), sourceSha256: sha256(bytes) };
+    expect(await officialProjectCase(checkout, original).restore()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("无效 UTF-8 字节") });
+    expect(await officialProjectCase(checkout, { ...original, sourceSha256: sha256(bytes.toString("utf8")) }).restore())
+      .toMatchObject({ status: "uncovered", reason: expect.stringContaining("摘要不符") });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});
