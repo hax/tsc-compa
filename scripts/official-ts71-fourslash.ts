@@ -63,7 +63,9 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
     }
     if (typeof id !== "string" || !registeredNames.has(id.split("/", 1)[0]!)) return fail(`unregistered Go test ${String(id)}`);
     if (action === "run") {
-      if (id.includes("/") && !started.has(id.slice(0, id.lastIndexOf("/")))) return fail(`subtest without parent: ${id}`);
+      // Go subtest names can themselves contain a slash, so only the
+      // independently registered top-level ancestor is required here.
+      if (id.includes("/") && !started.has(id.split("/", 1)[0]!)) return fail(`subtest without top-level test: ${id}`);
       if (started.has(id)) return fail(`duplicate start for ${id}`);
       started.add(id);
     }
