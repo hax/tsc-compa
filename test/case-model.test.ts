@@ -305,3 +305,19 @@ test.each([
     expect(result.details.join("；")).toContain("输入仍有无法重基的官方虚拟根路径 /.lib");
   } finally { rmSync(libDir, { recursive: true, force: true }); }
 });
+
+test("official @symlink aliases and @link arrows preserve direction and absolute virtual roots", () => {
+  const source = ["// @filename: /packages/library/index.d.ts", "// @symlink: /app/node_modules/alias/index.d.ts, relative-alias.d.ts",
+    "export declare const x: number;", "// @filename: /app/main.ts", "import {x} from 'alias';",
+    "// @link: /packages/library -> /app/node_modules/whole", "// @link: local-target -> local-alias"].join("\n");
+  const result = restoreOfficialCompilerCase({ sourceId: "compiler/symlinks.ts", text: source });
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.runner.symlinks).toEqual([
+    { path: "app/node_modules/alias/index.d.ts", target: "../../../packages/library/index.d.ts" },
+    { path: ".src/relative-alias.d.ts", target: "../packages/library/index.d.ts" },
+    { path: "app/node_modules/whole", target: "../../packages/library" },
+    { path: ".src/local-alias", target: "local-target" },
+  ]);
+  expect(validateProjectInput(result.project).ok).toBe(true);
+});

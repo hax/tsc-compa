@@ -614,34 +614,29 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   }
   for (const unit of normalizedUnits) {
     addProjectFile({ path: unit.path, text: unit.text, kind: "file" }, `@filename ${unit.original}`);
-    for (const rawTarget of unit.symlinks) {
-      const targetRebased = rebaseOfficialPath(rawTarget, `@symlink ${rawTarget}`);
-      if (targetRebased.unsupported !== undefined) unsupported.push(targetRebased.unsupported);
-      const targetPath = rootedPath(targetRebased.path);
-      if (targetPath.length === 0) {
-        unsupported.push(`@symlink 目标为空：${rawTarget}`);
+    for (const rawLink of unit.symlinks) {
+      const rebased = rebaseOfficialPath(rawLink, `@symlink ${rawLink}`);
+      if (rebased.unsupported !== undefined) unsupported.push(rebased.unsupported);
+      if (rebased.path.length === 0) {
+        unsupported.push(`@symlink 路径为空：${rawLink}`);
         continue;
       }
-      const sourcePath = unit.path;
-      const rel = relativeSymlinkTarget(sourcePath, targetPath);
-      // 重基后 target 必须在项目根内；绝对虚拟链接重基只保证末尾路径。
-      if (rawTarget.startsWith("/") && normalizedUnits.every((item) => item.path !== targetPath)) {
-        unsupported.push(`@symlink 目标 ${rawTarget} 重基后没有对应文件：${targetPath}`);
-      }
-      addProjectFile({ kind: "symlink", path: targetPath, target: rel }, `@symlink ${rawTarget}`);
+      const linkPath = rawLink.startsWith("/") ? rebased.path : rootedPath(rebased.path);
+      // The directive lists aliases for the current unit, not targets of it.
+      addProjectFile({ kind: "symlink", path: linkPath, target: relativeSymlinkTarget(linkPath, unit.path) }, `@symlink ${rawLink}`);
     }
   }
   for (const link of scan.linkDirectives) {
-    const from = rebaseOfficialPath(link.path, `@link ${link.path}`);
-    const to = rebaseOfficialPath(link.target, `@link ${link.target}`);
-    if (from.unsupported !== undefined) unsupported.push(from.unsupported);
-    if (to.unsupported !== undefined) unsupported.push(to.unsupported);
-    if (from.path.length === 0 || to.path.length === 0) {
+    const alias = rebaseOfficialPath(link.path, `@link ${link.path}`);
+    const target = rebaseOfficialPath(link.target, `@link ${link.target}`);
+    if (alias.unsupported !== undefined) unsupported.push(alias.unsupported);
+    if (target.unsupported !== undefined) unsupported.push(target.unsupported);
+    if (alias.path.length === 0 || target.path.length === 0) {
       unsupported.push(`@link 重基为空：${link.path} -> ${link.target}`);
       continue;
     }
-    const linkPath = rootedPath(to.path);
-    const targetPath = rootedPath(from.path);
+    const linkPath = link.path.startsWith("/") ? alias.path : rootedPath(alias.path);
+    const targetPath = link.target.startsWith("/") ? target.path : rootedPath(target.path);
     addProjectFile({ kind: "symlink", path: linkPath, target: relativeSymlinkTarget(linkPath, targetPath) }, `@link ${link.path}`);
   }
 
