@@ -5,14 +5,17 @@ const corpus = "/repo";
 const parent = "TestTranspile";
 const testName = `${parent}/source(sourceMap=true)`;
 function event(Action: string, Test: string, Output?: string) { return JSON.stringify({ Action, Test, Output }); }
-const source = event("output", testName, 'transpile_runner.go:80: TSC_COMPA_TRANSPILE source "/repo/tsc/testdata/tests/cases/transpile/source.ts"\n');
-const js = event("output", testName, 'transpile_runner.go:165: TSC_COMPA_TRANSPILE baseline "source(sourceMap=true).js" false\n');
-const declaration = event("output", testName, 'transpile_runner.go:165: TSC_COMPA_TRANSPILE baseline "source(sourceMap=true).d.ts" true\n');
+const message = (text: string) => event("output", testName, `transpile_runner.go:80: TSC_COMPA_TRANSPILE ${text}\n`);
+const source = message('source "/repo/tsc/testdata/tests/cases/transpile/source.ts"');
+const js = '"source(sourceMap=true).js" false';
+const declaration = '"source(sourceMap=true).d.ts" true';
 const run = event("run", testName);
-const checked = (events: string[], outcome = "pass") => reconcileTs71Transpile([run, ...events, event(outcome, testName), event(outcome, parent)].join("\n"), corpus);
+const plan = [run, source, message(`plan ${js}`), message(`plan ${declaration}`), event("pass", testName), event("pass", parent)].join("\n");
+const checked = (events: string[], outcome = "pass") => reconcileTs71Transpile(plan, [run, ...events, event(outcome, testName), event(outcome, parent)].join("\n"), corpus);
 
-test("derives separate mode IDs from actual Go execution and keeps candidates unexecuted", () => {
-  const { officialResult, configuredTests, records } = checked([source, js, declaration]);
+test("binds separate output modes to the independently enumerated plan", () => {
+  const { officialResult, configuredTests, records } = checked([source, message(`begin ${js}`), message(`finish ${js} pass`),
+    message(`begin ${declaration}`), message(`finish ${declaration} pass`)]);
   expect(officialResult).toBe("pass");
   expect(configuredTests).toBe(1);
   expect(records.map(({ id, referenceCheck }) => [id, referenceCheck])).toEqual([
@@ -20,13 +23,25 @@ test("derives separate mode IDs from actual Go execution and keeps candidates un
     ["transpile/source.ts#source(sourceMap=true):declaration", "passed"],
   ]);
   expect(records.every(({ coverage }) => coverage.result === "uncovered" && !coverage.executed)).toBe(true);
-  expect(checked([source, js, declaration], "fail").records.map(({ referenceCheck }) => referenceCheck)).toEqual(["not-verified", "not-verified"]);
 });
 
-test("rejects duplicate or incomplete Go runner evidence and unpinned source overlays", () => {
-  expect(() => checked([source, js, js])).toThrow("duplicate baseline");
-  expect(() => checked([source])).toThrow("Missing official source, mode or completion");
-  expect(() => checked([source.replace("/repo/", "/other/"), js])).toThrow("Invalid source");
-  expect(() => checked([source, js, run])).toThrow("Duplicate Go test");
+test("preserves the denominator on failure, truncated output or one missing mode", () => {
+  const failed = checked([source, message(`begin ${js}`), message(`finish ${js} fail`)], "fail");
+  expect(failed.records.map(({ referenceCheck }) => referenceCheck)).toEqual(["failed", "not-verified"]);
+  expect(failed.records[1]!.referenceReason).toContain("未收到");
+  const missing = checked([source, message(`begin ${js}`), message(`finish ${js} pass`)]);
+  expect(missing.records.map(({ referenceCheck }) => referenceCheck)).toEqual(["passed", "not-verified"]);
+  const noRun = reconcileTs71Transpile(plan, "", corpus);
+  expect(noRun.officialResult).toBe("not-verified");
+  expect(noRun.records.map(({ referenceCheck }) => referenceCheck)).toEqual(["not-verified", "not-verified"]);
+});
+
+test("rejects duplicate or cross-mode, cross-source and cross-configuration evidence", () => {
+  expect(() => checked([source, message(`begin ${js}`), message(`begin ${js}`)])).toThrow("Duplicate mode");
+  expect(() => checked([source.replace("/source.ts", "/other.ts"), message(`begin ${js}`)])).toThrow("Invalid source");
+  expect(() => checked([source, message(`begin ${js.replace("false", "true")}`)])).toThrow("Invalid baseline or mode");
+  expect(() => checked([source, message(`begin ${js.replace("true)", "false)")}`)])).toThrow("Invalid baseline or mode");
+  expect(() => checked([source, message(`finish ${js} pass`)])).toThrow("Unbound");
+  expect(() => checked([source, run])).toThrow("Duplicate Go test");
   expect(() => overlayTranspileSource("package testrunner")).toThrow("not the pinned version");
 });
