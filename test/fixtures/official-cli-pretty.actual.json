@@ -1,0 +1,179 @@
+{
+  "schema": "tsc-compa-official-cli-pretty-capture",
+  "version": 1,
+  "runnerCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+  "sourceSha256": "0aa207ee57b1e5709efe35d71a3017aea029e359edcdb98452aadb207bb0dea6",
+  "cases": [
+    {
+      "record": {
+        "test": "TestForceConsistentCasingInFileNames",
+        "scenario": "forceConsistentCasingInFileNames",
+        "baseline": "tsc",
+        "id": "TestForceConsistentCasingInFileNames/tsc/two_files_exist_on_disk_that_differs_only_in_casing",
+        "baselineId": "tsc/two files exist on disk that differs only in casing",
+        "kind": "check",
+        "args": null,
+        "argsPresent": false,
+        "cwd": "",
+        "edits": 0,
+        "envKeys": [],
+        "outputIsTTY": false,
+        "ignoreCase": false,
+        "windowsStyleRoot": "",
+        "restoration": "one-shot-check-candidate"
+      },
+      "capture": {
+        "test": "captured-official-cli",
+        "id": "TestForceConsistentCasingInFileNames/tsc/two_files_exist_on_disk_that_differs_only_in_casing",
+        "baselineId": "tsc/two files exist on disk that differs only in casing",
+        "files": [
+          {
+            "path": "/home/src/workspaces/project/D.ts",
+            "content": "export const x = 10;"
+          },
+          {
+            "path": "/home/src/workspaces/project/c.ts",
+            "content": "import {x} from \"./D\""
+          },
+          {
+            "path": "/home/src/workspaces/project/d.ts",
+            "content": "export const y = 20;"
+          },
+          {
+            "path": "/home/src/workspaces/project/tsconfig.json",
+            "content": "{\n    \"files\": [\"c.ts\", \"d.ts\"]\n}"
+          }
+        ],
+        "cwd": "/home/src/workspaces/project",
+        "args": null,
+        "output": "\u001b[96mc.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m17\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS1261: \u001b[0mAlready included file name '/home/src/workspaces/project/D.ts' differs from file name '/home/src/workspaces/project/d.ts' only in casing.\n  The file is in the program because:\n    Imported via \"./D\" from file '/home/src/workspaces/project/c.ts'\n    Part of 'files' list in tsconfig.json\n\n\u001b[7m1\u001b[0m import {x} from \"./D\"\n\u001b[7m \u001b[0m \u001b[91m                ~~~~~\u001b[0m\n\n  \u001b[96mtsconfig.json\u001b[0m:\u001b[93m2\u001b[0m:\u001b[93m23\u001b[0m - File is matched by 'files' list specified here.\n    \u001b[7m2\u001b[0m     \"files\": [\"c.ts\", \"d.ts\"]\n    \u001b[7m \u001b[0m \u001b[96m                      ~~~~~~\u001b[0m\n\n\nFound 1 error in c.ts\u001b[90m:1\u001b[0m\n\n",
+        "status": 2,
+        "policy": "needs-project-root-rebase",
+        "reason": "official runner relies on its default cwd; project invocation needs an explicit rebased config path"
+      },
+      "outputSha256": "9eda097e44d63708edb32cdb7c55967964bafb8aa3346bf8cb5fb2d6739a77e9"
+    },
+    {
+      "record": {
+        "test": "TestTscMissingFiles",
+        "scenario": "commandLine",
+        "baseline": "tsc",
+        "id": "TestTscMissingFiles/tsc/file_in_tsconfig_does_not_exist",
+        "baselineId": "tsc/file in tsconfig does not exist",
+        "kind": "check",
+        "args": [
+          "-p",
+          "./tsconfig.json"
+        ],
+        "argsPresent": true,
+        "cwd": "",
+        "edits": 0,
+        "envKeys": [],
+        "outputIsTTY": false,
+        "ignoreCase": false,
+        "windowsStyleRoot": "",
+        "restoration": "one-shot-check-candidate"
+      },
+      "capture": {
+        "test": "captured-official-cli",
+        "id": "TestTscMissingFiles/tsc/file_in_tsconfig_does_not_exist",
+        "baselineId": "tsc/file in tsconfig does not exist",
+        "files": [
+          {
+            "path": "/home/src/workspaces/project/tsconfig.json",
+            "content": "{\n                    \"files\": [\"./src/doesNotExist.ts\"]\n                    }"
+          }
+        ],
+        "cwd": "/home/src/workspaces/project",
+        "args": [
+          "-p",
+          "./tsconfig.json"
+        ],
+        "output": "\u001b[91merror\u001b[0m\u001b[90m TS6053: \u001b[0mFile '/home/src/workspaces/project/src/doesNotExist.ts' not found.\n  The file is in the program because:\n    Part of 'files' list in tsconfig.json\n  \u001b[96mtsconfig.json\u001b[0m:\u001b[93m2\u001b[0m:\u001b[93m31\u001b[0m - File is matched by 'files' list specified here.\n    \u001b[7m2\u001b[0m                     \"files\": [\"./src/doesNotExist.ts\"]\n    \u001b[7m \u001b[0m \u001b[96m                              ~~~~~~~~~~~~~~~~~~~~~~~\u001b[0m\n\n\nFound 1 error.\n\n",
+        "status": 2,
+        "policy": "needs-project-root-rebase",
+        "reason": "official project invocation uses the virtual root; rebase config path before materialization"
+      },
+      "outputSha256": "6dd4b25c590712eedd1d36a19e4f98ddc25672f11eb8a14fa6e16a64b62f206e"
+    },
+    {
+      "record": {
+        "test": "TestTscContentMapperFailures",
+        "scenario": "contentMapperFailures",
+        "baseline": "tsc",
+        "id": "TestTscContentMapperFailures/tsc/mapper_is_disabled_after_repeated_failures",
+        "baselineId": "tsc/mapper is disabled after repeated failures",
+        "kind": "check",
+        "args": [
+          "--runExternalCode",
+          "--singleThreaded"
+        ],
+        "argsPresent": true,
+        "cwd": "",
+        "edits": 0,
+        "envKeys": [],
+        "outputIsTTY": false,
+        "ignoreCase": false,
+        "windowsStyleRoot": "",
+        "restoration": "one-shot-check-candidate"
+      },
+      "capture": {
+        "test": "captured-official-cli",
+        "id": "TestTscContentMapperFailures/tsc/mapper_is_disabled_after_repeated_failures",
+        "baselineId": "tsc/mapper is disabled after repeated failures",
+        "files": [
+          {
+            "path": "/home/src/workspaces/project/a.vue",
+            "content": "<template>a</template>"
+          },
+          {
+            "path": "/home/src/workspaces/project/b.vue",
+            "content": "<template>b</template>"
+          },
+          {
+            "path": "/home/src/workspaces/project/c.vue",
+            "content": "<template>c</template>"
+          },
+          {
+            "path": "/home/src/workspaces/project/d.vue",
+            "content": "<template>d</template>"
+          },
+          {
+            "path": "/home/src/workspaces/project/e.vue",
+            "content": "<template>e</template>"
+          },
+          {
+            "path": "/home/src/workspaces/project/f.vue",
+            "content": "<template>f</template>"
+          },
+          {
+            "path": "/home/src/workspaces/project/g.vue",
+            "content": "<template>g</template>"
+          },
+          {
+            "path": "/home/src/workspaces/project/index.ts",
+            "content": "import \"./a.vue\";\nimport \"./b.vue\";\nimport \"./c.vue\";\nimport \"./d.vue\";\nimport \"./e.vue\";\nimport \"./f.vue\";\nimport \"./g.vue\";"
+          },
+          {
+            "path": "/home/src/workspaces/project/node_modules/fail/package.json",
+            "content": "{\n    \"name\": \"fail\",\n    \"version\": \"1.0.0\",\n    \"typescript\": { \"contentMapper\": { \"exec\": [\"failing-mapper\"] } }\n}"
+          },
+          {
+            "path": "/home/src/workspaces/project/tsconfig.json",
+            "content": "{\n    \"contentMappers\": [\n        { \"package\": \"fail\", \"extensions\": [\".vue\"] }\n    ]\n}"
+          }
+        ],
+        "cwd": "/home/src/workspaces/project",
+        "args": [
+          "--runExternalCode",
+          "--singleThreaded"
+        ],
+        "output": "\u001b[91merror\u001b[0m\u001b[90m TS18070: \u001b[0mThe content mapper 'fail' failed 5 times and will not be used.\n\u001b[96mc.vue\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m1\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS18069: \u001b[0mThe content mapper 'fail' failed to transform this file.\n  The content mapper process failed while handling the transform request.\n\n\u001b[7m1\u001b[0m \n\u001b[7m \u001b[0m \u001b[91m~\u001b[0m\n\n\u001b[96md.vue\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m1\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS18069: \u001b[0mThe content mapper 'fail' failed to transform this file.\n  The content mapper process failed while handling the transform request.\n\n\u001b[7m1\u001b[0m \n\u001b[7m \u001b[0m \u001b[91m~\u001b[0m\n\n\u001b[96me.vue\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m1\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS18069: \u001b[0mThe content mapper 'fail' failed to transform this file.\n  The content mapper process failed while handling the transform request.\n\n\u001b[7m1\u001b[0m \n\u001b[7m \u001b[0m \u001b[91m~\u001b[0m\n\n\u001b[96mf.vue\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m1\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS18069: \u001b[0mThe content mapper 'fail' failed to transform this file.\n  The content mapper process failed while handling the transform request.\n\n\u001b[7m1\u001b[0m \n\u001b[7m \u001b[0m \u001b[91m~\u001b[0m\n\n\u001b[96mg.vue\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m1\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS18069: \u001b[0mThe content mapper 'fail' failed to transform this file.\n  The content mapper process failed while handling the transform request.\n\n\u001b[7m1\u001b[0m \n\u001b[7m \u001b[0m \u001b[91m~\u001b[0m\n\n\nFound 6 errors in 5 files.\n\nErrors  Files\n     1  c.vue\u001b[90m:1\u001b[0m\n     1  d.vue\u001b[90m:1\u001b[0m\n     1  e.vue\u001b[90m:1\u001b[0m\n     1  f.vue\u001b[90m:1\u001b[0m\n     1  g.vue\u001b[90m:1\u001b[0m\n\n",
+        "status": 2,
+        "policy": "failed-promise-check",
+        "reason": "official run ended with status 2 or nonempty output; it is not a clean pass fixture"
+      },
+      "outputSha256": "cad8dfcff859d4c0b570c8db550f049c90c246d0193c9e1035d6de6c1018aadc"
+    }
+  ]
+}

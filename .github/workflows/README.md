@@ -4,6 +4,7 @@
 
 | 工作流 | 什么时候用 |
 | --- | --- |
+| [`official-ts71-cli`](official-ts71-cli.yml) | 从固定 TS 7.1 beta 官方运行器逐条枚举真实 check、build、watch 调用；运行可核实的单次检查，逐案记录缺口。 |
 | [`official-project-coverage`](official-project-coverage.yml) | 从固定 TS 7.1 beta 官方运行器取得 Program 清单，分片按原输入检查 `compiler`／`conformance` 并核对逐案证据。 |
 | [`official-js-reference`](official-js-reference.yml) | 从固定 TS 5.9.3／6.0.3 官方运行器取得 `compiler`、`conformance` 和 ProjectRunner 清单，执行并核对官方诊断；不运行候选。 |
 | [`smoke`](smoke.yml) | 推送和 PR 的单元测试与兼容性门禁；也可定时或手动运行。 |

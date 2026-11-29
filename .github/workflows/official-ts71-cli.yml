@@ -1,0 +1,111 @@
+# Replay and audit the fixed TS 7.1 official CLI inventory independently of Program.
+name: official-ts71-cli
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/official-ts71-cli.yml'
+      - 'scripts/official-cli-*.ts'
+      - 'scripts/fixture-lib-candidate.ts'
+      - 'test/official-cli-*.test.ts'
+      - 'test/fixture-lib-candidate.test.ts'
+      - 'scripts/fixtures/official-cli-*'
+      - 'src/official-cli-*.ts'
+      - 'src/project-*.ts'
+      - 'src/adapters/**'
+      - 'bun.lock'
+      - 'package.json'
+
+permissions:
+  contents: read
+
+jobs:
+  real-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out pinned TypeScript CLI runner
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: tsc
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Exercise fixture validation against the actual pinned checkout
+        env:
+          TSC_PINNED_CORPUS: reference/corpus
+        run: bun test --timeout 20000 test/fixture-lib-candidate.test.ts test/official-cli-fixture-libs.test.ts
+      - name: Build the fixture default-lib delivery from the pinned corpus
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-fixture-libs.ts \
+            --corpus reference/corpus \
+            --out official-cli/fixture-libs
+      - name: Enumerate and execute supported genuine CLI calls
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-inventory.ts generate reference/corpus official-cli/inventory.json
+          TSC_PINNED_CORPUS=reference/corpus bun scripts/official-cli-suite.ts \
+            official-cli/inventory.json \
+            tsc-cli:node_modules/typescript-7-1/bin/tsc official-cli/report \
+            --fixture-libs official-cli/fixture-libs/fixture-libs.json
+      - name: Reconcile every official invocation against the per-case report
+        if: always()
+        run: |
+          set -euo pipefail
+          jq -e -s '
+            .[0].records as $official | .[1] as $results |
+            ($official | length) == 550 and
+            ($official | group_by(.kind) | map({key: .[0].kind, value: length}) | from_entries) == {build: 193, check: 250, watch: 107} and
+            ([$official[].id] | unique | length) == ($official | length) and
+            ([$official[].id] | sort) == ([$results[].id] | sort) and
+            all($results[]; .coverage != null and
+              (if .coverage.result == "uncovered" then (.coverage.reason | type == "string" and length > 0) else true end))
+          ' official-cli/inventory.json official-cli/report/details.json
+          TSC_OFFICIAL_CLI_CAPTURE=official-cli/inventory.json bun test test/official-cli-dispositions.test.ts
+      - name: Summarize the official CLI scope and calibration
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo '## Official TS7 CLI — coverage incomplete'
+            echo
+            if [[ -s official-cli/inventory.json ]]; then
+              jq -r '.records | "\(length) distinct invocations; \(map(.baselineId) | unique | length) baseline IDs."' official-cli/inventory.json
+            else
+              echo 'The official invocation inventory was not produced.'
+            fi
+            if [[ -s official-cli/report/metrics.json ]]; then
+              echo '```json'
+              jq '{coverage: .meta.coverage, compatibility: .comparison.compatibility}' official-cli/report/metrics.json
+              echo '```'
+            else
+              echo 'No execution report was produced. This run has no verified comparison results.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Require matching CLI diagnostics in the comparable calibration subset
+        run: |
+          jq -e '.meta.coverage.compared > 0 and .meta.coverage.compared == .comparison.compatibility.pass' \
+            official-cli/report/metrics.json
+      - name: Upload real CLI inventory and per-case report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-real-cli-ts71
+          path: official-cli/
+          if-no-files-found: warn
+          retention-days: 30
