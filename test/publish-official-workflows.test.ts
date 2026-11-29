@@ -72,5 +72,8 @@ test("data writes compare with the current tip on every optimistic push retry", 
   expect(fetch).toBeGreaterThanOrEqual(0);
   expect(merge).toBeGreaterThan(fetch);
   expect(push).toBeGreaterThan(merge);
+  expect(write.slice(0, merge)).toContain("check_attempt");
+  expect(write.slice(merge, push)).toContain("check_attempt");
+  expect(workflow).toContain(".run_attempt == 1");
   expect(write.slice(0, push)).not.toContain("cp -R official-coverage");
 });

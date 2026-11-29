@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -366,4 +367,24 @@ test("a newer producer wins and a non-empty merged output is refused without del
     index: { schemaVersion: 1, snapshots: [newer as never] }, evidence: [],
   }, null)).toThrow("merged output must be empty");
   expect(readFileSync(join(output, "sentinel"), "utf8")).toBe("keep");
+});
+
+
+test("the real data-branch merge output can be read and staged twice", () => {
+  const root = mkdtempSync(join(tmpdir(), "official-publish-chain-"));
+  try {
+    const snapshotInput = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as Record<string, unknown>;
+    const incoming = join(root, "incoming"), latest = join(root, "latest"), merged = join(root, "merged");
+    writeSnapshot(incoming, { ...snapshotInput, producer: producer(200) }, jsRows);
+    writeSnapshot(latest, { ...snapshotInput, producer: producer(100) }, jsRows);
+    const script = new URL("../scripts/stage-public-reports-official.ts", import.meta.url).pathname;
+    for (const [previous, target] of [[latest, merged], [merged, join(root, "again")]] as const) {
+      const args = [script, "merge", incoming, previous, join(target, "official-coverage")];
+      const output = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 10_000 });
+      expect(output.stderr).toBe("");
+      expect(output.status).toBe(0);
+      expect(readdirSync(join(target, "official-coverage")).sort()).toEqual(["evidence", "index.json"]);
+      expect(stagePublicOfficialCoverage(target, join(target, "site"))).toEqual({ snapshots: 1, records: jsRows.length });
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

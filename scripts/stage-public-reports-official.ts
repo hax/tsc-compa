@@ -917,7 +917,6 @@ function writeSnapshotEvidence(targetDir: string, index: OfficialCoverageIndex,
     writeFileSync(join(targetDir, snapshot.evidence.file), bytes);
   }
   writeFileSync(join(targetDir, "index.json"), json(index));
-  writeFileSync(join(targetDir, "index.html"), renderOfficialCoveragePage(index));
 }
 
 /**

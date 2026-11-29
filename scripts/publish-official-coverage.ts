@@ -426,6 +426,7 @@ function cliIdentity(meta: Record<string, unknown>, fixture: boolean): Candidate
       ? "CLI fixture candidate wrapper/native does not match the pinned TS7 npm Linux/x64 reference"
       : "CLI report candidate is not the pinned TS7 npm Linux/x64 reference");
   }
+  if (!fixture && Object.hasOwn(candidate, "fixtureLibs")) fail("A standard CLI report cannot carry fixture-libs evidence");
   if (fixture) {
     const libs = object(candidate.fixtureLibs, "meta.tools.candidate.fixtureLibs");
     if (libs.wrapperSha256 !== expectedWrapper || libs.sourceNativeSha256 !== expectedNative) {
@@ -510,6 +511,7 @@ function cliSnapshot(inputDir: string, version: Version, generatedAt: string, wo
   rejectTransientFile(inventoryFile);
   const inventoryBytes = readFileSync(inventoryFile);
   const inventory = verifyCliInventory(readJson(inventoryFile));
+  const usesReducedLibrary = new Set((inventory.programs ?? []).filter((receipt) => receipt.defaultLibs.length !== 0).map(({ id }) => id));
   const manifest = object(meta.manifest, "meta.manifest");
   const manifestSha256 = text(manifest.sha256, "meta.manifest.sha256");
   if (manifestSha256 !== sha256(inventoryBytes) ||
@@ -531,6 +533,7 @@ function cliSnapshot(inputDir: string, version: Version, generatedAt: string, wo
     const rowCoverage = object(row.coverage, `${id}.coverage`);
     const result = text(rowCoverage.result, `${id}.coverage.result`);
     if (result === "compared") {
+      if (fixture === null && usesReducedLibrary.has(id)) fail(`${id} used reduced official libraries and cannot be published as a standard CLI comparison`);
       const comparison = object(row.comparison, `${id}.comparison`);
       const verdict = text(comparison.compatibility, `${id}.comparison.compatibility`);
       if (verdict !== "pass" && verdict !== "fail") fail(`${id} has no comparable compatibility verdict`);

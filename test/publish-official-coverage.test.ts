@@ -298,6 +298,14 @@ test("fixture replay has a separate environment identity and rejects mismatched 
   writeFileSync(libs, JSON.stringify(manifest));
   const options: OfficialCoverageBuildOptions = { cliFixture: { version: "7.1.0-beta", report, libs } };
   const built = buildOfficialCoverage(options);
+  candidate.version = "Version 7.1.0-beta";
+  candidate.native.path = "/runner/work/node_modules/@typescript/typescript-linux-x64/lib/tsc";
+  writeFileSync(metricsPath, JSON.stringify(metrics));
+  expect(() => buildOfficialCoverage({ cli: { version: "7.1.0-beta", directory: report } }))
+    .toThrow("A standard CLI report cannot carry fixture-libs evidence");
+  candidate.version = "7.1.0-beta";
+  candidate.native.path = "/runner/work/official-cli/fixture-libs/tsc";
+  writeFileSync(metricsPath, JSON.stringify(metrics));
   expect(built.index.snapshots[0]).toMatchObject({ kind: "ts7-cli-fixture", id: "ts7-cli-fixture",
     fixture: { syntheticLibSha256: synthetic, delivered: 116 }, selfCalibration: { status: "verified", pass: 1 } });
   writeOfficialCoverage(join(root, "data", "official-coverage"), built);
