@@ -5,6 +5,13 @@
 [接入自有检查器](NATIVE-CHECKERS.md)；该入口不参与公开报告部署。
 设计与术语见 [DESIGN.md](DESIGN.md)，参数和比较规则见 [REFERENCE.md](REFERENCE.md)。
 
+## 官方清单和候选评测分别运行
+
+- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 先从固定的 TS 7.1 官方运行器取得 `compiler`／`conformance` Program 清单，再按清单分片执行。手动在 Actions 运行时默认使用同版本 `ts7-api` 校准；同仓库 PR 要完整运行这些分片，需加 `official-project-ci` 标签。汇总工件 `official-project-summary` 对账每个 ID；即使缺片也会列出未覆盖并让 CI 失败。
+- [`official-js-reference`](../.github/workflows/official-js-reference.yml) 构建固定 TS 5.9.3、6.0.3 的官方运行器，核对 `compiler`、`conformance`、ProjectRunner 的参考诊断，以及 TranspileRunner 的输出基线。工件为 `official-js-inventory-<版本>`。该工作流不运行外部候选。
+- [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 按固定 Go 官方运行器取得各配置的 JS／声明输出模式，单独运行输出基线。工件为 `official-ts71-transpile`，不执行候选。
+- `public-evaluation` 评估选定候选和已登记测试集；报告不代表整个官方范围。官方覆盖情况见[实现状态](STATUS.md#官方测试覆盖不完整)。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 `smoke.yml` 在每次 push / PR 上跑「单元测试 + 门禁式冒烟」（每次提交都要有兼容性结论）。
