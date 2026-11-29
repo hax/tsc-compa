@@ -26,9 +26,33 @@ type probeConfig struct {
 	ConfiguredName   string            `json:"configuredName"`
 	Options          map[string]string `json:"options"`
 	OptionsCanonical map[string]string `json:"optionsCanonical"`
+	RunnerInput      *probeRunnerInput `json:"runnerInput,omitempty"`
 	SkipStatic       string            `json:"skipStatic,omitempty"`
 	SkipStaticCode   string            `json:"skipStaticCode,omitempty"`
 	DiagnosticCount  int               `json:"diagnosticCount"`
+}
+
+type probeRunnerInput struct {
+	Cwd                string                `json:"cwd"`
+	BaseDirectory      string                `json:"baseDirectory"`
+	RootFiles          []string              `json:"rootFiles"`
+	CompilerOptions    *core.CompilerOptions `json:"compilerOptions"`
+	CaseSensitive      bool                  `json:"caseSensitive"`
+	CaptureSuggestions bool                  `json:"captureSuggestions"`
+}
+
+func effectiveRunnerInput(test *compilerTest) *probeRunnerInput {
+	program := test.result.Program.Program()
+	roots := program.CommandLine().FileNames()
+	files := make([]string, len(roots))
+	for i, root := range roots {
+		files[i] = root.AsString()
+	}
+	return &probeRunnerInput{
+		Cwd: test.currentDirectory.AsString(), BaseDirectory: program.BaseDirectory().AsString(),
+		RootFiles: files, CompilerOptions: test.options, CaseSensitive: program.UseCaseSensitiveFileNames(),
+		CaptureSuggestions: test.harnessOptions.CaptureSuggestions,
+	}
 }
 
 type probeCase struct {
@@ -182,6 +206,7 @@ func TestOfficialInventoryProbe(t *testing.T) {
 				// Build the exact compilerTest to reuse official option parsing, defaults, and file units.
 				compilerTest := newCompilerTest(t, base, test.filename, &payload, config)
 				probe.OptionsCanonical = canonicalOptions(compilerTest.options)
+				probe.RunnerInput = effectiveRunnerInput(compilerTest)
 				probe.SkipStatic, probe.SkipStaticCode = staticSkip(compilerTest.options)
 				probe.DiagnosticCount = len(compilerTest.result.Diagnostics)
 				record.Configurations = append(record.Configurations, probe)

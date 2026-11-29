@@ -45,6 +45,18 @@ describe("official inventory envelope", () => {
     expect(inventory.entries.map((entry) => entry.id)).toEqual(["compiler/A.ts#target=es2015", "compiler/A.ts#target=es5", "compiler/Skip.ts#runner-skip"]);
   });
 
+  test("preserves official Program input, including explicit false and runner cwd", () => {
+    const runnerInput = { cwd: "/.src", baseDirectory: "/.src/project", rootFiles: ["/.src/project/a.ts"],
+      compilerOptions: { strict: false, lib: ["lib.es2020.d.ts"] }, caseSensitive: true, captureSuggestions: true };
+    const inventory = generateOfficialInventory("/nonexistent", raw([{ ...config("", "A.ts", 0), runnerInput }]));
+    expect(executableEntries(inventory)[0]?.configuration?.runnerInput).toEqual(runnerInput);
+    const drive = { ...runnerInput, cwd: "C:/", baseDirectory: "C:/project", rootFiles: ["D:/a.ts"] };
+    expect(executableEntries(generateOfficialInventory("/nonexistent", raw([{ ...config("", "A.ts", 0), runnerInput: drive }])))[0]?.configuration?.runnerInput).toEqual(drive);
+    expect(() => generateOfficialInventory("/nonexistent", raw([{ ...config("", "A.ts", 0),
+      runnerInput: { ...runnerInput, rootFiles: ["/.src/../a.ts"] },
+    }]))).toThrow("absolute official virtual path");
+  });
+
   test("rejects malformed source counts, default/configured names, duplicate IDs, and unhashed skips", () => {
     const valid = generateOfficialInventory("/nonexistent", raw([config("", "A.ts", 0)]));
     const clone = (): OfficialInventory => JSON.parse(JSON.stringify(valid));

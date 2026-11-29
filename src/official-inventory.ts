@@ -31,6 +31,17 @@ export interface OfficialConfiguration {
   executionGate: OfficialExecutionGate;
   /** Stable explanatory code when executionGate is not "runs". */
   executionGateReason: string | null;
+  /** Effective in-process inputs observed in the runner, before adapter path remapping. */
+  runnerInput?: OfficialRunnerInput;
+}
+
+export interface OfficialRunnerInput {
+  cwd: string;
+  baseDirectory: string;
+  rootFiles: readonly string[];
+  compilerOptions: Readonly<Record<string, unknown>>;
+  caseSensitive: boolean;
+  captureSuggestions: boolean;
 }
 
 export interface ReferenceEvidence {
@@ -117,12 +128,37 @@ function parseConfiguration(value: unknown, field: string): OfficialConfiguratio
   if (!["runs", "skip-unsupported-option", "fatal-unsupported-option"].includes(executionGate)) fail(`${field}.executionGate is unknown`);
   const reason = config.executionGateReason === null ? null : string(config.executionGateReason, `${field}.executionGateReason`);
   if (executionGate !== "runs" && reason === null) fail(`${field}.executionGateReason is required`);
+  const runnerInput = config.runnerInput === undefined ? undefined : parseOfficialRunnerInput(config.runnerInput, `${field}.runnerInput`);
   return {
     name: string(config.name, `${field}.name`),
     configuredName: string(config.configuredName, `${field}.configuredName`),
     settings,
     executionGate: executionGate as OfficialExecutionGate,
     executionGateReason: reason,
+    ...(runnerInput === undefined ? {} : { runnerInput }),
+  };
+}
+
+export function parseOfficialRunnerInput(value: unknown, field = "runnerInput"): OfficialRunnerInput {
+  const input = object(value, field);
+  const path = (value: unknown, name: string) => {
+    const result = string(value, name);
+    // A Windows drive is an official virtual root too. Retain it even if an
+    // adapter cannot restore that case; validation must not erase valid IDs.
+    if ((!result.startsWith("/") && !/^[A-Za-z]:\//.test(result)) || /[\\\u0000]/.test(result) || result.split("/").some((part) => part === "." || part === "..")) {
+      fail(`${name} must be an absolute official virtual path`);
+    }
+    return result;
+  };
+  const files = input.rootFiles;
+  if (!Array.isArray(files)) return fail(`${field}.rootFiles must be an array`);
+  return {
+    cwd: path(input.cwd, `${field}.cwd`),
+    baseDirectory: path(input.baseDirectory, `${field}.baseDirectory`),
+    rootFiles: files.map((file, i) => path(file, `${field}.rootFiles[${i}]`)),
+    compilerOptions: object(input.compilerOptions, `${field}.compilerOptions`),
+    caseSensitive: boolean(input.caseSensitive, `${field}.caseSensitive`),
+    captureSuggestions: boolean(input.captureSuggestions, `${field}.captureSuggestions`),
   };
 }
 

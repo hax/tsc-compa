@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   OFFICIAL_REFERENCE_ROOT, OFFICIAL_RUNNER_COMMIT, OFFICIAL_TS_VERSION, OFFICIAL_INVENTORY_VERSION, OFFICIAL_SUITES,
-  type OfficialConfiguration, type OfficialInventory, type OfficialInventoryEntry, type OfficialSuite, type ReferenceEvidence,
-  verifyOfficialInventory,
+  type OfficialConfiguration, type OfficialInventory, type OfficialInventoryEntry, type OfficialRunnerInput, type OfficialSuite, type ReferenceEvidence,
+  parseOfficialRunnerInput, verifyOfficialInventory,
 } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 
@@ -26,6 +26,7 @@ interface RawConfig {
   configuredName: string;
   options: Record<string, string>;
   optionsCanonical: Record<string, string>;
+  runnerInput?: OfficialRunnerInput;
   diagnosticCount: number;
   skipStatic?: string;
   skipStaticCode?: string;
@@ -55,7 +56,7 @@ function text(value: unknown, field: string): string {
   if (typeof value !== "string") throw new Error(`${field} must be a string`);
   return value;
 }
-function rawProbe(value: unknown): RawProbe {
+export function rawProbe(value: unknown): RawProbe {
   const root = record(value, "raw probe");
   if (root.runnerCommit !== OFFICIAL_RUNNER_COMMIT) throw new Error(`raw probe runner commit is not ${OFFICIAL_RUNNER_COMMIT}`);
   if (JSON.stringify(root.suites) !== JSON.stringify(OFFICIAL_SUITES)) throw new Error("raw probe suites do not match compiler/conformance");
@@ -87,6 +88,7 @@ function rawProbe(value: unknown): RawProbe {
         configuredName: text(config.configuredName, "configuration.configuredName"),
         options: Object.fromEntries(Object.entries(record(config.options, "configuration.options")).map(([k, v]) => [k, text(v, `configuration.options.${k}`)])),
         optionsCanonical: Object.fromEntries(Object.entries(record(config.optionsCanonical, "configuration.optionsCanonical")).map(([k, v]) => [k, text(v, `configuration.optionsCanonical.${k}`)])),
+        ...(config.runnerInput === undefined ? {} : { runnerInput: parseOfficialRunnerInput(config.runnerInput) }),
         diagnosticCount: config.diagnosticCount,
         ...(config.skipStatic === undefined ? {} : { skipStatic: text(config.skipStatic, "configuration.skipStatic") }),
         ...(config.skipStaticCode === undefined ? {} : { skipStaticCode: text(config.skipStaticCode, "configuration.skipStaticCode") }),
@@ -128,6 +130,7 @@ function configurationOf(config: RawConfig): OfficialConfiguration {
     settings: Object.fromEntries(Object.entries(config.options).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)),
     executionGate: config.skipStatic === "fatal-unsupported-option" ? "fatal-unsupported-option" : config.skipStatic === "skip-unsupported-option" ? "skip-unsupported-option" : "runs",
     executionGateReason: config.skipStaticCode ?? null,
+    ...(config.runnerInput === undefined ? {} : { runnerInput: config.runnerInput }),
   };
 }
 
