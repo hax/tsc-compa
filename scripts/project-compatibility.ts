@@ -8,7 +8,7 @@ import type { RunMeta } from "../src/compare.ts";
 import { isValidCaseId } from "../src/discover.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
-import { identifyTool, sha256 } from "../src/provenance.ts";
+import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
 
 type Reference =
@@ -88,14 +88,7 @@ async function main(args: string[]) {
   const plan = readProjectPlan(text);
   const adapter = await createAdapter(adapterName);
   const checkProject = adapter.checkProject?.bind(adapter);
-  const colon = adapterName.indexOf(":");
-  const requestedBin = colon >= 0 ? adapterName.slice(colon + 1) : ({
-    "tsc-cli": process.env.TSC_COMPA_ADAPTER_TSC ?? process.env.TSC_BIN,
-    "ts7-api": new URL("../node_modules/typescript-7-1/bin/tsc", import.meta.url).pathname,
-    "bun-check": process.env.BUN_CHECK_BIN,
-    "checker-cli": process.env.CHECKER_BIN,
-  } as Record<string, string | undefined>)[adapterName];
-  const candidate = adapter.toolIdentity ?? identifyTool(requestedBin);
+  const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
   const reference = { path: `project-plan:${plan.corpus}`, version: plan.referenceVersion, sha256: null };
   const meta: RunMeta = { suite: "project-plan", corpus: plan.corpus, adapter: adapter.name, mode: "official",
     verdictEligible: checkProject !== undefined, tscVersion: plan.referenceVersion, tscBin: reference.path,

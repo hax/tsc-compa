@@ -10,7 +10,7 @@ import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { assessOfficialCompilerConditions } from "../src/official-harness-conditions.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
-import { identifyTool, sha256 } from "../src/provenance.ts";
+import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
 
 function localPath(root: string, path: string): string {
@@ -109,7 +109,7 @@ async function main(args: string[]) {
   const cases = all.filter((_, i) => i % total === index - 1).map((entry) => officialProjectCase(resolve(checkout), entry));
   const adapter = await createAdapter(adapterName);
   const reference = { path: `official-runner:${inventory.authority.runnerCommit}`, version: inventory.authority.typescriptVersion, sha256: sha256(raw) };
-  const candidate = adapter.toolIdentity ?? identifyTool(adapterName.includes(":") ? adapterName.split(":", 2)[1] : undefined);
+  const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
   const corpus = `microsoft/TypeScript@${inventory.authority.runnerCommit}`;
   const meta: RunMeta = { suite: `官方 compiler/conformance（分片 ${index}/${total}）`, corpus, corpusRef: corpus,
     adapter: adapter.name, mode: "official", verdictEligible: adapter.checkProject !== undefined,

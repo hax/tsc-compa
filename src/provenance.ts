@@ -1,10 +1,33 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import type { ToolIdentity } from "./types.ts";
+import { REPO_ROOT } from "./baselines.ts";
 
 export const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
+
+/** Identity for the actual input of built-in project adapters, including SDKs. */
+export function identifyProjectAdapter(spec: string, own?: ToolIdentity): ToolIdentity | null {
+  if (own !== undefined) return own;
+  const separator = spec.indexOf(":");
+  if (separator >= 0) return identifyTool(spec.slice(separator + 1));
+  if (spec === "ts7-api") {
+    const manifest = Bun.resolveSync("typescript-7-1/package.json", REPO_ROOT);
+    const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
+    const module = "typescript-7-1/async";
+    const path = Bun.resolveSync(module, REPO_ROOT);
+    const wrapper = identifyTool(join(dirname(manifest), "bin", "tsc"), version);
+    if (wrapper?.native?.sha256 == null) throw new Error("无法核实固定 TypeScript async SDK 的原生后端");
+    return { ...wrapper, sdk: { module, path, version, sha256: sha256(readFileSync(path)) } };
+  }
+  const bins: Record<string, string | undefined> = {
+    "tsc-cli": process.env.TSC_COMPA_ADAPTER_TSC ?? process.env.TSC_BIN,
+    "bun-check": process.env.BUN_CHECK_BIN,
+    "checker-cli": process.env.CHECKER_BIN,
+  };
+  return identifyTool(Object.hasOwn(bins, spec) ? bins[spec] : undefined);
+}
 
 export function identifyTool(command: string | undefined, knownVersion?: string): ToolIdentity | null {
   if (command === undefined || command === "") return null;
