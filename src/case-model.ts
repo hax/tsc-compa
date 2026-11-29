@@ -131,6 +131,8 @@ export interface OfficialCompilerCaseSource {
    * Map<string,string>。传入时按原样覆盖同名的顶层 `@` 指令；不自行展开多值。
    */
   configurationOptions?: OfficialConfigurationOptions;
+  /** The pinned Program supplies its options separately; do not encode test directives as CLI argv. */
+  runnerProvidesProgramOptions?: boolean;
 }
 
 export type RestoreOfficialCompilerCaseResult =

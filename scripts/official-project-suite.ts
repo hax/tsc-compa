@@ -64,11 +64,15 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
       const corpus = join(checkout, "tsc/testdata/tests/cases");
       const raw = decodeCaseText(readFileSync(localPath(corpus, entry.source)));
       if (sha256(raw) !== entry.sourceSha256) return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
+      if (options.requireRunnerInput === true && entry.configuration.runnerInput === undefined) {
+        return { status: "uncovered", reason: "官方清单没有记录本案的实际 Program 输入" };
+      }
       // The official compiler/conformance reference comes from Program, not CLI.
       const lib = officialTestLibDirOf(checkout);
       const libDir = "path" in lib ? lib.path : undefined;
       const result = restoreOfficialCompilerCase({ sourceId: entry.source, text: raw,
         configuration: entry.configuration.name || null, configurationOptions: entry.configuration.settings,
+        runnerProvidesProgramOptions: entry.configuration.runnerInput !== undefined,
         ...(libDir === undefined ? {} : { libDir }) });
       if (result.status !== "ok") {
         if (libDir === undefined && /\/\.lib\//.test(raw)) {
@@ -81,7 +85,6 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
         if (applied.status === "ok") project = applied.input;
         return applied;
       }
-      if (options.requireRunnerInput === true) return { status: "uncovered", reason: "官方清单没有记录本案的实际 Program 输入" };
       const direct = officialCompilerProgramInput(result.project, entry.configuration.settings);
       if (direct.status !== "ok" || direct.input === null) {
         return { status: "uncovered", reason: direct.reason ?? "官方 Program 输入无法构造" };

@@ -691,7 +691,8 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   }
 
   const overlayOptions: OfficialOverlayOption[] = [...optionMap.values()].map(({ rawName, value }) => ({ rawName, name: rawName.toLowerCase(), value }));
-  const encoded = officialOverlayArgs(Object.fromEntries(overlayOptions.map((option) => [option.rawName, option.value])));
+  const encoded = source.runnerProvidesProgramOptions === true ? { args: [], unrepresentable: [] }
+    : officialOverlayArgs(Object.fromEntries(overlayOptions.map((option) => [option.rawName, option.value])));
   if (encoded.unrepresentable.length > 0) unsupported.push(...encoded.unrepresentable);
 
   // 嵌入配置以官方根为准：绝对虚拟路径已按项目根重基；相对路径按 runner

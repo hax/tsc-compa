@@ -140,7 +140,7 @@ test("official inventory execution needs an actual runner input receipt and pres
     const file = join(checkout, "tsc/testdata/tests/cases", source);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, ordinarySource);
-    const inventoryEntry = entry(source, { target: "es2015" }, ordinarySource);
+    const inventoryEntry = entry(source, { target: "es2015", types: "*" }, ordinarySource);
     expect(await officialProjectCase(checkout, inventoryEntry, { requireRunnerInput: true }).restore()).toMatchObject({
       status: "uncovered", reason: expect.stringContaining("实际 Program 输入"),
     });
