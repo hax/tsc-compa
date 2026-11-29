@@ -29,6 +29,7 @@ import {
 } from "../src/official-js-program.ts";
 import { sha256 } from "../src/provenance.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
+import { verifyDocumentsAgainstExecution } from "./reconcile-official-js-program.ts";
 
 export const PROGRAM_CAPTURE_SOURCE = new URL("./fixtures/official-js-program-capture.mjs", import.meta.url).pathname;
 export const PROGRAM_CONFIG = { light: true, runners: ["compiler"], runUnitTests: false } as const;
@@ -55,7 +56,7 @@ export interface ProgramCompileCall {
   programRootFiles: string[] | null;
   programSourceNames: string[] | null;
   fullTitle: string;
-  baseline: { configuredName: string; diagnostics: OfficialJsProgramDiagnostic[] } | null;
+  baseline: { configuredName: string; diagnostics: OfficialJsProgramDiagnostic[]; configDocument?: { unitName: string; text: string } } | null;
   baselinePassed: boolean;
   baselineFailure: string | null;
 }
@@ -206,6 +207,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
     effectiveOptions: record.effectiveOptions ?? {},
     rawConfigFile: record.rawConfigFile ?? null,
     effectiveConfigFile: record.effectiveConfigFile ?? null,
+    ...(record.baseline.configDocument === undefined ? {} : { configDocument: record.baseline.configDocument }),
     ...(record.caseSensitive === undefined ? {} : { caseSensitive: record.caseSensitive }),
     reference: {
       path: reference.path,
@@ -313,11 +315,8 @@ export function reconcileProgramReference(items: readonly OfficialJsProgramInput
         item.reference.diagnostics.length !== entry.configuration.execution.diagnosticCount) {
       throw new Error(`${item.id}: capture disagrees with the official source, configured baseline or executed diagnostic count`);
     }
-    // The independent baseline hook sees the official diagnostic units. Compare
-    // as a multiset with multiplicity (the hook and Program have different order).
-    const actual = item.documents.map(({ unitName, sha256 }) => `${unitName}\0${sha256}`).sort();
-    const expected = entry.configuration.execution.inputFiles.map(({ name, sha256 }) => `${name}\0${sha256}`).sort();
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) stageGaps.push({ id: item.id, reason: "Official baseline units and captured Program writes differ" });
+    try { verifyDocumentsAgainstExecution(item, entry.configuration.execution); }
+    catch (error) { stageGaps.push({ id: item.id, reason: error instanceof Error ? error.message : String(error) }); }
     if (entry.reference.path !== null) {
       const bytes = readFileSync(join(checkout, "tests/baselines/reference", entry.reference.path));
       if (sha256(bytes) !== entry.reference.sha256) throw new Error(`${item.id}: official baseline bytes changed`);

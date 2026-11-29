@@ -95,9 +95,11 @@ test("reconciliation never counts a missing observation or an incomplete ordered
 
 test("reconciliation binds the independently parsed config by canonical name and content identity", () => {
   const base = record();
-  const config = { fileName: "/.src/tsconfig.json", sha256: sha256('{"files":["A.ts"]}'), length: 18 };
+  const configText = '// preserve original JSONC\n{"files":["A.ts"],}\n';
+  const config = { fileName: "/.src/tsconfig.json", sha256: sha256(configText), length: configText.length };
+  const configDocument = { unitName: "tsconfig.json", text: configText };
   const input = {
-    ...base, options: { ...base.options, configFile: config },
+    ...base, options: { ...base.options, configFile: config, configDocument },
     configNormalized: true, programRoots: ["/.src/A.ts"], rootTransform: [{ path: "/.src/A.ts", kind: "config-absolute" }],
   };
   const withConfig = { ...inventory, entries: inventory.entries.map((entry) => {
@@ -109,7 +111,40 @@ test("reconciliation binds the independently parsed config by canonical name and
   }) };
   const reconcile = (row: unknown) => reconcileOfficialJsProgram(withConfig, [row], [{ id: b, reason: "not captured" }], []);
   expect(reconcile(input)).toMatchObject({ inputCaptures: 1, issues: [] });
-  expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "/other/tsconfig.json" } } })).toMatchObject({
-    inputCaptures: 0, inputGaps: 2, issues: [expect.stringContaining("config identity does not match")],
+  expect(reconcile({ ...input, configNormalized: false, programRoots: base.programRoots, rootTransform: base.rootTransform })).toMatchObject({
+    inputCaptures: 0, issues: [expect.stringContaining("configNormalized disagrees with the parsed config identity")],
   });
+  expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "/other/tsconfig.json" } } })).toMatchObject({
+    inputCaptures: 0, inputGaps: 2, issues: [expect.stringContaining("path does not match")],
+  });
+  const withDocument = (doc: typeof configDocument) => ({ ...input, options: { ...input.options, configDocument: doc } });
+  expect(reconcile(withDocument({ ...configDocument, text: configText.replace("A.ts", "B.ts") }))).toMatchObject({
+    inputCaptures: 0, issues: [expect.stringContaining("bytes do not match")],
+  });
+  expect(reconcile(withDocument({ ...configDocument, unitName: "./tsconfig.json" }))).toMatchObject({
+    inputCaptures: 0, issues: [expect.stringContaining("spelling does not match")],
+  });
+  expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "./tsconfig.json" }, configDocument: undefined } })).toMatchObject({
+    inputCaptures: 0, issues: [expect.stringContaining("config identity does not match")],
+  });
+  // Reclassify the prepended config as an ordinary write, while keeping the
+  // Program's observed tree internally consistent. The independent role wins.
+  const forged = buildOfficialJsProgramInput({
+    corpus: base.corpus, commit: base.commit, runnerSha256: base.runnerSha256, id: base.id, source: base.source,
+    label: base.label, suiteTitle: base.suiteTitle, currentDirectory: base.currentDirectory, vfsCwd: base.vfsCwd,
+    rootFiles: ["tsconfig.json", ...base.rootFiles], programRoots: base.programRoots,
+    rootTransform: [{ path: "tsconfig.json", kind: "json-filtered" }, ...base.rootTransform],
+    otherFiles: base.otherFiles, configNormalized: false, caseSensitive: base.caseSensitive,
+    documents: [{ unitName: "tsconfig.json", content: configText },
+      { unitName: "A.ts", content: "first" },
+      { unitName: "/.src/a.ts", content: "second", partition: "other" },
+      { unitName: "b.ts", content: "another path", partition: "other" }],
+    runnerSymlinks: [], documentSymlinks: [], harnessSettings: {}, rawCompilerOptions: null, effectiveOptions: {},
+    observedTree: [...base.observedTree, { path: config.fileName, sha256: config.sha256 }],
+    reference: { path: null, sha256: null, baselineText: null, passed: true, failure: null }, officialDiagnostics: [],
+  });
+  expect(reconcile(forged)).toMatchObject({ inputCaptures: 0, issues: [expect.stringContaining("config role does not match")] });
+  // Existing identity-only captures remain valid evidence for actual Program
+  // writes; they simply cannot provide source text for candidate config parsing.
+  expect(reconcile({ ...input, options: { ...input.options, configDocument: undefined } })).toMatchObject({ inputCaptures: 1, issues: [] });
 });
