@@ -1,8 +1,11 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { compareDiagnostics } from "../src/comparison.ts";
 import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverage } from "../src/coverage.ts";
 import { executableEntries, type OfficialInventory, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
+import type { Diagnostic } from "../src/types.ts";
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -33,7 +36,7 @@ function stringArray(value: unknown, what: string): string[] {
   return value as string[];
 }
 
-function inputEvidenceOf(value: unknown): { sha256: string; cwd: string; invocation: string; files: string } {
+function verifyInputEvidence(value: unknown): void {
   if (!isObject(value)) throw new Error("Restored case lacks inputEvidence");
   const files = value.files;
   if (!Array.isArray(files)) throw new Error("inputEvidence.files must be an array");
@@ -53,20 +56,29 @@ function inputEvidenceOf(value: unknown): { sha256: string; cwd: string; invocat
     if (invocation.args !== null) stringArray(invocation.args, "inputEvidence.invocation.args");
   } else stringArray(invocation.args, "inputEvidence.invocation.args");
   if (invocation.kind === "files") stringArray(invocation.files, "inputEvidence.invocation.files");
+  if (value.program !== undefined) {
+    const program = value.program;
+    if (!isObject(program) || invocation.kind !== "files" || (invocation.args as string[]).length !== 0 ||
+        program.diagnosticPolicy !== "official-program" || program.programPasses !== "independent-pre-post" || program.emitOn !== "post-emit" ||
+        !isObject(program.compilerOptions) || !isObject(program.preCompilerOptions) || program.preCompilerOptions.traceResolution !== false) {
+      throw new Error("Invalid official Program evidence");
+    }
+  }
   if (typeof value.cwd !== "string") throw new Error("inputEvidence.cwd must be a string");
-  return {
-    sha256: hashOf(value.sha256, "inputEvidence.sha256"),
-    cwd: value.cwd,
-    invocation: JSON.stringify(invocation),
-    files: JSON.stringify(files),
-  };
+  hashOf(value.sha256, "inputEvidence.sha256");
+}
+
+function isDiagnostic(value: unknown): value is Diagnostic {
+  return isObject(value) && typeof value.code === "number" && Number.isSafeInteger(value.code) && value.code > 0 &&
+    (value.file === undefined || typeof value.file === "string") &&
+    (value.message === undefined || typeof value.message === "string");
 }
 
 /** Validate evidence that a compared/restored row actually carries the result it claims. */
 function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage): void {
   if (coverage.restored) {
     if (row.inputEvidence === null || row.inputEvidence === undefined) throw new Error(`${row.id} has no input evidence`);
-    inputEvidenceOf(row.inputEvidence);
+    verifyInputEvidence(row.inputEvidence);
   }
   if (!Array.isArray(row.expected) || !Array.isArray(row.actual)) throw new Error(`${row.id} lacks expected/actual result arrays`);
   if (coverage.result !== "compared") return;
@@ -78,6 +90,14 @@ function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage):
     throw new Error(`${row.id} has no strict verdict`);
   }
   if (!isObject(comparison.fields)) throw new Error(`${row.id} lacks comparison fields`);
+  if (!row.expected.every(isDiagnostic) || !row.actual.every(isDiagnostic) ||
+      typeof row.expectedOutput !== "string" || typeof row.actualOutput !== "string") {
+    throw new Error(`${row.id} lacks valid diagnostics or explicit diagnostic output`);
+  }
+  // Do not trust a shard's self-reported verdict, including a putative clean
+  // result. The aggregate uses the same policy and the supplied evidence.
+  const recomputed = compareDiagnostics(row.expected, row.actual, { expectedOutput: row.expectedOutput, actualOutput: row.actualOutput });
+  if (!isDeepStrictEqual(comparison, recomputed)) throw new Error(`${row.id} comparison contradicts diagnostic evidence`);
 }
 
 function candidateIdentityOf(meta: Record<string, unknown>): { key: string; native: string | null } {
@@ -90,10 +110,13 @@ function candidateIdentityOf(meta: Record<string, unknown>): { key: string; nati
   if (identity.native !== undefined && (native === null || typeof identity.native !== "object")) {
     throw new Error("candidate.native must carry a native sha256");
   }
-  const sdk = identity.sdk === undefined ? null : isObject(identity.sdk) ? identity.sdk : null;
-  const sdkSha = sdk === null ? null : optionalHashOf(sdk.sha256, "candidate.sdk.sha256");
+  if (identity.sdk !== undefined && !isObject(identity.sdk)) throw new Error("candidate.sdk must carry SDK identity");
+  const sdk = identity.sdk;
+  const sdkSha = sdk === undefined ? null : hashOf(sdk.sha256, "candidate.sdk.sha256");
   const adapter = typeof meta.adapter === "string" ? meta.adapter.split(":", 1)[0] : null;
   if (adapter === null || adapter.length === 0) throw new Error("Shard lacks adapter identity");
+  if (adapter === "ts7-api" && (sdkSha === null || native === null)) throw new Error("TS7 async shard lacks its SDK or native backend identity");
+  if (adapter === "tsrs-async" && sdkSha === null) throw new Error("TSRS async shard lacks its SDK identity");
   if (version === null) throw new Error("Shard lacks candidate.version");
   const runner = typeof tools.runner === "string" ? tools.runner : null;
   const platform = typeof tools.platform === "string" ? tools.platform : null;

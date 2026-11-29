@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { aggregateOfficialProjects } from "../scripts/official-project-aggregate.ts";
 import { verifyOfficialInventory, type OfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
+import { compareDiagnostics } from "../src/comparison.ts";
 
 const entries = ["a", "b", "c"].map((id): OfficialInventoryEntry => ({ id, suite: "compiler", source: `compiler/${id}.ts`,
   sourceSha256: "0".repeat(64), status: "enumerated", runnerSkipReason: null,
@@ -35,8 +36,8 @@ const inputEvidence = {
 };
 const compared = (id: string, input: unknown = inputEvidence) => ({
   id, coverage: { result: "compared", restored: true, executed: true },
-  expected: [], actual: [], inputEvidence: input,
-  comparison: { compatibility: "pass", strict: "unknown", fields: { code: "equal" } },
+  expected: [], actual: [], inputEvidence: input, expectedOutput: "", actualOutput: "",
+  comparison: compareDiagnostics([], [], { expectedOutput: "", actualOutput: "" }),
 });
 const uncovered = (id: string, stage: string, input: unknown = null) => ({
   id, coverage: { result: "uncovered", stage, reason: "reason", restored: stage !== "input", executed: stage !== "input" },
@@ -133,6 +134,32 @@ test("restored rows need input evidence and compared rows need both result array
     write(1, metaFor(["a", "c"]), [compared("a"), compared("c")]);
     write(2, metaFor(["b"]), [{ ...compared("b"), comparison: { compatibility: "pass", strict: "unknown" } }]);
     expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("comparison fields");
+  });
+});
+
+test("aggregation rejects forged compatibility verdicts and missing clean output evidence", () => {
+  fixture((root, write) => {
+    write(1, metaFor(["a", "c"]), [compared("a"), compared("c")]);
+    const b = compared("b");
+    write(2, metaFor(["b"]), [{ ...b, actual: [{ code: 2322, severity: "error", location: null }] }]);
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("contradicts diagnostic evidence");
+    write(2, metaFor(["b"]), [{ ...b, actualOutput: null }]);
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("explicit diagnostic output");
+  });
+});
+
+test("Program evidence may not be encoded as a CLI invocation or omit the independent pass", () => {
+  fixture((root, write) => {
+    const program = { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+      compilerOptions: {}, preCompilerOptions: { traceResolution: false } };
+    const input = { ...inputEvidence, program, invocation: { ...inputEvidence.invocation, args: [] } };
+    write(1, metaFor(["a", "c"]), [compared("a", input), compared("c", input)]);
+    write(2, metaFor(["b"]), [compared("b", { ...input, invocation: { kind: "cli", args: [] } })]);
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("Invalid official Program evidence");
+    write(2, metaFor(["b"]), [compared("b", { ...input, program: { ...program, preCompilerOptions: undefined } })]);
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors[0]).toContain("Invalid official Program evidence");
+    write(2, metaFor(["b"]), [compared("b", input)]);
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).errors).toEqual([]);
   });
 });
 
