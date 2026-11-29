@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
 import { join } from "node:path";
-import { renderOfficialCoveragePage, stagePublicOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
+import { mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage, writeMergedOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
 
 const sha256 = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
 const pin = {
@@ -13,7 +13,7 @@ const pin = {
   "7.1.0-beta": { commit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", tag: null },
 } as const;
 
-type Kind = "js-reference" | "js-projects-reference" | "ts7-program" | "ts7-cli";
+type Kind = "js-reference" | "js-projects-reference" | "ts7-program" | "ts7-cli" | "ts7-cli-fixture";
 type Row = Record<string, unknown>;
 
 function withData(check: (root: string) => void) {
@@ -40,10 +40,12 @@ const sourceFor = (version: keyof typeof pin) => ({ repository: "microsoft/TypeS
   tag: pin[version].tag, runnerSha256: "a".repeat(64), workflow: "official-project-coverage" });
 
 function snapshot(id: string, kind: Kind, version: keyof typeof pin, counts: Record<string, unknown>,
-  options: { categories?: { name: string; instances: number }[]; referenceChecks?: unknown; selfCalibration?: unknown } = {}) {
+  options: { categories?: { name: string; instances: number }[]; referenceChecks?: unknown; selfCalibration?: unknown;
+    fixture?: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
+      delivered: number; scope: string } } = {}) {
   return {
     id, kind, label: `${id} 官方证据`, version, generatedAt: "2026-11-29T12:00:00Z",
-    source: sourceFor(version),
+    source: sourceFor(version), producer: null, fixture: options.fixture ?? null,
     categories: options.categories ?? [{ name: "compiler", instances: 2 }, { name: "conformance", instances: 1 }],
     counts, candidate: null, referenceChecks: options.referenceChecks ?? null, selfCalibration: options.selfCalibration ?? null,
     evidence: { file: `evidence/${id}.jsonl.gz`, format: "jsonl+gzip", bytes: 0, records: 0, sha256: "0".repeat(64) },
@@ -263,4 +265,105 @@ test("rejects evidence that contradicts its record count, hash or per-case sourc
     writeSnapshot(root, snapshot("js-5.9.3", "js-reference", "5.9.3", { ...jsCounts, enumeratedInstances: 4, executedInstances: 4, referenceZero: 3 }), rows);
     expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("duplicate ID");
   });
+});
+
+
+const producer = (runId: number, runAttempt = 1, headSha = "b".repeat(40)) => ({
+  runId, runAttempt, createdAt: `2026-11-${String(10 + (runId % 18)).padStart(2, "0")}T12:00:00Z`,
+  workflow: ".github/workflows/official-coverage-evidence.yml", headSha,
+});
+
+test("monotonic producer identity prevents an older run from replacing newer evidence", () => {
+  const current = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as Record<string, unknown>;
+  current.producer = producer(200);
+  const older = snapshot("js-5.9.3", "js-reference", "5.9.3", { ...jsCounts, referenceZero: 1, referenceNonzero: 2 }) as Record<string, unknown>;
+  older.producer = producer(100);
+  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [current as never] }, { schemaVersion: 1, snapshots: [older as never] }))
+    .toThrow("cannot be replaced by an older producer run");
+  const sameRunOlderAttempt = { ...older, producer: producer(200, 1) } as Record<string, unknown>;
+  const newerAttempt = { ...current, producer: producer(200, 2) } as Record<string, unknown>;
+  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [newerAttempt as never] }, { schemaVersion: 1, snapshots: [sameRunOlderAttempt as never] }))
+    .toThrow("cannot be replaced by an older producer run");
+});
+
+test("producer-less evidence cannot overwrite an identified snapshot, but partial new sets preserve old kinds", () => {
+  const identified = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as Record<string, unknown>;
+  identified.producer = producer(300);
+  const anonymous = snapshot("js-5.9.3", "js-reference", "5.9.3", { ...jsCounts, referenceZero: 0, referenceNonzero: 3 }) as Record<string, unknown>;
+  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [identified as never] }, { schemaVersion: 1, snapshots: [anonymous as never] }))
+    .toThrow("cannot be replaced by producer-less evidence");
+
+  const olderProgram = snapshot("ts7-program", "ts7-program", "7.1.0-beta", {
+    enumeratedInstances: 2, executionGatedInstances: 0, plannedInstances: 2, restoredInstances: 1, executedInstances: 1,
+    comparedInstances: 1, configurationRejectedInstances: 0, crashedInstances: 0, timedOutInstances: 0, uncoveredInstances: 1,
+    uncoveredByStage: { input: 1, invocation: 0, reference: 0, diagnostics: 0 },
+  }) as Record<string, unknown>;
+  olderProgram.producer = producer(50);
+  const merged = mergeOfficialCoverage(
+    { schemaVersion: 1, snapshots: [identified as never, olderProgram as never] },
+    { schemaVersion: 1, snapshots: [identified as never] },
+  );
+  expect(merged.snapshots.map((entry) => entry.id).sort()).toEqual(["js-5.9.3", "ts7-program"]);
+  expect(merged.snapshots.find((entry) => entry.id === "ts7-program")?.producer?.runId).toBe(50);
+});
+
+test("producer identity must name the aggregator, not an independent worker, and fixture evidence is its own kind", () => {
+  const base = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as Record<string, unknown>;
+  for (const workflow of ["official-js-reference", "official-ts71-cli", "official-project-coverage",
+    ".github/workflows/official-ts71-cli.yml", ".github/workflows/official-evidence.yml"]) {
+    expect(() => stagePublicOfficialCoverage(withIndex(root => {
+      writeSnapshot(root, { ...base, producer: { ...producer(1), workflow } }, jsRows);
+      return root;
+    }), join(tmpDir(), "site"))).toThrow("must be exactly .github/workflows/official-coverage-evidence.yml");
+  }
+  const fixture = snapshot("ts7-cli-fixture", "ts7-cli-fixture", "7.1.0-beta", {
+    enumeratedInstances: 1, executionGatedInstances: 0, plannedInstances: 1, restoredInstances: 1, executedInstances: 1,
+    comparedInstances: 1, configurationRejectedInstances: 0, crashedInstances: 0, timedOutInstances: 0, uncoveredInstances: 0,
+    uncoveredByStage: { input: 0, invocation: 0, reference: 0, diagnostics: 0 },
+  }, { categories: [{ name: "official-cli-fixture", instances: 1 }],
+    selfCalibration: { status: "verified", pass: 1, fail: 0, otherFailures: [], differences: [] },
+    fixture: { kind: "fixture-libs", rawManifestSha256: "c".repeat(64), manifestSha256: "d".repeat(64),
+      syntheticLibSha256: "e".repeat(64), delivered: 116,
+      scope: "single native under pinned synthetic default libs; not the original npm compiler environment" } });
+  (fixture as Record<string, unknown>).candidate = {
+    adapter: "tsc-cli", version: "7.1.0-beta",
+    wrapperSha256: "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd", sdkSha256: null,
+    nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70",
+  };
+  (fixture as Record<string, unknown>).producer = producer(5);
+  const root = mkdtempSync(join(tmpdir(), "tsc-fixture-stage-"));
+  try {
+    writeSnapshot(root, fixture, [{ id: "TestTscComposite/tsc/x", coverage: { result: "compared", restored: true, executed: true }, verdict: "pass" }]);
+    stagePublicOfficialCoverage(root, join(root, "site"));
+    const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+    expect(html).toContain("CLI 单例 fixture 校准");
+    expect(html).toContain("不是原装 npm 编译环境");
+    expect(html).toContain("c".repeat(64));
+    expect(html).toContain("e".repeat(64));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+function tmpDir(): string {
+  return mkdtempSync(join(tmpdir(), "tsc-producer-"));
+}
+
+function withIndex(build: (root: string) => string): string {
+  const root = build(mkdtempSync(join(tmpdir(), "tsc-producer-")));
+  return root;
+}
+
+
+test("a newer producer wins and a non-empty merged output is refused without deletion", () => {
+  const current = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as unknown as Record<string, unknown>;
+  current.producer = producer(200);
+  const newer = snapshot("js-5.9.3", "js-reference", "5.9.3", { ...jsCounts, referenceZero: 1, referenceNonzero: 2 }) as unknown as Record<string, unknown>;
+  newer.producer = producer(300);
+  const merged = mergeOfficialCoverage({ schemaVersion: 1, snapshots: [current as never] }, { schemaVersion: 1, snapshots: [newer as never] });
+  expect((merged.snapshots[0]?.counts as { referenceZero: number }).referenceZero).toBe(1);
+  const output = tmpDir();
+  writeFileSync(join(output, "sentinel"), "keep");
+  expect(() => writeMergedOfficialCoverage(output, {
+    index: { schemaVersion: 1, snapshots: [newer as never] }, evidence: [],
+  }, null)).toThrow("merged output must be empty");
+  expect(readFileSync(join(output, "sentinel"), "utf8")).toBe("keep");
 });

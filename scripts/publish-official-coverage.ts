@@ -24,6 +24,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
+import { writeMergedOfficialCoverage, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
 
@@ -33,9 +34,18 @@ const PINS = {
   "6.0.3": { commit: "050880ce59e30b356b686bd3144efe24f875ebc8", tag: "v6.0.3" },
   "7.1.0-beta": { commit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", tag: null },
 } as const;
+/** Producer identity is copied from the trusted run; this script never guesses it. */
+export interface OfficialProducerInput {
+  runId: number;
+  runAttempt: number;
+  createdAt: string;
+  workflow: string;
+  headSha: string;
+}
+
 const WORKFLOW = "official-project-coverage";
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
-const KINDS = ["js-reference", "js-projects-reference", "ts7-program", "ts7-cli"] as const;
+const KINDS = ["js-reference", "js-projects-reference", "ts7-program", "ts7-cli", "ts7-cli-fixture"] as const;
 type Kind = (typeof KINDS)[number];
 type Version = keyof typeof PINS;
 type Row = Record<string, unknown>;
@@ -98,9 +108,26 @@ function pinFor(version: string): Version {
   return version as Version;
 }
 
-function sourceFor(version: Version, runnerSha256: string | null = null) {
+const WORKFLOW_NAME = /^(?:\.github\/workflows\/)?[a-z0-9][a-z0-9-]{0,63}(?:\.yml)?$/;
+const AGGREGATOR_WORKFLOW = ".github/workflows/official-coverage-evidence.yml";
+function sourceWorkflow(value: string | undefined, fallback: string): string {
+  const workflow = value ?? fallback;
+  if (!WORKFLOW_NAME.test(workflow)) fail("source workflow must be a safe workflow name or path");
+  return workflow;
+}
+function parseProducerInput(value: OfficialProducerInput): OfficialProducerInput {
+  if (!Number.isSafeInteger(value.runId) || value.runId <= 0) fail("producer.runId must be a positive integer");
+  if (!Number.isSafeInteger(value.runAttempt) || value.runAttempt <= 0 || value.runAttempt > 100) fail("producer.runAttempt must be 1 through 100");
+  if (!/^[a-f0-9]{40}$/.test(value.headSha)) fail("producer.headSha must be a full commit SHA");
+  if (value.workflow !== AGGREGATOR_WORKFLOW) fail(`producer.workflow must be exactly ${AGGREGATOR_WORKFLOW}`);
+  return { runId: value.runId, runAttempt: value.runAttempt,
+    createdAt: timestamp(value.createdAt, "producer.createdAt"),
+    workflow: value.workflow, headSha: value.headSha };
+}
+
+function sourceFor(version: Version, runnerSha256: string | null = null, workflow = WORKFLOW) {
   return { repository: "microsoft/TypeScript" as const, commit: PINS[version].commit, tag: PINS[version].tag,
-    runnerSha256, workflow: WORKFLOW };
+    runnerSha256, workflow };
 }
 
 function rejectTransient(value: unknown, where: string): void {
@@ -118,7 +145,7 @@ function rejectTransient(value: unknown, where: string): void {
 
 /* ---------------------------------- JS compiler/conformance ---------------------------------- */
 
-function jsReference(inputDir: string, version: Version) {
+function jsReference(inputDir: string, version: Version, workflowNameOverride?: string) {
   const inventoryPath = join(inputDir, "executed-inventory.json");
   rejectTransientFile(inventoryPath);
   // Rebuild the full verified inventory first. The publication rows are a
@@ -145,19 +172,21 @@ function jsReference(inputDir: string, version: Version) {
     kind: "js-reference" as const,
     version,
     label: `TypeScript ${version} · 官方 compiler/conformance 参考执行`,
-    source: sourceFor(version, inventory.authority.runnerSha256),
+    source: sourceFor(version, inventory.authority.runnerSha256, sourceWorkflow(workflowNameOverride, "official-js-reference")),
     categories,
     counts: { enumeratedInstances: rows.length, executedInstances: rows.length, referenceZero: zero, referenceNonzero: nonzero },
     referenceChecks: null,
     selfCalibration: null,
     candidate: null,
+    fixture: null as { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
+      delivered: number; scope: string } | null,
     rows,
   };
 }
 
 /* ---------------------------------- JS ProjectRunner ---------------------------------- */
 
-function jsProjects(inputPath: string, version: Version) {
+function jsProjects(inputPath: string, version: Version, workflowNameOverride?: string) {
   rejectTransientFile(inputPath);
   const inventory = object(readJson(inputPath), "projects-inventory.json");
   if (inventory.schema !== "tsc-compa-official-js-project-inventory" || inventory.version !== 1) fail("projects inventory has an unexpected schema");
@@ -198,12 +227,14 @@ function jsProjects(inputPath: string, version: Version) {
     kind: "js-projects-reference" as const,
     version,
     label: `TypeScript ${version} · 官方 ProjectRunner（参考检查，未执行候选）`,
-    source: sourceFor(version, hash(authority.runnerSha256, "projects.authority.runnerSha256")),
+    source: sourceFor(version, hash(authority.runnerSha256, "projects.authority.runnerSha256"), sourceWorkflow(workflowNameOverride, "official-js-reference")),
     categories: [{ name: "project", instances: rows.length }],
     counts: { enumeratedInstances: rows.length },
     referenceChecks: { executed: passed + failed, passed, failed, notRun },
     selfCalibration: null,
     candidate: null,
+    fixture: null as { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
+      delivered: number; scope: string } | null,
     rows,
   };
 }
@@ -234,7 +265,9 @@ function coverageOf(value: unknown, id: string): Row {
 
 function ts7Coverage(input: { kind: "ts7-program" | "ts7-cli"; version: Version; label: string;
   runnerSha256: string | null; categories: unknown; counts: Record<string, number | Record<string, number>>;
-  rows: unknown[]; generatedAt: string; candidate: CandidateIdentity | null; selfCalibrationStatus: "verified" | "unverifiable" | null }) {
+  rows: unknown[]; generatedAt: string; candidate: CandidateIdentity | null; selfCalibrationStatus: "verified" | "unverifiable" | null;
+  workflow?: string; fixture?: { rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
+    delivered: number; scope: string } | null; kindOverride?: Kind }) {
   const seen = new Set<string>();
   const rows: CoverageRow[] = input.rows.map((value, index) => {
     const row = object(value, `evidence[${index}]`);
@@ -296,9 +329,12 @@ function ts7Coverage(input: { kind: "ts7-program" | "ts7-cli"; version: Version;
   }
   const counts: Record<string, number | Record<string, number>> = { ...input.counts };
   return {
-    kind: input.kind, version: input.version, label: input.label, generatedAt: input.generatedAt,
-    source: sourceFor(input.version, input.runnerSha256), candidate: input.candidate, categories, counts,
-    referenceChecks: null, selfCalibration, rows,
+    kind: input.kindOverride ?? input.kind, version: input.version, label: input.label, generatedAt: input.generatedAt,
+    source: sourceFor(input.version, input.runnerSha256, input.workflow ?? WORKFLOW), candidate: input.candidate, categories, counts,
+    referenceChecks: null, selfCalibration,
+    fixture: input.fixture === undefined ? null : input.fixture as { kind: "fixture-libs"; rawManifestSha256: string;
+      manifestSha256: string; syntheticLibSha256: string; delivered: number; scope: string } | null,
+    rows,
   };
 }
 
@@ -320,7 +356,7 @@ function candidateIdentity(summary: Record<string, unknown>, requireTs7: boolean
   return { adapter, version, wrapperSha256, sdkSha256, nativeSha256 };
 }
 
-function programSnapshot(inputPath: string, version: Version, generatedAt: string) {
+function programSnapshot(inputPath: string, version: Version, generatedAt: string, workflowNameOverride?: string) {
   rejectTransientFile(inputPath);
   const summary = object(readJson(inputPath), "summary.json");
   const candidate = candidateIdentity(summary, true);
@@ -358,10 +394,11 @@ function programSnapshot(inputPath: string, version: Version, generatedAt: strin
   return ts7Coverage({
     kind: "ts7-program", version, label: "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
     runnerSha256: null, categories, counts, rows, generatedAt, candidate, selfCalibrationStatus,
+    workflow: sourceWorkflow(workflowNameOverride, "official-project-coverage"),
   });
 }
 
-function cliIdentity(meta: Record<string, unknown>): CandidateIdentity {
+function cliIdentity(meta: Record<string, unknown>, fixture: boolean): CandidateIdentity {
   if (meta.corpus !== TS7_CORPUS) fail("CLI report corpus is not the pinned TypeScript 7.1.0-beta commit");
   if (meta.tscVersion !== "7.1.0-beta" || meta.mode !== "official" || meta.adapter !== TS7_CLI_ADAPTER) {
     fail("CLI report is not the pinned official TS7 tsc-cli adapter");
@@ -377,22 +414,82 @@ function cliIdentity(meta: Record<string, unknown>): CandidateIdentity {
   const native = object(candidate.native, "meta.tools.candidate.native");
   const wrapperSha256 = hash(candidate.sha256, "meta.tools.candidate.sha256")!;
   const nativeSha256 = hash(native.sha256, "meta.tools.candidate.native.sha256")!;
-  if (candidate.version !== "Version 7.1.0-beta" ||
-      !String(candidate.path).endsWith("/node_modules/typescript-7-1/bin/tsc") ||
-      !String(native.path).endsWith("/@typescript/typescript-linux-x64/lib/tsc") ||
-      wrapperSha256 !== TS7_CLI_IDENTITY.wrapperSha256 || nativeSha256 !== TS7_CLI_IDENTITY.nativeSha256) {
-    fail("CLI report candidate is not the pinned TS7 npm Linux/x64 reference");
+  const expectedWrapper = TS7_CLI_IDENTITY.wrapperSha256;
+  const expectedNative = TS7_CLI_IDENTITY.nativeSha256;
+  const versionOk = fixture ? candidate.version === "7.1.0-beta" : candidate.version === "Version 7.1.0-beta";
+  const nativePathOk = fixture
+    ? String(native.path).endsWith("/official-cli/fixture-libs/tsc")
+    : String(native.path).endsWith("/@typescript/typescript-linux-x64/lib/tsc");
+  if (!versionOk || !String(candidate.path).endsWith("/node_modules/typescript-7-1/bin/tsc") || !nativePathOk ||
+      wrapperSha256 !== expectedWrapper || nativeSha256 !== expectedNative) {
+    fail(fixture
+      ? "CLI fixture candidate wrapper/native does not match the pinned TS7 npm Linux/x64 reference"
+      : "CLI report candidate is not the pinned TS7 npm Linux/x64 reference");
+  }
+  if (fixture) {
+    const libs = object(candidate.fixtureLibs, "meta.tools.candidate.fixtureLibs");
+    if (libs.wrapperSha256 !== expectedWrapper || libs.sourceNativeSha256 !== expectedNative) {
+      fail("CLI fixture libs do not describe the pinned wrapper/native source");
+    }
+    hash(libs.manifestSha256, "meta.tools.candidate.fixtureLibs.manifestSha256");
+    hash(libs.syntheticLibSha256, "meta.tools.candidate.fixtureLibs.syntheticLibSha256");
+    count(libs.delivered, "meta.tools.candidate.fixtureLibs.delivered");
   }
   return { ...TS7_CLI_IDENTITY, adapter: "tsc-cli", version: "7.1.0-beta", wrapperSha256, nativeSha256 };
 }
 
-function cliSnapshot(inputDir: string, version: Version, generatedAt: string) {
+/**
+ * Validate the delivered fixture-libs manifest. It is not the original npm
+ * compiler environment: the same native is replayed with pinned synthetic
+ * default libraries. Keep the raw manifest hash and the declared pins distinct.
+ */
+function fixtureIdentity(meta: Record<string, unknown>, path: string) {
+  rejectTransientFile(path);
+  const bytes = readFileSync(path);
+  const rawSha256 = sha256(bytes);
+  const manifest = object(readJson(path), "fixture-libs.json");
+  if (manifest.schema !== "tsc-compa-official-fixture-libs" || manifest.version !== 1) fail("fixture-libs.json has an unexpected schema");
+  const source = object(manifest.source, "fixture-libs.source");
+  const native = object(manifest.native, "fixture-libs.native");
+  const wrapper = object(native.wrapper, "fixture-libs.native.wrapper");
+  const delivered = array(manifest.delivered, "fixture-libs.delivered");
+  const syntheticLibSha256 = hash(source.syntheticLibSha256, "fixture-libs.source.syntheticLibSha256")!;
+  if (wrapper.sha256 !== TS7_CLI_IDENTITY.wrapperSha256 || native.sourceSha256 !== TS7_CLI_IDENTITY.nativeSha256 ||
+      native.copiedSha256 !== TS7_CLI_IDENTITY.nativeSha256) {
+    fail("fixture-libs does not bind the pinned wrapper/native");
+  }
+  if (count(source.syntheticLibBytes, "fixture-libs.source.syntheticLibBytes") <= 0 || delivered.length === 0) {
+    fail("fixture-libs has no delivered synthetic libraries");
+  }
+  const expectedParsed = object(object(object(meta.tools, "meta.tools").candidate, "meta.tools.candidate").fixtureLibs,
+    "meta.tools.candidate.fixtureLibs");
+  const manifestSha256 = hash(manifest.manifestSha256, "fixture-libs.manifestSha256")!;
+  if (manifestSha256 !== expectedParsed.manifestSha256 ||
+      syntheticLibSha256 !== expectedParsed.syntheticLibSha256 ||
+      delivered.length !== expectedParsed.delivered) {
+    fail("fixture-libs does not match the report tool evidence");
+  }
+  for (const [index, entry] of delivered.entries()) {
+    const file = object(entry, `fixture-libs.delivered[${index}]`);
+    if (hash(file.sha256, `fixture-libs.delivered[${index}].sha256`) !== syntheticLibSha256 ||
+        count(file.bytes, `fixture-libs.delivered[${index}].bytes`) <= 0 ||
+        text(file.name, `fixture-libs.delivered[${index}].name`).length === 0) {
+      fail(`fixture-libs.delivered[${index}] is not the pinned synthetic library`);
+    }
+  }
+  return { kind: "fixture-libs" as const, rawManifestSha256: rawSha256, manifestSha256,
+    syntheticLibSha256, delivered: delivered.length,
+    scope: "single native under pinned synthetic default libs; not the original npm compiler environment" };
+}
+
+function cliSnapshot(inputDir: string, version: Version, generatedAt: string, workflowNameOverride?: string, fixtureLibsPath?: string) {
   if (version !== "7.1.0-beta") fail("TS7 CLI report requires TS 7.1.0-beta");
   rejectTransientFile(join(inputDir, "metrics.json"));
   rejectTransientFile(join(inputDir, "details.json"));
   const metrics = object(readJson(join(inputDir, "metrics.json")), "metrics.json");
   const meta = object(metrics.meta, "metrics.meta");
-  const identity = cliIdentity(meta);
+  const identity = cliIdentity(meta, fixtureLibsPath !== undefined);
+  const fixture = fixtureLibsPath === undefined ? null : fixtureIdentity(meta, fixtureLibsPath);
   const coverage = object(meta.coverage, "meta.coverage");
   const categories = array(coverage.enumeratedCategories, "coverage.enumeratedCategories").map((value) => {
     const category = object(value, "coverage.enumeratedCategories entry");
@@ -448,9 +545,13 @@ function cliSnapshot(inputDir: string, version: Version, generatedAt: string) {
     uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage, count(stages[stage], `coverage.byStage.${stage}`)])),
   };
   return ts7Coverage({
-    kind: "ts7-cli", version, label: "TypeScript 7.1.0-beta · 真实 CLI（官方自校准与测试器覆盖）",
+    kind: "ts7-cli", kindOverride: fixture === null ? undefined : "ts7-cli-fixture", version,
+    label: fixture === null
+      ? "TypeScript 7.1.0-beta · 真实 CLI（官方自校准与测试器覆盖）"
+      : "TypeScript 7.1.0-beta · CLI 全清单 fixture-libs 回放（非原装编译环境）",
     runnerSha256: reference.sha256 as string, categories, counts, rows, generatedAt,
-    candidate: identity, selfCalibrationStatus: "verified",
+    candidate: identity, selfCalibrationStatus: "verified", workflow: sourceWorkflow(workflowNameOverride, "official-ts71-cli"),
+    ...(fixture === null ? {} : { fixture }),
   });
 }
 
@@ -460,15 +561,17 @@ const rowsEnumerated = (categories: readonly { instances: number }[]): number =>
 /* ---------------------------------- Output ---------------------------------- */
 
 export interface OfficialCoverageBuildOptions {
-  jsInventory?: { version: Version; directory: string }[];
-  jsProjects?: { version: Version; file: string }[];
-  program?: { version: Version; summary: string };
-  cli?: { version: Version; directory: string };
+  jsInventory?: { version: Version; directory: string; workflow?: string }[];
+  jsProjects?: { version: Version; file: string; workflow?: string }[];
+  program?: { version: Version; summary: string; workflow?: string };
+  cli?: { version: Version; directory: string; workflow?: string };
+  cliFixture?: { version: Version; report: string; libs: string; workflow?: string };
   generatedAt?: string;
+  producer?: OfficialProducerInput;
 }
 
 export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
-  index: { schemaVersion: number; snapshots: Record<string, unknown>[] };
+  index: OfficialCoverageIndex;
   evidence: { id: string; rowCount: number; bytes: Buffer; sha256: string; records: string }[];
 } {
   type Candidate = { kind: Kind; version: Version; label: string; source: ReturnType<typeof sourceFor>;
@@ -476,26 +579,34 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     referenceChecks: { executed: number; passed: number; failed: number; notRun: number } | null;
     selfCalibration: SelfCalibration;
     candidate: CandidateIdentity | null;
-    rows: unknown[]; generatedAt?: string };
+    fixture: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
+      delivered: number; scope: string } | null;
+    rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null };
   const candidates: Candidate[] = [];
   const generatedAt = options.generatedAt === undefined ? new Date().toISOString() : timestamp(options.generatedAt, "generatedAt");
+  const producer = options.producer === undefined ? null : parseProducerInput(options.producer);
   for (const input of options.jsInventory ?? []) {
     if (input.version === "7.1.0-beta") fail("JS reference inventory requires TS 5.9.3 or 6.0.3");
-    const snapshot = jsReference(input.directory, input.version);
-    candidates.push({ ...snapshot, generatedAt });
+    const snapshot = jsReference(input.directory, input.version, input.workflow);
+    candidates.push({ ...snapshot, generatedAt, producer });
   }
   for (const input of options.jsProjects ?? []) {
     if (input.version === "7.1.0-beta") fail("JS ProjectRunner requires TS 5.9.3 or 6.0.3");
-    const snapshot = jsProjects(input.file, input.version);
-    candidates.push({ ...snapshot, generatedAt });
+    const snapshot = jsProjects(input.file, input.version, input.workflow);
+    candidates.push({ ...snapshot, generatedAt, producer });
   }
   if (options.program !== undefined) {
     if (options.program.version !== "7.1.0-beta") fail("Program summary requires TS 7.1.0-beta");
-    candidates.push(programSnapshot(options.program.summary, options.program.version, generatedAt));
+    candidates.push({ ...programSnapshot(options.program.summary, options.program.version, generatedAt, options.program.workflow), producer });
   }
   if (options.cli !== undefined) {
     if (options.cli.version !== "7.1.0-beta") fail("TS7 CLI report requires TS 7.1.0-beta");
-    candidates.push(cliSnapshot(options.cli.directory, options.cli.version, generatedAt));
+    candidates.push({ ...cliSnapshot(options.cli.directory, options.cli.version, generatedAt, options.cli.workflow), producer });
+  }
+  if (options.cliFixture !== undefined) {
+    if (options.cliFixture.version !== "7.1.0-beta") fail("TS7 CLI fixture requires TS 7.1.0-beta");
+    candidates.push({ ...cliSnapshot(options.cliFixture.report, options.cliFixture.version, generatedAt,
+      options.cliFixture.workflow, options.cliFixture.libs), producer });
   }
   if (candidates.length === 0) fail("no official coverage inputs were provided");
   const kinds = new Set<string>();
@@ -515,11 +626,11 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   });
   const snapshots = evidence.map(({ id, snapshot, rowCount, bytes, sha256: digest }) => {
     const { rows: _rows, generatedAt, ...rest } = snapshot;
-    return { ...rest, id, generatedAt: generatedAt ?? new Date().toISOString(),
+    return { ...rest, id, generatedAt: generatedAt ?? new Date().toISOString(), fixture: snapshot.fixture ?? null,
       evidence: { file: `evidence/${id}.jsonl.gz`, format: "jsonl+gzip" as const,
         bytes: bytes.byteLength, records: rowCount, sha256: digest } };
   });
-  return { index: { schemaVersion: 1, snapshots }, evidence };
+  return { index: { schemaVersion: 1, snapshots: snapshots as never }, evidence };
 }
 
 export function writeOfficialCoverage(out: string, built: ReturnType<typeof buildOfficialCoverage>): void {
@@ -545,6 +656,8 @@ function main(args: string[]): void {
   const options: OfficialCoverageBuildOptions = { jsInventory: [], jsProjects: [] };
   let out: string | undefined;
   let generatedAt: string | undefined;
+  let existingData: string | undefined;
+  let producer: OfficialProducerInput | undefined;
   for (let index = 0; index < args.length; index++) {
     const flag = args[index]!;
     const value = args[index + 1];
@@ -552,6 +665,27 @@ function main(args: string[]): void {
       if (!value) throw new Error("--out requires a directory");
       out = value;
       index++;
+      continue;
+    }
+    if (flag === "--existing-data" || flag.startsWith("--existing-data=")) {
+      const supplied = flag.startsWith("--existing-data=") ? flag.slice("--existing-data=".length) : value;
+      if (!supplied) throw new Error("--existing-data requires a checkout directory");
+      existingData = supplied;
+      if (!flag.startsWith("--existing-data=")) index++;
+      continue;
+    }
+    if (flag.startsWith("--producer-")) {
+      const supplied = flag.includes("=") ? flag.slice(flag.indexOf("=") + 1) : value;
+      if (supplied === undefined || supplied === "") throw new Error(`${flag} requires a value`);
+      const field = flag.slice("--producer-".length).split("=", 1)[0];
+      producer ??= { runId: 0, runAttempt: 0, createdAt: "", workflow: "", headSha: "" };
+      if (field === "run-id") producer.runId = Number(supplied);
+      else if (field === "run-attempt") producer.runAttempt = Number(supplied);
+      else if (field === "created-at") producer.createdAt = supplied;
+      else if (field === "workflow") producer.workflow = supplied;
+      else if (field === "head-sha") producer.headSha = supplied;
+      else throw new Error(`Unknown producer field ${field}`);
+      if (!flag.includes("=")) index++;
       continue;
     }
     if (flag === "--generated-at" || flag.startsWith("--generated-at=")) {
@@ -571,13 +705,26 @@ function main(args: string[]): void {
     else if (name === "--js-projects") options.jsProjects!.push({ version: versionValue, file: path });
     else if (name === "--program") options.program = { version: versionValue, summary: path };
     else if (name === "--cli") options.cli = { version: versionValue, directory: path };
+    else if (name === "--cli-fixture") {
+      const libs = args[valueIndex + 1];
+      if (!libs) throw new Error("--cli-fixture requires a version, report directory and fixture-libs.json");
+      options.cliFixture = { version: versionValue, report: path, libs };
+      index = valueIndex + 1;
+    }
     else throw new Error(`Unknown argument ${flag}`);
-    index = valueIndex;
+    if (name !== "--cli-fixture") index = valueIndex;
   }
   if (!out) throw new Error("Missing --out <dir>");
   if (generatedAt !== undefined) options.generatedAt = generatedAt;
+  if (producer !== undefined) options.producer = producer;
   const built = buildOfficialCoverage(options);
-  writeOfficialCoverage(out, built);
+  if (existingData === undefined) writeOfficialCoverage(out, built);
+  else {
+    const existingDir = join(existingData, "official-coverage");
+    writeMergedOfficialCoverage(out, { index: built.index,
+      evidence: built.evidence.map(({ id, bytes }) => ({ file: `evidence/${id}.jsonl.gz`, bytes })) },
+      existsSync(existingDir) ? existingDir : null);
+  }
   console.log(JSON.stringify({ output: resolve(out), snapshots: built.index.snapshots.length,
     records: built.evidence.reduce((total, item) => total + item.rowCount, 0) }, null, 2));
 }

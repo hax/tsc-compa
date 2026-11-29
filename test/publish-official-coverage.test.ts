@@ -141,12 +141,12 @@ test("builds six fixed-version snapshots from producer evidence without candidat
     .toEqual(["js-5.9.3", "js-6.0.3", "js-projects-5.9.3", "js-projects-6.0.3", "ts7-program", "ts7-cli"]);
   expect(built.index.snapshots.every((snapshot) => !("rows" in snapshot))).toBe(true);
   expect(built.index.snapshots.filter((snapshot) => "candidate" in snapshot && (snapshot as { candidate: unknown }).candidate !== null).length).toBe(2);
-  const programSnapshot = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-program") as Record<string, unknown>;
+  const programSnapshot = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-program") as unknown as Record<string, unknown>;
   expect(programSnapshot.selfCalibration).toEqual({ status: "verified", pass: 1, fail: 1,
     otherFailures: [{ id: "compiler/D.ts#default", result: "timeout" }], differences: [{ id: "compiler/B.ts#default" }] });
   expect(programSnapshot.candidate).toMatchObject({ adapter: "ts7-api", version: "7.1.0-beta" });
   expect(programSnapshot.referenceChecks).toBeNull();
-  const cliSnapshot = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-cli") as Record<string, unknown>;
+  const cliSnapshot = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-cli") as unknown as Record<string, unknown>;
   expect(cliSnapshot.candidate).toEqual({ adapter: "tsc-cli", version: "7.1.0-beta",
     wrapperSha256: "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd", sdkSha256: null,
     nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70" });
@@ -189,7 +189,7 @@ test("refuses to overwrite non-empty output and rejects candidate or transient p
 
 test("keeps JS ProjectRunner checks out of the candidate coverage columns", () => withRoot((root) => {
   const built = buildOfficialCoverage({ jsProjects: [{ version: "6.0.3", file: projects(root, "6.0.3") }] });
-  const snapshot = built.index.snapshots[0] as Record<string, unknown>;
+  const snapshot = built.index.snapshots[0] as unknown as Record<string, unknown>;
   expect(snapshot.counts).toEqual({ enumeratedInstances: 2 });
   expect(snapshot.referenceChecks).toEqual({ executed: 1, passed: 1, failed: 0, notRun: 1 });
   expect(snapshot.selfCalibration).toBeNull();
@@ -209,7 +209,7 @@ test("legacy Program artifacts publish coverage with timeout listed and no self-
     ],
   }));
   const built = buildOfficialCoverage({ program: { version: "7.1.0-beta", summary: file } });
-  const snapshot = built.index.snapshots[0] as Record<string, unknown>;
+  const snapshot = built.index.snapshots[0] as unknown as Record<string, unknown>;
   expect(snapshot.selfCalibration).toEqual({ status: "unverifiable", pass: 0, fail: 0,
     otherFailures: [{ id: "compiler/C.ts#default", result: "timeout" }], differences: [] });
   expect(snapshot.candidate).toBeNull();
@@ -269,11 +269,51 @@ test("rejects JS execution evidence that contradicts configuration diagnostics o
     .toThrow("does not match A.ts");
 }));
 
+test.skipIf(!existsSync("/private/tmp/tsc-pr43-fixture-linux.MR4giT/fixture-libs/fixture-libs.json"))(
+  "accepts the real #43 full 550-row fixture-libs replay and labels it separately", () => withRoot((root) => {
+    const built = buildOfficialCoverage({ cliFixture: { version: "7.1.0-beta",
+      report: "/private/tmp/tsc-pr43-fixture-linux.MR4giT/report",
+      libs: "/private/tmp/tsc-pr43-fixture-linux.MR4giT/fixture-libs/fixture-libs.json" } });
+    const snapshot = built.index.snapshots[0] as unknown as Record<string, unknown>;
+    expect(snapshot.kind).toBe("ts7-cli-fixture");
+    expect(snapshot.evidence).toMatchObject({ records: 550 });
+    expect(snapshot.counts).toMatchObject({ comparedInstances: 56, uncoveredInstances: 494 });
+    expect(snapshot.candidate).toMatchObject({ adapter: "tsc-cli", sdkSha256: null,
+      wrapperSha256: "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+      nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70" });
+    expect(snapshot.fixture).toEqual({ kind: "fixture-libs",
+      rawManifestSha256: "a425c3263acf587c518c805c17e0988d911416390332cdb9129f51c86a6647ab",
+      manifestSha256: "d1dfeb4d41e5535cc7253eaf779a272aa9b62464792b4ed41ebd4e06cf9404c6",
+      syntheticLibSha256: "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
+      delivered: 116, scope: "single native under pinned synthetic default libs; not the original npm compiler environment" });
+    expect(snapshot.selfCalibration).toMatchObject({ status: "verified", pass: 56, fail: 0 });
+    writeOfficialCoverage(join(root, "data", "official-coverage"), built);
+    const staged = stagePublicOfficialCoverage(join(root, "data"), join(root, "site"));
+    expect(staged).toEqual({ snapshots: 1, records: 550 });
+    const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+    expect(html).toContain("不是原装 npm 编译环境");
+    expect(html).toContain("fixture-libs.json 原始 SHA-256");
+    expect(html).toContain("7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e");
+    expect(html).toContain("交付 116");
+  }), 30_000);
+
+test("rejects a fixture report whose delivered libs or manifest bytes do not match", () => withRoot((root) => {
+  const report = "/private/tmp/tsc-pr43-fixture-linux.MR4giT/report";
+  const libs = "/private/tmp/tsc-pr43-fixture-linux.MR4giT/fixture-libs/fixture-libs.json";
+  if (!existsSync(libs)) return;
+  const forged = join(root, "fixture-libs.json");
+  const value = JSON.parse(readFileSync(libs, "utf8"));
+  value.source.syntheticLibSha256 = "f".repeat(64);
+  writeFileSync(forged, JSON.stringify(value));
+  expect(() => buildOfficialCoverage({ cliFixture: { version: "7.1.0-beta", report, libs: forged } }))
+    .toThrow("does not match the report tool evidence");
+}));
+
 test.skipIf(!existsSync("/private/tmp/tsc-goal-d412-ci.DCVSYC/official-real-cli-ts71/report"))(
   "accepts the real pinned TS7 CLI report from local captured artifacts", () => {
     const built = buildOfficialCoverage({ cli: { version: "7.1.0-beta",
       directory: "/private/tmp/tsc-goal-d412-ci.DCVSYC/official-real-cli-ts71/report" } });
-    const snapshot = built.index.snapshots[0] as Record<string, unknown>;
+    const snapshot = built.index.snapshots[0] as unknown as Record<string, unknown>;
     expect(snapshot.candidate).toMatchObject({ adapter: "tsc-cli", sdkSha256: null });
     expect(snapshot.selfCalibration).toMatchObject({ status: "verified", pass: 35, fail: 0 });
     expect((snapshot.counts as { comparedInstances: number }).comparedInstances).toBe(35);
@@ -303,9 +343,9 @@ test.skipIf(!existsSync(`${d412}/official-real-cli-ts71/report`) || !existsSync(
       ["js-5.9.3", 13737], ["js-6.0.3", 14973], ["js-projects-5.9.3", 634],
       ["js-projects-6.0.3", 632], ["ts7-program", 13728], ["ts7-cli", 550],
     ]);
-    const cli = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-cli") as Record<string, unknown>;
+    const cli = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-cli") as unknown as Record<string, unknown>;
     expect(cli.candidate).toMatchObject({ adapter: "tsc-cli", sdkSha256: null });
     expect(cli.selfCalibration).toMatchObject({ status: "verified", pass: 35, fail: 0 });
-    const program = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-program") as Record<string, unknown>;
+    const program = built.index.snapshots.find((snapshot) => (snapshot as { id: string }).id === "ts7-program") as unknown as Record<string, unknown>;
     expect(program.selfCalibration).toMatchObject({ status: "verified", pass: 13590, fail: 3 });
   });

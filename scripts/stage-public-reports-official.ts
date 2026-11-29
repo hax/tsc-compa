@@ -25,7 +25,7 @@
 //   run URL, or artifact URL. GitHub commit/tag provenance is retained.
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
@@ -37,7 +37,8 @@ const MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 const ROW_ID = /^[^\u0000-\u001f]{1,300}$/;
-const WORKFLOW = "official-project-coverage";
+const AGGREGATOR_WORKFLOW = ".github/workflows/official-coverage-evidence.yml";
+const WORKFLOW_PATTERN = /^(?:\.github\/workflows\/)?[a-z0-9][a-z0-9-]{0,63}(?:\.yml)?$/;
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
 
 const PINS = {
@@ -47,7 +48,7 @@ const PINS = {
 } as const;
 
 export type OfficialCoverageVersion = keyof typeof PINS;
-export type OfficialCoverageKind = "js-reference" | "js-projects-reference" | "ts7-program" | "ts7-cli";
+export type OfficialCoverageKind = "js-reference" | "js-projects-reference" | "ts7-program" | "ts7-cli" | "ts7-cli-fixture";
 export type UncoveredStageCounts = Record<(typeof STAGES)[number], number>;
 
 export interface OfficialCoverageSource {
@@ -55,7 +56,28 @@ export interface OfficialCoverageSource {
   commit: string;
   tag: string | null;
   runnerSha256: string | null;
-  workflow: typeof WORKFLOW;
+  /** Worker workflow name/path. Never assume one legacy integrated workflow. */
+  workflow: string;
+}
+
+export interface OfficialProducerIdentity {
+  runId: number;
+  runAttempt: number;
+  /** The producer run's own created_at, not publication time. */
+  createdAt: string;
+  workflow: string;
+  headSha: string;
+}
+
+export interface OfficialFixtureIdentity {
+  kind: "fixture-libs";
+  /** Raw delivered fixture-libs.json bytes. */
+  rawManifestSha256: string;
+  /** Declared fixture manifest hash from inside that file. */
+  manifestSha256: string;
+  syntheticLibSha256: string;
+  delivered: number;
+  scope: string;
 }
 
 export interface OfficialCoverageCategory {
@@ -111,6 +133,8 @@ export interface OfficialCoverageSnapshot {
   version: OfficialCoverageVersion;
   generatedAt: string;
   source: OfficialCoverageSource;
+  producer: OfficialProducerIdentity | null;
+  fixture: OfficialFixtureIdentity | null;
   categories: OfficialCoverageCategory[];
   counts: OfficialCoverageCounts;
   candidate: OfficialCandidateIdentity | null;
@@ -122,6 +146,11 @@ export interface OfficialCoverageSnapshot {
 export interface OfficialCoverageIndex {
   schemaVersion: typeof OFFICIAL_COVERAGE_SCHEMA_VERSION;
   snapshots: OfficialCoverageSnapshot[];
+}
+
+export interface OfficialCoverageRead {
+  index: OfficialCoverageIndex;
+  evidence: { file: string; bytes: Buffer }[];
 }
 
 export interface StageOfficialCoverageResult {
@@ -138,6 +167,9 @@ const text = (value: unknown, field: string): string => typeof value === "string
 const count = (value: unknown, field: string, max = MAX_RECORDS): number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max
     ? value as number : fail(`${field} must be an integer from 0 through ${max}`);
+const positiveInteger = (value: unknown, field: string, max = Number.MAX_SAFE_INTEGER): number =>
+  Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= max
+    ? value as number : fail(`${field} must be a positive integer`);
 const hash = (value: unknown, field: string, nullable = false): string | null => {
   if (value === null && nullable) return null;
   const result = text(value, field);
@@ -148,6 +180,13 @@ const exactKeys = (value: Record<string, unknown>, keys: string): boolean => {
   return Object.keys(value).length === expected.size && Object.keys(value).every((key) => expected.has(key));
 };
 const sha256 = (value: Uint8Array): string => createHash("sha256").update(value).digest("hex");
+const timestamp = (value: unknown, field: string): string => {
+  const result = text(value, field);
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(result) || !Number.isFinite(Date.parse(result))) {
+    fail(`${field} must be an exact UTC timestamp`);
+  }
+  return result;
+};
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const sumCategories = (categories: readonly OfficialCoverageCategory[]): number =>
   categories.reduce((total, category) => total + category.instances, 0);
@@ -176,8 +215,9 @@ function parseSource(value: unknown, version: OfficialCoverageVersion, kind: Off
   if ((kind === "js-reference" || kind === "js-projects-reference") && runnerSha256 === null) {
     fail("JS snapshots require the built official runner SHA-256");
   }
-  if (source.workflow !== WORKFLOW) fail(`source.workflow must be ${WORKFLOW}`);
-  return { repository: "microsoft/TypeScript", commit: pin.commit, tag: pin.tag, runnerSha256, workflow: WORKFLOW };
+  const workflow = text(source.workflow, "source.workflow");
+  if (!WORKFLOW_PATTERN.test(workflow)) fail("source.workflow must be a safe workflow name or path");
+  return { repository: "microsoft/TypeScript", commit: pin.commit, tag: pin.tag, runnerSha256, workflow };
 }
 
 function parseReferenceChecks(value: unknown, kind: OfficialCoverageKind): OfficialReferenceChecks | null {
@@ -197,7 +237,7 @@ function parseReferenceChecks(value: unknown, kind: OfficialCoverageKind): Offic
 
 function parseCandidate(value: unknown, kind: OfficialCoverageKind): OfficialCandidateIdentity | null {
   if (value === null) return null;
-  if (kind !== "ts7-program" && kind !== "ts7-cli") fail("candidate identity is only valid on TS7 snapshots");
+  if (kind !== "ts7-program" && kind !== "ts7-cli" && kind !== "ts7-cli-fixture") fail("candidate identity is only valid on TS7 snapshots");
   const candidate = object(value, "candidate");
   if (!exactKeys(candidate, "adapter version wrapperSha256 sdkSha256 nativeSha256")) fail("candidate has unexpected or missing fields");
   const adapter = text(candidate.adapter, "candidate.adapter");
@@ -212,11 +252,11 @@ function parseCandidate(value: unknown, kind: OfficialCoverageKind): OfficialCan
     nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70",
   } as const;
   const cli = { adapter: "tsc-cli", version: "7.1.0-beta" } as const;
-  const valid = kind === "ts7-cli"
+  const valid = (kind === "ts7-cli" || kind === "ts7-cli-fixture")
     ? adapter === cli.adapter && version === cli.version && sdk === null
     : adapter === expected.adapter && version === expected.version && sdk === expected.sdkSha256;
   if (!valid || wrapper !== expected.wrapperSha256 || native !== expected.nativeSha256) {
-    fail(kind === "ts7-cli"
+    fail(kind === "ts7-cli" || kind === "ts7-cli-fixture"
       ? "CLI candidate is not the pinned TS7 npm Linux/x64 reference wrapper/native"
       : "candidate is not the pinned TS7 npm Linux/x64 reference");
   }
@@ -225,7 +265,7 @@ function parseCandidate(value: unknown, kind: OfficialCoverageKind): OfficialCan
 
 function parseSelfCalibration(value: unknown, kind: OfficialCoverageKind): OfficialSelfCalibration | null {
   if (value === null) return null;
-  if (kind !== "ts7-program" && kind !== "ts7-cli") fail("selfCalibration is only valid on TS7 snapshots");
+  if (kind !== "ts7-program" && kind !== "ts7-cli" && kind !== "ts7-cli-fixture") fail("selfCalibration is only valid on TS7 snapshots");
   const calibration = object(value, "selfCalibration");
   if (!exactKeys(calibration, "status pass fail otherFailures differences")) fail("selfCalibration has unexpected fields");
   const status = text(calibration.status, "selfCalibration.status");
@@ -315,18 +355,57 @@ function checkCategories(categories: readonly OfficialCoverageCategory[], expect
   if (sumCategories(categories) !== expectedSum) fail("categories.instances must sum to counts.enumeratedInstances");
 }
 
+function parseProducer(value: unknown): OfficialProducerIdentity | null {
+  if (value === null || value === undefined) return null;
+  const producer = object(value, "producer");
+  if (!exactKeys(producer, "runId runAttempt createdAt workflow headSha")) fail("producer has unexpected or missing fields");
+  const workflow = text(producer.workflow, "producer.workflow");
+  if (workflow !== AGGREGATOR_WORKFLOW) {
+    fail(`producer.workflow must be exactly ${AGGREGATOR_WORKFLOW}`);
+  }
+  const headSha = text(producer.headSha, "producer.headSha");
+  if (!/^[a-f0-9]{40}$/.test(headSha)) fail("producer.headSha must be a full commit SHA");
+  return {
+    runId: positiveInteger(producer.runId, "producer.runId"),
+    runAttempt: positiveInteger(producer.runAttempt, "producer.runAttempt", 100),
+    createdAt: timestamp(producer.createdAt, "producer.createdAt"),
+    workflow, headSha,
+  };
+}
+
+function parseFixture(value: unknown, kind: OfficialCoverageKind): OfficialFixtureIdentity | null {
+  if (value === null || value === undefined) {
+    if (kind === "ts7-cli-fixture") fail("ts7-cli-fixture requires a fixture identity");
+    return null;
+  }
+  if (kind !== "ts7-cli-fixture") fail("fixture identity is only valid on ts7-cli-fixture snapshots");
+  const fixture = object(value, "fixture");
+  if (!exactKeys(fixture, "kind rawManifestSha256 manifestSha256 syntheticLibSha256 delivered scope") || fixture.kind !== "fixture-libs") fail("fixture has unexpected or missing fields");
+  const scope = text(fixture.scope, "fixture.scope");
+  if (scope.length === 0 || scope.length > 240) fail("fixture.scope must contain 1 through 240 characters");
+  return {
+    kind: "fixture-libs" as const,
+    rawManifestSha256: hash(fixture.rawManifestSha256, "fixture.rawManifestSha256")!,
+    manifestSha256: hash(fixture.manifestSha256, "fixture.manifestSha256")!,
+    syntheticLibSha256: hash(fixture.syntheticLibSha256, "fixture.syntheticLibSha256")!,
+    delivered: positiveInteger(fixture.delivered, "fixture.delivered", 10_000),
+    scope,
+  };
+}
+
 function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot {
   const snapshot = object(value, `snapshots[${index}]`);
-  if (!exactKeys(snapshot, "id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence")) {
+  const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}`;
+  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}`)) {
     fail(`snapshots[${index}] has unexpected or missing fields`);
   }
   const id = text(snapshot.id, `snapshots[${index}].id`);
   if (!ID.test(id) || id.includes("..")) fail(`snapshots[${index}].id is not a safe lowercase slug`);
   const kind = text(snapshot.kind, `snapshots[${index}].kind`) as OfficialCoverageKind;
-  if (!["js-reference", "js-projects-reference", "ts7-program", "ts7-cli"].includes(kind)) fail(`snapshots[${index}].kind is unknown`);
+  if (!["js-reference", "js-projects-reference", "ts7-program", "ts7-cli", "ts7-cli-fixture"].includes(kind)) fail(`snapshots[${index}].kind is unknown`);
   const version = text(snapshot.version, `snapshots[${index}].version`) as OfficialCoverageVersion;
   if (!Object.hasOwn(PINS, version)) fail(`snapshots[${index}].version is unknown`);
-  const isTs7 = kind === "ts7-program" || kind === "ts7-cli";
+  const isTs7 = kind === "ts7-program" || kind === "ts7-cli" || kind === "ts7-cli-fixture";
   if (isTs7 !== (version === "7.1.0-beta")) fail(`snapshots[${index}] has an incompatible kind and version`);
   const label = text(snapshot.label, `snapshots[${index}].label`);
   if (label.length === 0 || label.length > 160) fail(`snapshots[${index}].label must contain 1 through 160 characters`);
@@ -337,6 +416,8 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
   return {
     id, kind, label, version, generatedAt,
     source: parseSource(snapshot.source, version, kind),
+    producer: parseProducer(snapshot.producer),
+    fixture: parseFixture(snapshot.fixture, kind),
     candidate: parseCandidate(snapshot.candidate, kind),
     categories: parseCategories(snapshot.categories),
     counts: parseCounts(snapshot.counts, kind),
@@ -580,7 +661,7 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
   return bytes;
 }
 
-function readIndex(sourceDir: string): { index: OfficialCoverageIndex; evidence: { file: string; bytes: Buffer }[] } {
+export function readOfficialCoverage(sourceDir: string): OfficialCoverageRead {
   const indexPath = join(sourceDir, "index.json");
   const indexStat = lstatSync(indexPath, { throwIfNoEntry: false });
   if (!indexStat || indexStat.isSymbolicLink() || !indexStat.isFile()) fail("official-coverage/index.json must be a regular file");
@@ -631,12 +712,14 @@ const SNAPSHOT_ORDER: Record<OfficialCoverageKind, number> = {
   "js-projects-reference": 1,
   "ts7-program": 2,
   "ts7-cli": 3,
+  "ts7-cli-fixture": 4,
 };
 const KIND_LABEL: Record<OfficialCoverageKind, string> = {
   "js-reference": "官方 JS 参考执行",
   "js-projects-reference": "官方 ProjectRunner 参考检查",
   "ts7-program": "Program 自校准与测试器覆盖",
   "ts7-cli": "真实 CLI 自校准与测试器覆盖",
+  "ts7-cli-fixture": "CLI 单例 fixture 校准（非官方清单）",
 };
 const STAGE_LABEL: Record<keyof UncoveredStageCounts, string> = {
   input: "输入未还原",
@@ -694,7 +777,14 @@ function snapshotEvidenceHtml(snapshot: OfficialCoverageSnapshot): string {
 }
 
 function snapshotCalibrationHtml(snapshot: OfficialCoverageSnapshot): string {
-  if (snapshot.kind !== "ts7-program" && snapshot.kind !== "ts7-cli") return "";
+  if (snapshot.kind !== "ts7-program" && snapshot.kind !== "ts7-cli" && snapshot.kind !== "ts7-cli-fixture") return "";
+  if (snapshot.kind === "ts7-cli-fixture") {
+    const fixture = snapshot.fixture!;
+    return `<h3>fixture 口径</h3><p><strong>不是原装 npm 编译环境。</strong> 同一 npm native 在 pinned synthetic default libs 下回放官方 CLI 全清单；不能把这里的比较当作原装发行版环境的兼容性结论。</p>
+<p>范围：${escapeHtml(fixture.scope)}</p>
+<p>fixture-libs.json 原始 SHA-256：<code>${escapeHtml(fixture.rawManifestSha256)}</code> · 声明的 manifest SHA-256：<code>${escapeHtml(fixture.manifestSha256)}</code></p>
+<p>synthetic lib SHA-256：<code>${escapeHtml(fixture.syntheticLibSha256)}</code> · 交付 ${fixture.delivered} 个库文件</p>`;
+  }
   if (snapshot.selfCalibration === null) {
     return `<h3>自校准口径</h3><p>本快照未携带逐案自校准 verdict。不能从覆盖数字推导候选通过或失败。</p>`;
   }
@@ -724,6 +814,7 @@ function snapshotHtml(snapshot: OfficialCoverageSnapshot): string {
 <dt>标签</dt><dd>${tag}</dd>
 <dt>官方类别</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
 ${source.runnerSha256 === null ? "" : `<dt>官方运行器 SHA-256</dt><dd><code>${escapeHtml(source.runnerSha256)}</code></dd>`}
+${snapshot.producer === null ? "<dt>生产来源</dt><dd>未记录（无法判断新旧）</dd>" : `<dt>生产来源</dt><dd>run ${snapshot.producer.runId} 第 ${snapshot.producer.runAttempt} 次尝试 · <code>${escapeHtml(snapshot.producer.createdAt)}</code></dd>`}
 </dl>
 ${snapshotCountsHtml(snapshot)}
 ${snapshotCalibrationHtml(snapshot)}
@@ -768,6 +859,83 @@ function normalizeIndex(index: OfficialCoverageIndex): OfficialCoverageIndex {
   };
 }
 
+/** Newer means a higher producer order; missing producers are never treated as newer. */
+export function producerOrder(snapshot: OfficialCoverageSnapshot): { runId: number; runAttempt: number; createdAt: string; headSha: string } | null {
+  if (snapshot.producer === null) return null;
+  return { runId: snapshot.producer.runId, runAttempt: snapshot.producer.runAttempt,
+    createdAt: snapshot.producer.createdAt, headSha: snapshot.producer.headSha };
+}
+
+function compareProducer(a: OfficialCoverageSnapshot, b: OfficialCoverageSnapshot): number {
+  const left = producerOrder(a);
+  const right = producerOrder(b);
+  if (left === null || right === null) return 0;
+  return left.runId - right.runId || left.runAttempt - right.runAttempt || left.createdAt.localeCompare(right.createdAt);
+}
+
+/**
+ * Merge a newly built snapshot set into existing public data.
+ *
+ * - A kind+version can never be replaced by an older producer run.
+ * - Snapshots omitted from the new set are preserved (no accidental deletion
+ *   when one independent worker is temporarily absent).
+ * - Snapshots without producer identity cannot prove order; they are kept but
+ *   may not overwrite a producer-identified snapshot of the same kind+version.
+ */
+export function mergeOfficialCoverage(existing: OfficialCoverageIndex, incoming: OfficialCoverageIndex): OfficialCoverageIndex {
+  const merged = new Map<string, OfficialCoverageSnapshot>();
+  for (const snapshot of existing.snapshots) merged.set(`${snapshot.kind}:${snapshot.version}`, snapshot);
+  for (const snapshot of incoming.snapshots) {
+    const key = `${snapshot.kind}:${snapshot.version}`;
+    const current = merged.get(key);
+    if (current === undefined) { merged.set(key, snapshot); continue; }
+    const order = compareProducer(snapshot, current);
+    if (order < 0) fail(`${key} cannot be replaced by an older producer run`);
+    if (order === 0 && snapshot.producer === null && current.producer !== null) fail(`${key} cannot be replaced by producer-less evidence`);
+    merged.set(key, snapshot);
+  }
+  return { schemaVersion: OFFICIAL_COVERAGE_SCHEMA_VERSION, snapshots: [...merged.values()] };
+}
+
+function writeSnapshotEvidence(targetDir: string, index: OfficialCoverageIndex,
+  incoming: { index: OfficialCoverageIndex; evidence: { file: string; bytes: Buffer }[] },
+  existing: OfficialCoverageRead | null): void {
+  mkdirSync(join(targetDir, "evidence"), { recursive: true });
+  const incomingBytes = new Map(incoming.evidence.map((item) => [item.file, item.bytes]));
+  for (const snapshot of index.snapshots) {
+    let bytes = incomingBytes.get(snapshot.evidence.file);
+    if (bytes === undefined) {
+      if (existing === null) fail(`${snapshot.id} has no evidence for the preserved snapshot`);
+      const old = existing!.evidence.find((item) => item.file === snapshot.evidence.file);
+      if (old === undefined) fail(`${snapshot.id} evidence is absent from both incoming and existing data`);
+      bytes = old!.bytes;
+    }
+    if (bytes.byteLength !== snapshot.evidence.bytes || sha256(bytes) !== snapshot.evidence.sha256) {
+      fail(`${snapshot.id} evidence does not match the merged index`);
+    }
+    writeFileSync(join(targetDir, snapshot.evidence.file), bytes);
+  }
+  writeFileSync(join(targetDir, "index.json"), json(index));
+  writeFileSync(join(targetDir, "index.html"), renderOfficialCoveragePage(index));
+}
+
+/**
+ * Write a merged snapshot set while preserving evidence of snapshots omitted
+ * from the incoming producer run. The output must not already exist.
+ */
+export function writeMergedOfficialCoverage(output: string, incoming: { index: OfficialCoverageIndex;
+  evidence: { file: string; bytes: Buffer }[] }, existingDir: string | null): OfficialCoverageIndex {
+  if (output === existingDir) fail("merged output must be a fresh directory");
+  const existing = existingDir === null ? null : readOfficialCoverage(existingDir);
+  const index = normalizeIndex(mergeOfficialCoverage(existing?.index ?? { schemaVersion: 1, snapshots: [] }, incoming.index));
+  const destination = resolve(output);
+  const current = lstatSync(destination, { throwIfNoEntry: false });
+  if (current !== undefined && (current.isSymbolicLink() || !current.isDirectory())) fail("merged output must be a directory");
+  if (current !== undefined && readdirSync(destination).length !== 0) fail("merged output must be empty");
+  writeSnapshotEvidence(destination, index, incoming, existing);
+  return index;
+}
+
 export function stagePublicOfficialCoverage(data: string, output: string): StageOfficialCoverageResult {
   const sourceDir = join(data, "official-coverage");
   let verified: { index: OfficialCoverageIndex; evidence: { file: string; bytes: Buffer }[] } = {
@@ -776,7 +944,7 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
   if (existsSync(sourceDir)) {
     const stat = lstatSync(sourceDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) fail("official-coverage must be a regular directory");
-    verified = readIndex(sourceDir);
+    verified = readOfficialCoverage(sourceDir);
   }
   const index = normalizeIndex(verified.index);
   const destination = join(output, "official-coverage");
