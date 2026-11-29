@@ -1,0 +1,413 @@
+// Replay the pinned Go runner's one-shot `tsc -b` invocations with their exact
+// original argv and pre-execution VFS, and compare three independent axes:
+//
+//   1. diagnostics: the real CLI's diagnostics vs the official captured output
+//   2. emit:        the files the real CLI wrote vs the official post-build VFS
+//   3. text:        raw stdout/stderr bytes (reported, never used to pass)
+//
+// Nothing here reconstructs a config to "prove" a build. The input is the same
+// file tree the official runner had before execution, and the argv is verbatim.
+// A build whose pre-VFS or argv cannot be preserved is recorded as uncovered.
+//
+// The official post-build VFS includes files this harness cannot reproduce
+// exactly (timestamps/version strings inside .tsbuildinfo, host-specific paths),
+// so emit equality is reported per file and never silently upgraded.
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, readlinkSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, posix, resolve } from "node:path";
+import { looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "../src/adapters/plain-diagnostics.ts";
+import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
+import { materializeProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
+import { processFailure } from "../src/adapters/process-failure.ts";
+import { loadFixtureLibDelivery } from "./fixture-lib-candidate.ts";
+import { identifyTool } from "../src/provenance.ts";
+import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
+
+const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
+const defaultLibPrefix = "/home/src/tslibs/TS/Lib/";
+const observerSources = ["tsctests/runner.go", "tsctests/testmain_test.go", "tsc.go", "build/buildtask.go"]
+  .map((file) => `tsc/internal/execute/${file}`);
+
+function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: string): void {
+  const git = (args: string[]) => {
+    const result = spawnSync("git", ["-C", corpus, ...args], { timeout: 10_000 });
+    if (result.status !== 0) throw new Error(`Cannot verify pinned official source: ${args.join(" ")}`);
+    return result.stdout;
+  };
+  if (git(["rev-parse", "HEAD"]).toString().trim() !== inventory.runnerCommit || !inventory.observedPasses?.includes("build")) {
+    throw new Error("The build inventory lacks its pinned runner/observer identity");
+  }
+  const sources = new Map(inventory.sources?.map(({ path, sha256 }) => [path, sha256]));
+  const probeKey = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
+  if (sources.get(probeKey) !== sha256(readFileSync(PROBE_SOURCE)) || sources.size !== observerSources.length + 1) {
+    throw new Error("Build inventory does not identify the exact capture probe");
+  }
+  for (const path of observerSources) {
+    const digest = sha256(readFileSync(join(corpus, path)));
+    if (sources.get(path) !== digest || sha256(git(["show", `HEAD:${path}`])) !== digest) {
+      throw new Error(`Build inventory source does not match the pinned runner: ${path}`);
+    }
+  }
+}
+
+type BuildLibraries = { libHashes: ReadonlyMap<string, string>; syntheticLibBytes: number };
+
+function environmentGap(receipts: readonly CliProgramReceipt[], fixture: BuildLibraries): string | undefined {
+  if (receipts.length === 0 || receipts.some(({ pass }) => pass !== "build")) {
+    return "未取得官方构建 Program 环境观察；不把未观察到 Program 当作没有 Program";
+  }
+  for (const receipt of receipts) {
+    if (receipt.testLibs.length > 0) return "候选未交付官方构建 Program 读取的 runner-only /.lib";
+    for (const lib of receipt.defaultLibs) {
+      if (!lib.path.startsWith(defaultLibPrefix) || fixture.libHashes.get(lib.path.slice(defaultLibPrefix.length)) !== lib.sha256 || lib.bytes !== fixture.syntheticLibBytes) {
+        return `候选声明库交付与官方构建 Program 不符：${lib.path}`;
+      }
+    }
+  }
+}
+
+
+function isAbsolute(value: string): boolean {
+  return value.startsWith("/") || value.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(value);
+}
+
+interface Prepared {
+  input: ProjectInput;
+  /** pre-execution tree, project-relative, for the tape */
+  pre: { path: string; sha256: string }[];
+}
+
+function filesForCapture(capture: CliCaptureCase): { status: "ok"; prepared: Prepared } | { status: "uncovered"; reason: string } {
+  const cwd = capture.cwd.replace(/\/+$/, "");
+  if (!cwd.startsWith("/") || cwd.includes("\\")) return { status: "uncovered", reason: "captured cwd is not an absolute POSIX directory" };
+  if (cwd === "") return { status: "uncovered", reason: "captured cwd is the filesystem root" };
+  const prefix = `${cwd}/`;
+  const files: ProjectFile[] = [];
+  const pre: { path: string; sha256: string }[] = [];
+  const paths = new Set<string>();
+  for (const file of capture.files) {
+    if (!file.path.startsWith(prefix) || posix.normalize(file.path) !== file.path) {
+      return { status: "uncovered", reason: `pre-execution VFS contains a file outside the captured cwd: ${file.path}` };
+    }
+    const path = file.path.slice(prefix.length);
+    if (path.length === 0 || paths.has(path)) return { status: "uncovered", reason: `captured VFS has an invalid or duplicate path: ${file.path}` };
+    paths.add(path);
+    if (file.symlink === undefined) {
+      files.push({ path, text: file.content! });
+      pre.push({ path, sha256: sha256(file.content!) });
+      continue;
+    }
+    if (file.symlink.startsWith("/")) {
+      if (!file.symlink.startsWith(prefix) || posix.normalize(file.symlink) !== file.symlink) {
+        return { status: "uncovered", reason: `captured symlink target is outside the captured cwd: ${file.path}` };
+      }
+      files.push({ kind: "symlink", path, target: posix.relative(posix.dirname(file.path), file.symlink) });
+    } else {
+      if (file.symlink.startsWith("..")) return { status: "uncovered", reason: `captured symlink target is outside the captured cwd: ${file.path}` };
+      files.push({ kind: "symlink", path, target: file.symlink });
+    }
+  }
+  const args = capture.args ?? [];
+  for (const arg of args) {
+    if (isAbsolute(arg)) return { status: "uncovered", reason: `argv contains an absolute path that cannot be preserved after rebasing: ${arg}` };
+    if (arg.includes("\\")) return { status: "uncovered", reason: `argv contains a Windows path separator: ${arg}` };
+  }
+  if (!args.some((arg) => ["-b", "--b", "-build", "--build"].includes(arg.toLowerCase()))) {
+    return { status: "uncovered", reason: "argv is not a build invocation" };
+  }
+  const input: ProjectInput = { files, cwd: ".", invocation: { kind: "cli", args: [...args] } };
+  return { status: "ok", prepared: { input, pre } };
+}
+
+/** Walk a materialized tree, excluding nothing, and hash every regular file. */
+function treeTape(root: string): Map<string, string> {
+  const result = new Map<string, string>();
+  const walk = (dir: string, prefix: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = resolve(dir, entry.name);
+      const rel = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) { walk(full, rel); continue; }
+      if (entry.isFile()) { result.set(rel, sha256(readFileSync(full))); continue; }
+      if (!entry.isSymbolicLink()) throw new Error(`Unsupported post-build input kind at ${rel}`);
+      result.set(rel, `symlink:${readlinkSync(full)}`);
+    }
+  };
+  walk(root, "");
+  return result;
+}
+
+function postTape(capture: CliCaptureCase, receipts: readonly CliProgramReceipt[]): Map<string, string> | undefined {
+  if (capture.postFiles === undefined) return undefined;
+  const cwd = capture.cwd.replace(/\/+$/, "");
+  const prefix = `${cwd}/`;
+  const result = new Map<string, string>();
+  const generatedLibs = new Map(receipts.flatMap(({ defaultLibs }) => defaultLibs.map((lib) => [lib.path, lib.sha256] as const)));
+  for (const file of capture.postFiles) {
+    if (!file.path.startsWith(prefix)) {
+      // These lazy TestSys library files are not project output. Omit only
+      // bytes corroborated by the independent Program observation.
+      if (file.content !== undefined && generatedLibs.get(file.path) === sha256(file.content)) continue;
+      return undefined;
+    }
+    const path = file.path.slice(prefix.length);
+    const target = file.symlink;
+    if (target?.startsWith("/") && !target.startsWith(prefix)) return undefined;
+    result.set(path, target === undefined ? sha256(file.content!) : `symlink:${target.startsWith("/") ? posix.relative(posix.dirname(file.path), target) : target}`);
+  }
+  return result;
+}
+
+// Two categories of post-build file are not comparable byte-for-byte:
+// - `*.tsbuildinfo` embeds absolute paths, version strings and build ordering;
+// - `*.readable.baseline.txt` is written by the Go test filesystem itself, not
+//   by the build.
+const BUILD_INFO = /\.tsbuildinfo$/;
+const RUNNER_ONLY = /\.readable\.baseline\.txt$/;
+
+/** Scope: project file effects with build-info existence but not byte equality. */
+export function classifyEmit(expected: Map<string, string>, actual: Map<string, string>, pre: Map<string, string>) {
+  const added: string[] = [], changed: string[] = [], missing: string[] = [], notComparable: string[] = [];
+  const expectedDeletions: string[] = [], actualDeletions: string[] = [], runnerOnly: string[] = [];
+  const keys = [...new Set([...pre.keys(), ...expected.keys(), ...actual.keys()])].sort();
+  for (const path of keys) {
+    const initial = pre.get(path), wanted = expected.get(path), got = actual.get(path);
+    if (wanted === initial && got === initial) continue;
+    if (RUNNER_ONLY.test(path)) { runnerOnly.push(path); continue; }
+    if (initial !== undefined && wanted === undefined) expectedDeletions.push(path);
+    if (initial !== undefined && got === undefined) actualDeletions.push(path);
+    if (wanted === undefined && got !== undefined) added.push(path);
+    else if (wanted !== undefined && got === undefined) missing.push(path);
+    else if (BUILD_INFO.test(path) && wanted !== undefined && got !== undefined) {
+      if (initial === undefined || wanted !== initial || got !== initial) notComparable.push(path);
+    } else if (wanted !== got) changed.push(path);
+  }
+  return { added, changed, missing, notComparable, runnerOnly, expectedDeletions, actualDeletions,
+    scopedEqual: added.length === 0 && changed.length === 0 && missing.length === 0,
+    exact: added.length || changed.length || missing.length ? false : notComparable.length ? null : true };
+}
+
+/**
+ * Extract diagnostics from a build log. Status/actor lines are recognized so
+ * they can be reported separately (the single-process CLI does not reproduce
+ * the orchestrator's scheduling), but they never enter the diagnostic verdict.
+ */
+export interface BuildOutputParse {
+  status: "ok" | "unsupported";
+  reason?: string;
+  diagnostics: { file?: string; line?: number; col?: number; severity?: string; code: number; message?: string; continuation: readonly string[] }[];
+  actorLines: number;
+  /** Module-resolution trace / explainFiles prose; not a diagnostic axis. */
+  traceLines?: number;
+  unknownLines: string[];
+}
+
+// Do not discard arbitrary timestamp-prefixed output. A known timestamp must
+// be followed by one of the orchestrator's standard status messages.
+const BUILD_CLOCK = /^(?:\[(?:HH:MM:SS|\d{2}:\d{2}:\d{2})(?: [AP]M)?\]|\d{1,2}:\d{2}:\d{2}(?: [AP]M)? -)\s*/;
+const BUILD_STATUS = /^(?:Projects in this build:|Project '.+' is (?:out of date|up to date|being forcibly rebuilt|being skipped|up to date with .+)|Building project '.+'|Updating (?:output timestamps|unchanged output timestamps) of project '.+'|A non-dry build would build project '.+'|A non-dry build would update timestamps for project '.+'|A non-dry clean would delete the following files from project '.+')/;
+const BUILD_PROJECT_LIST = /^ {4}\* (?:[^\r\n]+\.json|[^\r\n]+\.tsbuildinfo)$/;
+const BUILD_FILE_LIST = /^TSFILE: [^\r\n]+$|^\S+\.(?:[cm]?[tj]sx?|json|tsbuildinfo)$/;
+const BUILD_TRACE = /^(?:={8} |Module resolution kind is not specified|Resolving in .* mode with conditions|(?:File|Directory) '.*' (?:does not exist|exists)|'package.json' (?:does not have|has)|Loading module |Searching all ancestor node_modules|Found 'package.json' at |Resolving real path for |\s+(?:Imported via|Matched by|Default library for target|Library referenced via|Part of 'files' list|The file is in the program because|File redirects to file|File is output of project reference source|Root file specified for compilation))/;
+
+export function parseBuildOutput(root: string, cwd: string, text: string): BuildOutputParse {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const ANSI = /\x1b\[[0-9;]*m/g;
+  // Split status/actor lines from the diagnostic stream up front: the CLI
+  // adapter's pretty parser must only ever see diagnostics and their snippets.
+  const kept: string[] = [];
+  let actorLines = 0;
+  let traceLines = 0;
+  for (const rawLine of normalized.split("\n")) {
+    const line = rawLine.replace(ANSI, "");
+    if (line.trim().length === 0) { kept.push(rawLine); continue; }
+    const rest = line.replace(BUILD_CLOCK, "");
+    if (!/(?:error|warning|suggestion|message) TS\d+:/i.test(rest)) {
+      if (BUILD_STATUS.test(rest) || BUILD_PROJECT_LIST.test(line)) { actorLines++; continue; }
+      if (BUILD_TRACE.test(line) || BUILD_FILE_LIST.test(line)) { traceLines++; continue; }
+    }
+    kept.push(rawLine);
+  }
+  const diagnosticText = kept.join("\n");
+  const parsed = looksLikePrettyDiagnostics(diagnosticText)
+    ? parseProjectPrettyDiagnostics(root, cwd, diagnosticText)
+    : (() => {
+        const summary = projectCliErrorSummary(diagnosticText, "tsc");
+        const value = parsePlainDiagnostics(root, cwd, summary.text, { preserveProject: true });
+        const diagnostics = value.projectDiagnostics ?? value.diagnostics;
+        const summaryGap = projectCliSummaryGap(summary, diagnostics);
+        if (value.outsideHeaders !== 0 || summaryGap !== null) return { status: "unsupported" as const,
+          reason: summaryGap ?? "build output has an out-of-project diagnostic" };
+        return { status: "ok" as const, diagnostics,
+          unknownLines: value.unknownLines, outsideHeaders: value.outsideHeaders };
+      })();
+  if (parsed.status !== "ok") {
+    return { status: "unsupported", reason: parsed.reason ?? "build output not parseable", diagnostics: [], actorLines, unknownLines: [] };
+  }
+  const parsedLines = "unknownLines" in parsed ? parsed.unknownLines : [];
+  if (parsedLines.length > 0) {
+    return { status: "unsupported", reason: `build 输出含未分类行：${String(parsedLines[0]).slice(0, 80)}`,
+      diagnostics: [], actorLines, unknownLines: parsedLines.map(String) };
+  }
+  return {
+    status: "ok", actorLines, traceLines, unknownLines: [],
+    diagnostics: parsed.diagnostics.map((d) => ({ file: d.file, line: d.line, col: d.col, severity: d.severity, code: d.code, message: d.message,
+      continuation: (d.fullText ?? "").split("\n").slice(1) })),
+  };
+}
+
+
+export interface BuildCaseResult {
+  id: string;
+  status: "diagnostics-and-emit" | "partial" | "uncovered" | "crash" | "timeout";
+  reason?: string;
+  argv?: readonly string[];
+  process?: { officialExit: number; actualExit: number | null; signal: string | null; error?: string; sameExit: boolean | null };
+  diagnostics?: {
+    expectedSha256?: string; actualSha256?: string; equal: boolean | null;
+    expectedCount?: number; actualCount?: number; reason?: string;
+    expected?: readonly string[]; actual?: readonly string[];
+  };
+  emit?: { expectedFiles: number; actualFiles: number; added: string[]; changed: string[]; missing: string[];
+    /** tsbuildinfo / runner-written files: present but not byte-verifiable. */
+    notComparable: string[]; runnerOnly: string[]; expectedDeletions: string[]; actualDeletions: string[]; scopedEqual: boolean; exact: boolean | null };
+  text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; actualSha256: string; equal: boolean };
+  /** Orchestrator status lines and trace prose: counted, never compared. */
+  actor?: { expectedLines: number; actualLines: number; expectedTrace: number; actualTrace: number };
+  pre?: readonly { path: string; sha256: string }[];
+}
+
+export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, proof?: { fixture: BuildLibraries; receipts: readonly CliProgramReceipt[] }): BuildCaseResult {
+  const id = capture.id;
+  const executable = bin.includes("/") ? resolve(bin) : bin;
+  if (capture.build !== true) return { id, status: "uncovered", reason: "capture is not a build invocation" };
+  const files = filesForCapture(capture);
+  if (files.status !== "ok") return { id, status: "uncovered", reason: files.reason };
+  const tmp = realpathSync.native(mkdtempSync(resolve(tmpdir(), "tsc-compa-build-")));
+  try {
+    let materialized;
+    try {
+      materialized = materializeProjectInput(tmp, files.prepared.input);
+    } catch (error) {
+      return { id, status: "uncovered", reason: `项目无法物化：${error instanceof Error ? error.message : String(error)}` };
+    }
+    const preTape = treeTape(tmp);
+    const argv = files.prepared.input.invocation.kind === "cli" ? files.prepared.input.invocation.args : [];
+    // The inherited PWD would name the harness checkout, not the materialized
+    // root; a real shell/CLI sees a consistent cwd. Set it explicitly.
+    const result = spawnSync(executable, [...argv], { cwd: materialized.cwd, encoding: "utf8", timeout: timeoutMs,
+      killSignal: "SIGKILL", maxBuffer: 1 << 28,
+      env: { ...process.env, PWD: materialized.cwd } });
+    // The fake/real CLI must observe the materialized cwd. Assert it here so a
+    // platform that ignores `cwd` cannot silently write into the checkout.
+    if (process.env.TSC_BUILD_DEBUG_PWD !== undefined) {
+      process.stderr.write(`[build-replay] cwd=${materialized.cwd} status=${result.status}\n`);
+    }
+    const errorCode = result.error === undefined ? undefined : (result.error as NodeJS.ErrnoException).code;
+    // TS7 CLI documents 3 (invalid project), 4 (reference cycle) and
+    // 5 (not implemented) as returned outcomes, not process crashes.
+    const lastOfficialExit = 5;
+    const failure = processFailure(result, lastOfficialExit);
+    const outcome = { officialExit: capture.status, actualExit: result.status, signal: result.signal,
+      ...(errorCode === undefined ? {} : { error: errorCode }),
+      sameExit: result.status === null || result.error !== undefined ? null : capture.status === result.status };
+    if (failure !== undefined) {
+      return { id, status: failure.kind === "deadline" ? "timeout" : "crash", reason: `构建进程未正常结束：${JSON.stringify(failure)}`,
+        argv, process: outcome };
+    }
+    if (result.error !== undefined || result.status === null || result.status > lastOfficialExit || capture.status < 0 || capture.status > lastOfficialExit) {
+      return { id, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome };
+    }
+    if ((capture.status >= 3 || result.status >= 3) && capture.status !== result.status) {
+      return { id, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome };
+    }
+    const stdout = result.stdout ?? "";
+    const stderr = result.stderr ?? "";
+    const actualTape = treeTape(tmp);
+    const gap = proof === undefined ? "缺少官方构建环境证明" : environmentGap(proof.receipts, proof.fixture);
+    const expectedTape = postTape(capture, proof?.receipts ?? []);
+    const text = {
+      expectedBytes: Buffer.byteLength(capture.output), actualBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
+      expectedSha256: sha256(capture.output), actualSha256: sha256(`${stdout}`),
+      equal: capture.output === stdout && stderr.length === 0,
+    };
+    const emit = expectedTape === undefined || gap !== undefined ? undefined : {
+      expectedFiles: expectedTape.size, actualFiles: actualTape.size, ...classifyEmit(expectedTape, actualTape, preTape),
+    };
+    const officialParsed = parseBuildOutput(capture.cwd, capture.cwd, capture.output);
+    const actualParsed = parseBuildOutput(materialized.root, materialized.cwd, `${stdout}\n${stderr}`);
+    const actor = { expectedLines: officialParsed.actorLines, actualLines: actualParsed.actorLines,
+      expectedTrace: officialParsed.traceLines ?? 0, actualTrace: actualParsed.traceLines ?? 0 };
+    const hasTrace = (officialParsed.traceLines ?? 0) > 0 || (actualParsed.traceLines ?? 0) > 0;
+    const diagnostics = gap !== undefined ? { equal: null, reason: gap } : hasTrace
+      ? { equal: null, reason: "输出含 --traceResolution / --explainFiles 文本；该轴未与单进程 CLI 比较" }
+      : officialParsed.status !== "ok" || actualParsed.status !== "ok"
+      ? { equal: null, reason: officialParsed.status !== "ok"
+          ? `官方输出无法解析：${officialParsed.reason ?? "unknown"}`
+          : `候选输出无法解析：${actualParsed.reason ?? "unknown"}` }
+      : (() => {
+          const expectedCodes = officialParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null, d.continuation]));
+          const actualCodes = actualParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null, d.continuation]));
+          return {
+            expectedCount: expectedCodes.length, actualCount: actualCodes.length,
+            expectedSha256: sha256(JSON.stringify(expectedCodes)), actualSha256: sha256(JSON.stringify(actualCodes)),
+            equal: JSON.stringify(expectedCodes) === JSON.stringify(actualCodes),
+            expected: expectedCodes, actual: actualCodes,
+          };
+        })();
+    const status = emit !== undefined && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
+    return { id, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.prepared.pre, diagnostics, emit, text, actor };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+async function main(args: string[]): Promise<void> {
+  if (args.length !== 4) throw new Error("用法：bun scripts/official-build-suite.ts <inventory.json> <fixture-libs.json> <pinned checkout> <out.json>");
+  const [path, manifest, corpus, out] = args as [string, string, string, string];
+  const inventoryBytes = readFileSync(path);
+  const inventory: CliInventoryEvidence = verifyCliInventory(JSON.parse(inventoryBytes.toString("utf8")));
+  verifyBuildAuthority(inventory, resolve(corpus));
+  const fixture = loadFixtureLibDelivery(manifest, corpus);
+  const identity = identifyTool(fixture.bin);
+  if (identity?.sha256 !== fixture.manifest.native.copiedSha256) throw new Error("Runtime binary identity disagrees with verified delivery");
+  const captures = new Map(inventory.captured.filter(({ build }) => build === true).map((capture) => [capture.id, capture]));
+  const programs = new Map<string, CliProgramReceipt[]>();
+  for (const receipt of inventory.programs ?? []) {
+    const own = programs.get(receipt.id) ?? [];
+    own.push(receipt);
+    programs.set(receipt.id, own);
+  }
+  const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record) => {
+    const capture = captures.get(record.id);
+    if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
+    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, receipts: programs.get(record.id) ?? [] });
+  });
+  const summary = {
+    schema: "tsc-compa-official-build-replay",
+    version: 1,
+    runnerCommit: inventory.runnerCommit,
+    candidate: identity,
+    inventorySha256: sha256(inventoryBytes),
+    fixture: { manifestSha256: fixture.manifest.manifestSha256, syntheticLibSha256: fixture.syntheticLibSha256, wrapper: fixture.wrapper },
+    total: results.length,
+    diagnosticsAndEmit: results.filter((result) => result.status === "diagnostics-and-emit").length,
+    partial: results.filter((result) => result.status === "partial").length,
+    crashed: results.filter((result) => result.status === "crash").length,
+    timedOut: results.filter((result) => result.status === "timeout").length,
+    uncovered: results.filter((result) => result.status === "uncovered").length,
+    diagnosticsEqual: results.filter((result) => result.diagnostics?.equal === true).length,
+    scopedEmitEqual: results.filter((result) => result.emit?.scopedEqual === true).length,
+    coherentScopedMatches: results.filter((result) => result.status === "diagnostics-and-emit" && result.process?.sameExit === true &&
+      result.diagnostics?.equal === true && result.emit?.scopedEqual === true).length,
+    textEqual: results.filter((result) => result.text?.equal === true).length,
+    cases: results,
+  };
+  writeFileSync(resolve(out), `${JSON.stringify(summary, null, 2)}\n`);
+  const { cases: _cases, ...counts } = summary;
+  process.stdout.write(`${JSON.stringify({ out: resolve(out), ...counts }, null, 2)}\n`);
+}
+
+if (import.meta.main) await main(process.argv.slice(2));

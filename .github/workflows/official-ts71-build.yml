@@ -1,0 +1,88 @@
+# Replay the fixed TS 7.1 official one-shot `tsc -b` invocations on their exact
+# pre-execution file tree and argv. Build is kept separate from watch, and its
+# diagnostics / emit / orchestrator-text axes are reported independently.
+name: official-ts71-build
+
+# Full-corpus build replay is expensive. It must never start from a push or a
+# pull request; only an explicit dispatch or an explicit workflow_call.
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out pinned TypeScript CLI runner
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: tsc
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Build fixture default-lib delivery
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-fixture-libs.ts --corpus reference/corpus --out official-build/fixture-libs
+      - name: Enumerate one-shot build invocations and replay them
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-inventory.ts generate reference/corpus official-build/inventory.json
+          bun scripts/official-build-suite.ts official-build/inventory.json \
+            official-build/fixture-libs/fixture-libs.json reference/corpus official-build/replay.json
+      - name: Reconcile every enumerated build and never claim unverified coverage
+        if: always()
+        run: |
+          set -euo pipefail
+          jq -e -s '
+            .[0].records as $records | .[1] as $report |
+            ($records | map(select(.kind=="build") | .id) | sort) == ($report.cases | map(.id) | sort) and
+            $report.total == 193 and $report.total == ($report.cases | length) and
+            ($report.diagnosticsAndEmit + $report.partial + $report.uncovered + $report.crashed + $report.timedOut) == $report.total and
+            all($report.cases[]; .id != "" and
+              (if .status == "uncovered" or .status == "crash" or .status == "timeout" then (.reason | type == "string" and length > 0) else true end))
+          ' official-build/inventory.json official-build/replay.json
+      - name: Summarize the build axes separately
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo '## Official TS7 build replay — coverage incomplete'
+            echo
+            if [[ -s official-build/replay.json ]]; then
+              jq -r '"enumerated \(.total); diagnostics and scoped effects compared \(.diagnosticsAndEmit); partial \(.partial); uncovered \(.uncovered)."' official-build/replay.json
+              jq -r '"diagnostics equal \(.diagnosticsEqual); scoped effects equal \(.scopedEmitEqual); raw text equal \(.textEqual)."' official-build/replay.json
+              echo
+              echo 'Orchestrator status lines and `--traceResolution`/`--explainFiles` prose are not compared;'
+              echo '`*.tsbuildinfo` existence is checked, not bytes; runner-written `.readable.baseline.txt` is separate.'
+            else
+              echo 'No build replay report was produced.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Require one case with matching exit, diagnostics and scoped file effects
+        run: |
+          jq -e '.coherentScopedMatches > 0' official-build/replay.json
+      - name: Upload build inventory, tape and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-build-ts71
+          path: official-build/
+          if-no-files-found: warn
+          retention-days: 30
