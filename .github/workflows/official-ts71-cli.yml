@@ -48,6 +48,20 @@ jobs:
           bun scripts/official-cli-inventory.ts generate reference/corpus official-cli/inventory.json
           bun scripts/official-cli-suite.ts official-cli/inventory.json \
             tsc-cli:node_modules/typescript-7-1/bin/tsc official-cli/report
+      - name: Reconcile every official invocation against the per-case report
+        if: always()
+        run: |
+          set -euo pipefail
+          jq -e -s '
+            .[0].records as $official | .[1] as $results |
+            ($official | length) == 550 and
+            ($official | group_by(.kind) | map({key: .[0].kind, value: length}) | from_entries) == {build: 193, check: 250, watch: 107} and
+            ([$official[].id] | unique | length) == ($official | length) and
+            ([$official[].id] | sort) == ([$results[].id] | sort) and
+            all($results[]; .coverage != null and
+              (if .coverage.result == "uncovered" then (.coverage.reason | type == "string" and length > 0) else true end))
+          ' official-cli/inventory.json official-cli/report/details.json
+          TSC_OFFICIAL_CLI_CAPTURE=official-cli/inventory.json bun test test/official-cli-dispositions.test.ts
       - name: Summarize the official CLI scope and calibration
         if: always()
         run: |
