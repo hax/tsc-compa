@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { caseSuites, diagnosticCountOf } from "../scripts/official-js-inventory.ts";
+import { caseSuites, diagnosticCountInText } from "../scripts/official-js-inventory.ts";
 import { baselineStem } from "../src/official-js-inventory.ts";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/official-js-runner-summary.sample.json", import.meta.url), "utf8"));
@@ -55,9 +55,8 @@ describe("official JS runner registration parsing", () => {
   });
 
   test("counts locationless, per-file, and library-placeholder diagnostics", () => {
-    const root = "/private/tmp/ts-js-runner-6.0.3/tests/baselines/reference";
-    expect(diagnosticCountOf(`${root}/aliasDoesNotDuplicateSignatures.errors.txt`)).toBe(2);
-    expect(diagnosticCountOf(`${root}/ES3For-ofTypeCheck1(target=es5).errors.txt`)).toBe(1);
-    expect(diagnosticCountOf(`${root}/objectTypeWithStringIndexerHidingObjectIndexer.errors.txt`)).toBe(7);
+    expect(diagnosticCountInText("a.ts(2,3): error TS2322: first\na.ts(4,3): error TS2322: second\n==== a.ts (2 errors) ====\n")).toBe(2);
+    expect(diagnosticCountInText("error TS5107: deprecated option\n==== a.ts (0 errors) ====\n")).toBe(1);
+    expect(diagnosticCountInText("lib.es5.d.ts(--,--): error TS2411: library\na.ts(3,2): error TS2411: project\n==== a.ts (1 error) ====\n")).toBe(2);
   });
 });

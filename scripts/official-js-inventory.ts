@@ -79,7 +79,10 @@ export function caseSuites(probe: RawProbe): { suite: string; source: string; la
 }
 
 export function diagnosticCountOf(path: string): number {
-  const content = readFileSync(path, "utf8");
+  return diagnosticCountInText(readFileSync(path, "utf8"), path);
+}
+
+export function diagnosticCountInText(content: string, source = "official JS baseline"): number {
   // A location-less diagnostic (for example TS5107) is emitted before the
   // per-file sections. The official count is location-less + all sections.
   const summary = content.split(/^====.*$/m)[0]!;
@@ -96,7 +99,7 @@ export function diagnosticCountOf(path: string): number {
   // Each section header is one file's count; the configuration total is their sum.
   const sectionCounts = [...content.matchAll(/^==== .*?\((\d+) errors?\) ====$/gm)].map((match) => Number(match[1]));
   if (sectionCounts.length === 0) {
-    if (PRETTY_MARKER.test(summary)) throw new Error(`errors baseline ${path} is pretty-printed and has no section count`);
+    if (PRETTY_MARKER.test(summary)) throw new Error(`errors baseline ${source} is pretty-printed and has no section count`);
     return 0;
   }
   return sectionCounts.reduce((total, value) => total + value, 0);
