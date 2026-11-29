@@ -8,7 +8,7 @@ import { isConfigurationRejection, projectInvocationArgv, runProjectCli } from "
 import { TscCliAdapter, tscPartialProjectParse, tscProjectParse } from "../src/adapters/tsc-cli.ts";
 import { CheckerCliAdapter } from "../src/adapters/checker-cli.ts";
 import { CliAdapter } from "../src/adapters/cli.ts";
-import { BunCheckAdapter } from "../src/adapters/bun-check.ts";
+import { BunCheckAdapter, bunProjectParse } from "../src/adapters/bun-check.ts";
 import { runProjectCase } from "../src/project-runner.ts";
 import { parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
 
@@ -328,4 +328,27 @@ test("CLI summaries cannot report errors while the project is recorded as clean"
       expect(row.actualRawOutput?.stdout).toContain(stdout);
     } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
   }
+});
+
+test("project tsc CLI receives the supplied invocation without legacy noEmit or timing flags", async () => {
+  const bin = fakeBin(`test "$#" -eq 3 && test "$1" = --strict && test "$2" = false && test "$3" = a.ts || exit 72`);
+  try {
+    const result = await new TscCliAdapter({ bin, extraArgs: ["--strict", "true"] }).checkProject("argv", input(
+      [{ path: "a.ts", text: "export {};" }], { kind: "cli", args: ["--strict", "false", "a.ts"] },
+    ));
+    expect(result).toMatchObject({ status: "ok", rawOutput: { stdout: "", stderr: "" } });
+  } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
+});
+
+test("unclassified summary-like text and lone Bun annotations stay diagnostic gaps", () => {
+  for (const text of ["No 2 errors: incomplete", "Error summary: capture failed", "  Diagnostics: unknown"]) {
+    expect(tscProjectParse("/project", "/project", text, "", 0)).toMatchObject({ status: "skip" });
+    expect(bunProjectParse("/project", "/project", text, "", 0)).toMatchObject({ status: "skip" });
+  }
+  const annotation = "::error file=a.ts,line=1,col=1,endLine=1,endColumn=2,title=TS2322::bad";
+  expect(bunProjectParse("/project", "/project", annotation, "", 0)).toMatchObject({ status: "skip" });
+  expect(bunProjectParse("/project", "/project", "a.ts(1,1): error TS2322: bad", annotation, 1))
+    .toMatchObject({ status: "ok", diagnostics: [{ code: 2322, severity: "error", file: "a.ts" }] });
+  expect(bunProjectParse("/project", "/project", "a.ts(1,1): error TS2322: bad", annotation.replace("::bad", "::different"), 1))
+    .toMatchObject({ status: "skip" });
 });

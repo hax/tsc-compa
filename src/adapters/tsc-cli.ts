@@ -158,8 +158,8 @@ export class TscCliAdapter implements Adapter {
   /** Shared project executor path; the legacy per-case check is unchanged. */
   async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
     return runProjectCli(id, input, {
-      invocation: (materialized, input) => ({
-        args: [this.bin, ...this.extraArgs, ...projectInvocationArgv(materialized), ...(input.invocation.kind === "cli" ? [] : ["--pretty", "false"])],
+      invocation: (materialized) => ({
+        args: [this.bin, ...projectInvocationArgv(materialized)],
         timeoutMs: this.timeoutMs,
         lastNormalExit: 2,
       }),

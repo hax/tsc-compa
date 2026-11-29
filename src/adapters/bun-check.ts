@@ -16,13 +16,13 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { FIXED_STRICT_ESNEXT, materializeCase } from "../case.ts";
 import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic } from "../types.ts";
 import type { ProjectInput } from "../project-input.ts";
 import { processFailure } from "./process-failure.ts";
 import { formatDiagnosticHeader } from "../diagnostic.ts";
-import { parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "./plain-diagnostics.ts";
+import { caseRelativePath, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "./plain-diagnostics.ts";
 import { isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 /** 只控制 harness/输出、不属于 tsconfig 的 CLI 选项。 */
@@ -67,14 +67,23 @@ interface BunStreamParse {
   unknownLines: string[];
   /** 有位置但无法映射到项目内的诊断首行数。 */
   outsideHeaders: number;
+  annotations: string[];
 }
 
-function parseBunStream(root: string, cwd: string, text: string): BunStreamParse {
-  const parsed = parsePlainDiagnostics(root, cwd, withoutSummaryLines(text), { preserveProject: true });
+const PROJECT_BUN_PRESENTATION = /^(?:note: run 'bun check --help' for more information|\d+ files? loaded in \d+(?:\.\d+)?ms, \d+ checked in \d+(?:\.\d+)?ms, \d+(?:\.\d+)? (?:KB|MB|GB|bytes?) of stack at the most|\d+ .+:\d+)$/;
+
+function parseBunStream(root: string, cwd: string, text: string, projectEvidence = false): BunStreamParse {
+  const annotations: string[] = [];
+  const body = projectEvidence ? text.split(/\r?\n/).filter((line) => {
+    if (GITHUB_ANNOTATION.test(line)) { annotations.push(line); return false; }
+    return !PROJECT_BUN_PRESENTATION.test(line.trim().replace(/^([0-9]+) {2,}/, "$1 "));
+  }).join("\n") : withoutSummaryLines(text);
+  const parsed = parsePlainDiagnostics(root, cwd, body, { preserveProject: true });
   return {
     diagnostics: parsed.projectDiagnostics ?? parsed.diagnostics,
     unknownLines: parsed.unknownLines,
     outsideHeaders: parsed.outsideHeaders,
+    annotations,
   };
 }
 
@@ -91,9 +100,9 @@ type MergedBunOutput = BunStreamParse;
  * 未知行/目录外诊断是输入完整性的证据，跨流取“是否存在”，不按条数累加：
  * 同一行被两路各打印一次不应把原因重复记两遍。
  */
-function mergeDiagnostics(root: string, stdout: string, stderr: string, cwd = root): MergedBunOutput {
-  const fromStdout = parseBunStream(root, cwd, stdout);
-  const fromStderr = parseBunStream(root, cwd, stderr);
+function mergeDiagnostics(root: string, stdout: string, stderr: string, cwd = root, projectEvidence = false): MergedBunOutput {
+  const fromStdout = parseBunStream(root, cwd, stdout, projectEvidence);
+  const fromStderr = parseBunStream(root, cwd, stderr, projectEvidence);
   // 以诊断条数更多的流作为权威顺序；相等时 stdout 优先（Bun 文档口径）。
   const authoritative = fromStderr.diagnostics.length > fromStdout.diagnostics.length ? fromStderr : fromStdout;
   const secondary = authoritative === fromStderr ? fromStdout : fromStderr;
@@ -121,6 +130,7 @@ function mergeDiagnostics(root: string, stdout: string, stderr: string, cwd = ro
     diagnostics: merged,
     unknownLines: [...new Set([...fromStdout.unknownLines, ...fromStderr.unknownLines])],
     outsideHeaders: Math.max(fromStdout.outsideHeaders, fromStderr.outsideHeaders),
+    annotations: [...new Set([...fromStdout.annotations, ...fromStderr.annotations])],
   };
 }
 
@@ -227,6 +237,14 @@ function cliOptionError(stdout: string, stderr: string): string | null {
   return cli === null || !OPTION_CLI_ERROR.test(cli[0]) ? null : cli[1]!.trim();
 }
 
+function corroboratedAnnotation(root: string, cwd: string, annotation: string, diagnostics: readonly Diagnostic[]): boolean {
+  const match = /^::(error|warning) file=([^,]+),line=(\d+),col=(\d+)(?:,endLine=\d+,endColumn=\d+)?,title=TS(\d+)::(.*)$/.exec(annotation);
+  if (match === null) return false;
+  const file = caseRelativePath(root, resolve(cwd, match[2]!));
+  return file !== undefined && diagnostics.some((d) => d.file === file && d.line === Number(match[3]) - 1 &&
+    d.col === Number(match[4]) - 1 && d.code === Number(match[5]) && d.severity === match[1] && d.message === match[6]);
+}
+
 /** Bun check project-output handling; process lifecycle is shared. */
 export function bunProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
   const text = `${stdout}\n${stderr}`;
@@ -238,7 +256,7 @@ export function bunProjectParse(root: string, cwd: string, stdout: string, stder
   const stripOptionError = (body: string): string => optionError === null ? body : body.split("\n")
     .filter((line) => !OPTION_CLI_ERROR.test(line) || CLI_ERROR.exec(line)?.[1]?.trim() !== optionError)
     .join("\n");
-  const merged = mergeDiagnostics(root, stripOptionError(summaries[0].text), stripOptionError(summaries[1].text), cwd);
+  const merged = mergeDiagnostics(root, stripOptionError(summaries[0].text), stripOptionError(summaries[1].text), cwd, true);
   const { diagnostics } = merged;
 
   // Unknown headers or a contradictory summary are collection gaps, even if
@@ -247,6 +265,9 @@ export function bunProjectParse(root: string, cwd: string, stdout: string, stder
   for (const summary of summaries) {
     const gap = projectCliSummaryGap(summary, diagnostics);
     if (gap !== null && !gaps.includes(gap)) gaps.push(gap);
+  }
+  if (merged.annotations.some((line) => !corroboratedAnnotation(root, cwd, line, diagnostics))) {
+    gaps.push("含未能与诊断对应的 GitHub annotation");
   }
   if (merged.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
   if (merged.unknownLines.length > 0) gaps.push(`含 ${merged.unknownLines.length} 行无法分类的输出`);

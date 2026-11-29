@@ -104,11 +104,15 @@ const KNOWN_AUXILIARY_LINES: RegExp[] = [
   /^\s*Bound files:\s*\d+ \(\d+(?:\.\d+)?K\)\s*$/,
   /^\s*Retained residency pressure:\s*low\s*$/,
   /^\s*Skeleton index:\s*\d+ symbols, \d+ merge candidates \(\d+(?:\.\d+)?K\)\s*$/,
-  // tsrs 的 Program/Checkers/Diagnostics 明细与汇总。
-  /^\s*(?:Program|Checkers|Diagnostics|Emit|List files|Error summary|Statistics):\s*.+$/,
-  /^\s*(?:Found|No)\s+\d+\s+errors?\b.*$/,
   /^\s*Version\s+\S+\s*$/,
   /^\s*$/,
+];
+
+// The older flat-suite parser accepts extra implementation-specific text.
+// A project comparison must not use these broad patterns as zero evidence.
+const LEGACY_AUXILIARY_LINES = [
+  /^\s*(?:Program|Checkers|Diagnostics|Emit|List files|Error summary|Statistics):\s*.+$/,
+  /^\s*(?:Found|No)\s+\d+\s+errors?\b.*$/,
 ];
 
 export interface ProjectCliErrorSummary {
@@ -153,7 +157,7 @@ export function projectCliSummaryGap(summary: ProjectCliErrorSummary, diagnostic
 
 /** 是否为已知的诊断辅助输出（计时、计数、检查器明细统计）。 */
 export function isKnownAuxiliaryLine(line: string): boolean {
-  return KNOWN_AUXILIARY_LINES.some((pattern) => pattern.test(line));
+  return KNOWN_AUXILIARY_LINES.some((pattern) => pattern.test(line)) || LEGACY_AUXILIARY_LINES.some((pattern) => pattern.test(line));
 }
 
 /** 文本是否只包含已知辅助输出；用于区分 clean 的空结果和无法解析的输出。 */
@@ -271,6 +275,11 @@ export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOpt
         };
         current = { diagnostic, lines: [line], positioned: false };
       }
+      continue;
+    }
+    if (options.preserveProject === true && LEGACY_AUXILIARY_LINES.some((pattern) => pattern.test(line))) {
+      flush();
+      unknownLines.push(line);
       continue;
     }
     if (current !== null && CONTINUATION.test(line)) {
