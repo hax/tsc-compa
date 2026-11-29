@@ -19,6 +19,7 @@ import type {
   ApiProgramLike,
 } from "./ts7-api.ts";
 import { validateProjectInput, type ProjectInput } from "../project-input.ts";
+import { sha256 } from "../provenance.ts";
 import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, RelatedDiagnostic } from "../types.ts";
 
 export interface ProjectApiSnapshotLike {
@@ -555,7 +556,15 @@ export async function executeOfficialProgramInput(
       id,
       status: outcome.status,
       diagnostics: outcome.diagnostics,
-      executed: true,
+      executed,
+      ...(outcome.evidence.pre.groups.length === 0 || outcome.evidence.post.groups.length === 0 ? {} : {
+        programEvidence: {
+          pre: outcome.evidence.pre.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length })),
+          post: outcome.evidence.post.groups.map(({ group, diagnostics }) => ({ group, count: diagnostics.length })),
+          preDistinct: outcome.evidence.pre.sortedDeduplicatedCount, postDistinct: outcome.evidence.post.sortedDeduplicatedCount,
+          selected: outcome.evidence.selectedPass, diagnosticsSha256: sha256(JSON.stringify(outcome.diagnostics)),
+        },
+      }),
       ...(outcome.fullText === undefined ? {} : { fullText: outcome.fullText }),
       ...(outcome.skipReason === undefined ? {} : { skipReason: outcome.skipReason }),
       ...(outcome.message === undefined ? {} : { message: outcome.message }),

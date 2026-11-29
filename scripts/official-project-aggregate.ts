@@ -6,6 +6,9 @@ import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverag
 import { executableEntries, type OfficialInventory, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import type { Diagnostic } from "../src/types.ts";
+import { officialDiagnosticCollectionPlan } from "../src/official-harness-conditions.ts";
+import { projectInputEvidence } from "../src/project-runner.ts";
+import { officialProjectCase } from "./official-project-suite.ts";
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -139,7 +142,39 @@ function manifestOf(meta: Record<string, unknown>): { parsedInputsSha256: string
   };
 }
 
-export function aggregateOfficialProjects(inventory: OfficialInventory, inventoryHash: string, root: string, shards: number) {
+function verifyAgainstRunner(checkout: string, row: Record<string, unknown>, coverage: CaseCoverage, entry: ReturnType<typeof executableEntries>[number]): void {
+  if (!coverage.restored) return;
+  const planned = officialProjectCase(checkout, entry, { requireRunnerInput: true });
+  const restored = planned.restore();
+  if (restored instanceof Promise || restored.status !== "ok" || !isDeepStrictEqual(row.inputEvidence, projectInputEvidence(restored.input))) {
+    throw new Error(`${entry.id} input evidence disagrees with the pinned runner fixture`);
+  }
+  if (coverage.result !== "compared") return;
+  const reference = planned.reference();
+  if (reference instanceof Promise || reference.status !== "ok" || !isDeepStrictEqual(row.expected, reference.outcome.diagnostics) ||
+      row.expectedOutput !== reference.outcome.fullText) {
+    throw new Error(`${entry.id} reference disagrees with the pinned runner result`);
+  }
+  const program = restored.input.program;
+  const proof = row.programEvidence;
+  const compilerOptions = program?.compilerOptions;
+  const plan = officialDiagnosticCollectionPlan({ emitDeclarations: compilerOptions?.declaration === true || compilerOptions?.composite === true,
+    captureSuggestions: program?.captureSuggestions === true });
+  if (!program || !isObject(proof) || !Array.isArray(row.actual) || proof.preDistinct !== proof.postDistinct || proof.postDistinct !== row.actual.length ||
+      proof.selected !== "post-emit" || proof.diagnosticsSha256 !== sha256(JSON.stringify(row.actual))) {
+    throw new Error(`${entry.id} lacks a complete Program diagnostic receipt`);
+  }
+  for (const [field, pass] of [["pre", plan.passes[0]], ["post", plan.passes[1]]] as const) {
+    const groups = proof[field];
+    if (!Array.isArray(groups) || groups.length !== pass.groups.length || groups.some((group, i) =>
+      !isObject(group) || group.group !== pass.groups[i] || typeof group.count !== "number" || !Number.isSafeInteger(group.count) || group.count < 0) ||
+      groups.reduce((total, group) => total + group.count, 0) < row.actual.length) {
+      throw new Error(`${entry.id} has incomplete ${field} Program diagnostic groups`);
+    }
+  }
+}
+
+export function aggregateOfficialProjects(inventory: OfficialInventory, inventoryHash: string, root: string, shards: number, checkout?: string) {
   if (!inventory.authority.verified) throw new Error("Official runner inventory was not verified");
   const cases = executableEntries(inventory);
   if (!Number.isInteger(shards) || shards < 1 || shards > Math.min(64, cases.length)) throw new Error("Invalid shard count");
@@ -172,6 +207,7 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
         if (!isObject(row) || row.id !== expected[i]) throw new Error("Missing, duplicate or reordered instance ID");
         const coverage = rowCoverage(row.coverage);
         resultEvidenceOf(row, coverage, planned[i]?.reference.runnerDiagnosticCount);
+        if (checkout !== undefined) verifyAgainstRunner(checkout, row, coverage, planned[i]!);
         const comparison = isObject(row.comparison) ? row.comparison.compatibility : null;
         if (coverage.result === "compared" && comparison !== "pass" && comparison !== "fail") throw new Error("Compared case lacks a compatibility verdict");
         const verdict = coverage.result === "compared" ? comparison as "pass" | "fail" : coverage.result === "uncovered" ? null : "fail";
@@ -201,10 +237,10 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
 }
 
 function main(args: string[]) {
-  if (args.length !== 4) throw new Error("用法：bun scripts/official-project-aggregate.ts <inventory.json> <artifact-root> <out> <shards>");
-  const [path, root, out, shards] = args as [string, string, string, string];
+  if (args.length !== 5) throw new Error("用法：bun scripts/official-project-aggregate.ts <inventory.json> <artifact-root> <out> <shards> <TypeScript checkout>");
+  const [path, root, out, shards, checkout] = args as [string, string, string, string, string];
   const bytes = readFileSync(path);
-  const summary = aggregateOfficialProjects(verifyOfficialInventory(JSON.parse(bytes.toString("utf8"))), sha256(bytes), root, Number(shards));
+  const summary = aggregateOfficialProjects(verifyOfficialInventory(JSON.parse(bytes.toString("utf8"))), sha256(bytes), root, Number(shards), checkout);
   const { coverage, errors } = summary;
   const lines = ["# TypeScript 官方项目评测", "", `**${coverageHeadline(coverage)}**`, "",
     `按官方清单核对 ${summary.matchedIds}/${coverage.records} 个可执行实例；官方预先排除 ${summary.summary.runnerSkippedSources} 个源用例，另有 ${summary.summary.executionGatedInstances} 个配置由运行器选项限制排除。`, "",

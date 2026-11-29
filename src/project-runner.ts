@@ -14,6 +14,7 @@ export interface ProjectCaseRecord extends CaseRecord {
   coverage: CaseCoverage;
   processFailure?: CaseOutcome["processFailure"];
   configurationRejection?: CaseOutcome["configurationRejection"];
+  programEvidence?: CaseOutcome["programEvidence"];
   inputEvidence?: {
     sha256: string;
     cwd: string;
@@ -22,6 +23,12 @@ export interface ProjectCaseRecord extends CaseRecord {
     /** Direct-program options, when present; they never become argv. */
     program?: ProjectInput["program"];
   };
+}
+
+export function projectInputEvidence(input: ProjectInput): NonNullable<ProjectCaseRecord["inputEvidence"]> {
+  return { sha256: sha256(JSON.stringify(input)), cwd: input.cwd, invocation: input.invocation,
+    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }),
+    ...(input.program === undefined ? {} : { program: input.program }) };
 }
 
 function uncovered(id: string, stage: UncoveredStage, reason: string, restored = false, executed = false): ProjectCaseRecord {
@@ -39,9 +46,7 @@ export async function runProjectCase(
 ): Promise<ProjectCaseRecord> {
   if (restoration.status !== "ok") return uncovered(id, "input", restoration.reason);
   const { input } = restoration;
-  const inputEvidence = { sha256: sha256(JSON.stringify(input)), cwd: input.cwd, invocation: input.invocation,
-    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }),
-    ...(input.program === undefined ? {} : { program: input.program }) };
+  const inputEvidence = projectInputEvidence(input);
   if (check === undefined) return { ...uncovered(id, "invocation", "该适配器没有能保留此项目调用的入口", true), inputEvidence };
   if (input.program !== undefined && supportsProgramInput !== true) {
     return { ...uncovered(id, "invocation", "该适配器没有 direct-program 入口，不能把 program.compilerOptions 伪装成 CLI argv", true), inputEvidence };
@@ -63,6 +68,7 @@ export async function runProjectCase(
     expectedRawOutput: expected?.rawOutput, actualRawOutput: outcome.rawOutput,
     processFailure: outcome.processFailure,
     configurationRejection: outcome.configurationRejection,
+    programEvidence: outcome.programEvidence,
   };
   const unavailable = (stage: UncoveredStage, reason: string): ProjectCaseRecord =>
     ({ ...uncovered(id, stage, reason, true, executed), ...evidence });

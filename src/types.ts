@@ -150,6 +150,15 @@ export interface CaseOutcome {
   optionRejection?: OptionRejection;
   /** Evidence from the per-case subprocess, not inferred from diagnostic text. */
   processFailure?: CandidateProcessFailure;
+  /** Ordered query groups from both completed Program passes. */
+  programEvidence?: {
+    pre: readonly { group: string; count: number }[];
+    post: readonly { group: string; count: number }[];
+    preDistinct: number;
+    postDistinct: number;
+    selected: "pre-emit" | "post-emit";
+    diagnosticsSha256: string;
+  };
   /**
    * 完整诊断输出流（严格比较的 output 字段）：
    * - 与 official `.errors.txt` 摘要区同口径：按输出顺序拼接每条诊断的

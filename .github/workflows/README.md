@@ -32,7 +32,7 @@
 - **产物布局**：每个分片上传为 `official-project-<N>`（从 1 开始），内含 `metrics.json`、`details.json`、
   `report.md` 和 `report.html`。aggregate 下载到 `shard-artifacts/official-project-<N>/`，再按清单逐案核对。
 - **最终汇总**：`aggregate` job 执行
-  `bun scripts/official-project-aggregate.ts <inventory.json> <artifact-root> <out> <shards>`；
+  `bun scripts/official-project-aggregate.ts <inventory.json> <artifact-root> <out> <shards> <TypeScript checkout>`；
   缺片或无效分片仍生成汇总，但 aggregate 以非零退出。最终 Markdown 写入 Actions Summary，并上传
   `official-project-summary`。
 - **不做发布**：当前不连接静态 Pages，也不把结果写入公开报告数据分支；先验证分片和汇总，再迭代发布。

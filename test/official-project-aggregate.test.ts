@@ -201,3 +201,49 @@ test("the real 8-way shard metadata satisfies the tightened aggregate without ch
     officialInputsSha256: null,
   });
 });
+
+test("pinned checkout binds input, reference diagnostics, and two-pass execution evidence", async () => {
+  const { officialProjectCase } = await import("../scripts/official-project-suite.ts");
+  const { projectInputEvidence } = await import("../src/project-runner.ts");
+  const { officialDiagnosticCollectionPlan } = await import("../src/official-harness-conditions.ts");
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-pinned-aggregate-"));
+  try {
+    const source = 'const n: string = 3;';
+    const baseline = "a.ts(1,7): error TS2322: Type 'number' is not assignable to type 'string'.\n";
+    const sourceDir = join(checkout, "tsc/testdata/tests/cases/compiler");
+    const baselineDir = join(checkout, "tsc/testdata/baselines/reference/compiler");
+    mkdirSync(sourceDir, { recursive: true });
+    mkdirSync(baselineDir, { recursive: true });
+    writeFileSync(join(sourceDir, "a.ts"), source);
+    writeFileSync(join(baselineDir, "a.errors.txt"), baseline);
+    const entry = { ...entries[0]!, sourceSha256: hash(source),
+      configuration: { ...entries[0]!.configuration!, runnerInput: { cwd: "/.src", baseDirectory: "/.src", rootFiles: ["/.src/a.ts"],
+        compilerOptions: {}, caseSensitive: true, captureSuggestions: false, fixtureFiles: { "/.src/a.ts": hash(source) }, fixtureLinks: {} } },
+      reference: { status: "baseline-file", path: "compiler/a.errors.txt", sha256: hash(baseline), reason: null, runnerDiagnosticCount: 1 },
+    } satisfies OfficialInventoryEntry;
+    const local = { ...inventory, entries: [entry] };
+    const plan = officialProjectCase(checkout, entry, { requireRunnerInput: true });
+    const restored = await plan.restore();
+    const official = await plan.reference();
+    if (restored.status !== "ok" || official.status !== "ok") throw new Error("fixture did not restore");
+    const input = projectInputEvidence(restored.input);
+    const expected = official.outcome.diagnostics;
+    const { fullText } = official.outcome;
+    const passes = officialDiagnosticCollectionPlan({ emitDeclarations: false }).passes.map(({ groups }) => groups.map((group) => ({ group, count: Number(group === "semantic") })));
+    const record = { ...compared(entry.id, input), expected, actual: expected, expectedOutput: fullText, actualOutput: fullText,
+      comparison: compareDiagnostics(expected, expected, { expectedOutput: fullText, actualOutput: fullText }),
+      programEvidence: { pre: passes[0], post: passes[1], preDistinct: 1, postDistinct: 1, selected: "post-emit", diagnosticsSha256: hash(JSON.stringify(expected)) } };
+    fixture((root, write) => {
+      const result = (row: unknown) => {
+        write(1, metaFor([entry.id]), [row]);
+        return aggregateOfficialProjects(local, INVENTORY_HASH, root, 1, checkout);
+      };
+      expect(result(record).errors).toEqual([]);
+      expect(result({ ...record, inputEvidence: { ...input, files: [{ path: ".src/a.ts", sha256: hash("tampered") }] } }).errors[0]).toContain("input evidence disagrees");
+      const wrong = [{ ...expected[0]!, code: 1234 }];
+      expect(result({ ...record, expected: wrong, comparison: compareDiagnostics(wrong, expected, { expectedOutput: fullText, actualOutput: fullText }) }).errors[0]).toContain("reference disagrees");
+      expect(result({ ...record, programEvidence: undefined }).errors[0]).toContain("complete Program diagnostic receipt");
+      expect(result({ ...record, programEvidence: { ...record.programEvidence, post: [] } }).errors[0]).toContain("incomplete post Program diagnostic groups");
+    });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});

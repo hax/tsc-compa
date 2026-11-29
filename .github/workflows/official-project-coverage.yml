@@ -343,6 +343,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check out pinned input and reference evidence
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: |
+            tsc/testdata/tests/cases
+            tsc/testdata/tests/lib
+            tsc/testdata/baselines/reference
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -374,7 +385,7 @@ jobs:
       - name: Aggregate and verify shards
         env:
           SHARDS: ${{ needs.inventory.outputs.shards }}
-        run: bun scripts/official-project-aggregate.ts inventory/official-inventory.json shard-artifacts official-project-summary "$SHARDS"
+        run: bun scripts/official-project-aggregate.ts inventory/official-inventory.json shard-artifacts official-project-summary "$SHARDS" reference/corpus
       - name: Require evidence from the official Program calibration
         env:
           ADAPTER: ${{ inputs.adapter || 'ts7-api' }}
