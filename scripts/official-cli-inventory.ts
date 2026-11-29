@@ -54,9 +54,36 @@ export interface CliInventoryRecord {
   occurrences: number;
 }
 
+export interface CliCaptureFile {
+  /** Official virtual absolute path; the leading slash is rebased to project root. */
+  path: string;
+  content?: string;
+  symlink?: string;
+}
+
+export interface CliCaptureCase {
+  test: string;
+  id: string;
+  files: readonly CliCaptureFile[];
+  /** Effective runner cwd; the leading slash is rebased to project root. */
+  cwd: string;
+  /** Original argv as supplied by the runner. */
+  args: readonly string[] | null;
+  /** Official runner's observed output, before any comparison transformation. */
+  output: string;
+  /** Official exit status; 0..2 are normal CLI outcomes, 3+ are command failures. */
+  status: number;
+  /**
+   * Present only when the official runner completed with status 0 and an empty
+   * output; `0` is direct zero-diagnostic evidence. Other cases leave it absent.
+   */
+  diagnostics?: number;
+}
+
 export interface CliInventoryEvidence {
   runnerCommit: typeof OFFICIAL_CLI_RUNNER_COMMIT;
   records: readonly CliInventoryRecord[];
+  captured: readonly CliCaptureCase[];
 }
 
 const fail = (message: string): never => { throw new Error(`Invalid official CLI inventory: ${message}`); };
@@ -122,12 +149,115 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
     ids.add(record.id);
     if (record.occurrences < 1) fail(`${record.id} must have at least one occurrence`);
   }
-  return { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records };
+  const capturedRaw = root.captured === undefined ? [] : root.captured;
+  if (!Array.isArray(capturedRaw)) fail("captured must be an array");
+  const captured = (capturedRaw as unknown[]).map(captureOf);
+  const captureIds = new Set<string>();
+  for (const capture of captured) {
+    if (captureIds.has(capture.id)) fail(`duplicate captured ID ${capture.id}`);
+    captureIds.add(capture.id);
+    const record = records.find(({ id }) => id === capture.id);
+    if (record === undefined || record.restoration !== "one-shot-check-candidate") {
+      fail(`captured ID ${capture.id} is not a one-shot check candidate`);
+    }
+  }
+  return { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured };
+}
+
+function captureFileOf(value: unknown, index: number): CliCaptureFile {
+  const item = object(value, `captured.files[${index}]`);
+  const path = string(item.path, `captured.files[${index}].path`);
+  if (!path.startsWith("/") || path.includes("\\") || path.includes("\0")) fail(`captured file path must be an official absolute POSIX path: ${path}`);
+  const hasContent = typeof item.content === "string";
+  const hasSymlink = typeof item.symlink === "string";
+  if (hasContent === hasSymlink) fail(`captured file ${path} must be either regular content or a symlink`);
+  return {
+    path,
+    ...(hasContent ? { content: item.content as string } : { symlink: item.symlink as string }),
+  };
+}
+
+function captureOf(value: unknown, index: number): CliCaptureCase {
+  const item = object(value, `captured[${index}]`);
+  const filesRaw = item.files;
+  if (!Array.isArray(filesRaw)) fail(`captured[${index}].files must be an array`);
+  const files = (filesRaw as unknown[]).map(captureFileOf);
+  const paths = new Set(files.map(({ path }) => path));
+  if (paths.size !== files.length) fail(`captured[${index}] has duplicate file paths`);
+  const cwd = string(item.cwd, `captured[${index}].cwd`);
+  if (cwd !== "" && (!cwd.startsWith("/") || cwd.includes("\\"))) fail(`captured[${index}].cwd must be empty (runner default) or an absolute POSIX directory`);
+  const args = item.args === null ? null : stringArray(item.args, `captured[${index}].args`);
+  const output = string(item.output, `captured[${index}].output`);
+  const status = count(item.status, `captured[${index}].status`);
+  const diagnostics = item.diagnostics === undefined ? undefined : count(item.diagnostics, `captured[${index}].diagnostics`);
+  if (diagnostics !== undefined && (status !== 0 || output !== "" || diagnostics !== 0)) fail(`captured[${index}] zero-diagnostic evidence requires status 0, empty output, and count 0`);
+  return {
+    test: string(item.test, `captured[${index}].test`),
+    id: string(item.id, `captured[${index}].id`),
+    files: files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+    cwd,
+    args,
+    output,
+    status,
+    ...(diagnostics === undefined ? {} : { diagnostics }),
+  };
+}
+
+export const CLI_CAPTURE_POLICIES = [
+  "restorable-now",
+  "needs-project-root-rebase",
+  "no-pre-execution-vfs",
+  "help-or-version-output",
+  "failed-promise-check",
+  "unsupported-command",
+] as const;
+export type CliCapturePolicy = typeof CLI_CAPTURE_POLICIES[number];
+
+/**
+ * Decide whether a captured official case is a complete ProjectInput now.
+ * The decision only uses captured evidence: files present before execution,
+ * raw cwd/argv/status. Help/version/init output is not a type check; absolute
+ * cwd or a project invocation under the official virtual root needs rebasing
+ * before it can be called complete.
+ */
+export function capturePolicy(capture: CliCaptureCase): { policy: CliCapturePolicy; reason?: string } {
+  if (capture.test !== "captured-official-cli") return { policy: "unsupported-command", reason: "capture test marker is not the official runner marker" };
+  if (capture.status < 0 || capture.status > 2) return { policy: "unsupported-command", reason: `official runner status ${capture.status} is not a completed check` };
+  if (capture.files.length === 0) return { policy: "no-pre-execution-vfs", reason: "official runner had no pre-execution VFS input; do not reuse generated outputs" };
+  const args = (capture.args ?? []).map((arg) => arg.toLowerCase());
+  if (args.some((arg) => arg === "--help" || arg === "--all" || arg === "-h" || arg === "--version" || arg === "--init" || arg === "--showconfig" || arg === "--build" || arg === "--watch")) {
+    return { policy: "help-or-version-output", reason: "official command requests help, version, init, showConfig, build or watch output, not a type check" };
+  }
+  if (!args.length) return { policy: "needs-project-root-rebase", reason: "official runner relies on its default cwd; project invocation needs an explicit rebased config path" };
+  if (args.some((arg) => arg === "-p" || arg === "--project")) return { policy: "needs-project-root-rebase", reason: "official project invocation uses the virtual root; rebase config path before materialization" };
+  if (!capture.cwd.startsWith("/")) return { policy: "needs-project-root-rebase", reason: "official cwd is not an absolute virtual path" };
+  if ((capture.args ?? []).some((arg) => arg.startsWith("/"))) {
+    return { policy: "needs-project-root-rebase", reason: "official argv contains an absolute virtual path; rebase it before materialization" };
+  }
+  if (capture.status !== 0 || capture.output !== "") {
+    return { policy: "failed-promise-check", reason: `official run ended with status ${capture.status} or nonempty output; it is not a clean pass fixture` };
+  }
+  if ((capture.args ?? []).some((arg) => arg === "--runExternalCode")) {
+    return { policy: "unsupported-command", reason: "official case needs the runner's in-process content-mapper host; the real CLI does not load it" };
+  }
+  if (capture.diagnostics !== 0) {
+    return { policy: "failed-promise-check", reason: "official runner did not supply direct zero-diagnostic evidence for this clean case" };
+  }
+  const cwdPrefix = capture.cwd.replace(/\/$/, "");
+  if (capture.files.some((file) => file.path !== cwdPrefix && !file.path.startsWith(`${cwdPrefix}/`))) {
+    return { policy: "needs-project-root-rebase", reason: "pre-execution VFS contains files outside the official cwd; rebase a wider root first" };
+  }
+  if (capture.files.some((file) => file.path.startsWith("/home/src/tslibs/") || file.path.startsWith("/.lib/"))) {
+    return { policy: "unsupported-command", reason: "pre-execution VFS includes a runner-provided library path that is not part of the case" };
+  }
+  return { policy: "restorable-now" };
 }
 
 export interface CliInventorySummary {
   records: number;
   restorable: number;
+  captured: number;
+  capturePolicies: Record<CliCapturePolicy, number>;
   byKind: Record<CliInventoryKind, number>;
   byRestoration: Record<CliRestoration, number>;
   byUnrestoredReason: Record<string, number>;
@@ -151,6 +281,8 @@ export function summarizeCliInventory(evidence: CliInventoryEvidence): CliInvent
   return {
     records: evidence.records.length,
     restorable: byRestoration["one-shot-check-candidate"],
+    captured: evidence.captured.length,
+    capturePolicies: Object.fromEntries(CLI_CAPTURE_POLICIES.map((policy) => [policy, evidence.captured.filter((capture) => capturePolicy(capture).policy === policy).length])) as Record<CliCapturePolicy, number>,
     byKind, byRestoration, byUnrestoredReason, notable,
   };
 }
@@ -199,11 +331,18 @@ export async function runCliProbe(
       throw new Error("pinned runner.go entry point changed");
     }
     if ((testmain.match(/\bm\.Run\(\)/g) ?? []).length !== 1) throw new Error("pinned testmain_test.go entry point changed");
-    const hookedRunner = runner.replace(
-      "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n",
-      "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n\trecordCliInventory(t, test, scenario)\n",
-    );
-    if (hookedRunner === runner) throw new Error("runner.go hook insertion failed");
+    const hookedRunner = runner
+      .replace(
+        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n",
+        "func (test *tscInput) run(t *testing.T, scenario string) {\n\tt.Helper()\n\trecordCliInventory(t, test, scenario)\n",
+      )
+      .replace(
+        "result := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)\n",
+        "recordCliInput(test, sys)\n\t\tresult := test.executeCommand(ctx, sys, baselineBuilder, test.commandLineArgs)\n\t\trecordCliOutput(test, sys, result)\n",
+      );
+    if (hookedRunner === runner || (hookedRunner.match(/recordCliInventory\(t, test, scenario\)/g) ?? []).length !== 1 ||
+        (hookedRunner.match(/recordCliInput\(test, sys\)/g) ?? []).length !== 1 ||
+        (hookedRunner.match(/recordCliOutput\(test, sys, result\)/g) ?? []).length !== 1) throw new Error("runner.go hook insertion failed");
     const hookedTestmain = testmain
       .replace("import (\n", "import (\n\t\"os\"\n")
       .replace(/\bm\.Run\(\)/, "code := m.Run()\n\twriteCliInventory()\n\tos.Exit(code)");
@@ -226,7 +365,7 @@ export async function runCliProbe(
       child.on("error", (error: Error) => done({ code: null, stdout, stderr: `${stderr}${String(error)}` }));
       child.on("close", (code: number | null) => done({ code, stdout, stderr }));
     });
-    if (result.code !== 0) throw new Error(`tsctests inventory probe failed: ${result.stderr || result.code}`);
+    if (result.code !== 0) throw new Error(`tsctests inventory probe failed: ${result.stderr || result.code}\n${result.stdout.slice(-4000)}`);
     if (!existsSync(outputPath)) throw new Error(`tsctests inventory probe produced no output: ${result.stdout}${result.stderr}`);
     return verifyCliInventory(JSON.parse(readFileSync(outputPath, "utf8")));
   } finally {
@@ -248,11 +387,12 @@ async function main(): Promise<void> {
   const rawOutput = join(tmpdir(), `tsc-cli-inventory-raw-${process.pid}.json`);
   const evidence = await runCliProbe(resolve(corpus), rawOutput);
   try {
+    const annotated = { ...evidence, captured: evidence.captured.map((capture) => ({ ...capture, ...capturePolicy(capture) })) };
     mkdirSync(dirname(resolve(output)), { recursive: true });
-    writeFileSync(resolve(output), `${JSON.stringify(evidence, null, 2)}\n`);
-    process.stdout.write(`${JSON.stringify({ output: resolve(output), sha256: sha256(JSON.stringify(evidence)), ...summarizeCliInventory(evidence) }, null, 2)}\n`);
+    writeFileSync(resolve(output), `${JSON.stringify(annotated, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ output: resolve(output), sha256: sha256(JSON.stringify(annotated)), ...summarizeCliInventory(evidence) }, null, 2)}\n`);
   } finally {
-    rmSync(rawOutput, { force: true });
+    if (process.env.TSC_CLI_KEEP_RAW === undefined) rmSync(rawOutput, { force: true });
   }
 }
 

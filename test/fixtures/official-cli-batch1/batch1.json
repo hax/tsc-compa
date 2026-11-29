@@ -1,0 +1,539 @@
+{
+  "schema": "tsc-compa-official-cli-calibration",
+  "version": 1,
+  "authority": {
+    "runnerCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+    "inventorySha256": "e9b92ba1a6944f2a0b0a801a41a6e4720324986f63173548a781788376402565",
+    "inventoryScope": "first 17 clean one-shot checks captured from the 3e923636 official tsctests runner; not the full CLI suite"
+  },
+  "cases": [
+    {
+      "id": "tsc/Parse --lib option with file name",
+      "test": "TestTscCommandline",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--lib",
+        "es6 ",
+        "first.ts"
+      ],
+      "files": [
+        {
+          "path": "first.ts",
+          "text": "export const Key = Symbol()"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/alwaysStrict omitted in configuration",
+      "test": "TestTscCommandline",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--noEmit"
+      ],
+      "files": [
+        {
+          "path": "index.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\"compilerOptions\": {\"target\": \"es2015\"}}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/alwaysStrict true in configuration",
+      "test": "TestTscCommandline",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--noEmit"
+      ],
+      "files": [
+        {
+          "path": "index.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\"compilerOptions\": {\"target\": \"es2015\", \"alwaysStrict\": true}}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/baseUrl omitted in configuration",
+      "test": "TestTscCommandline",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--noEmit"
+      ],
+      "files": [
+        {
+          "path": "index.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\"compilerOptions\": {\"target\": \"es2015\"}}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/default setup was created correctly",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--p",
+        "primary/tsconfig.json"
+      ],
+      "files": [
+        {
+          "path": "primary/a.ts",
+          "text": "export { };"
+        },
+        {
+          "path": "primary/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"outDir\": \"bin\",\n    }\n}"
+        },
+        {
+          "path": "secondary/b.ts",
+          "text": "import * as mod_1 from \"../primary/a\";"
+        },
+        {
+          "path": "secondary/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"outDir\": \"bin\",\n    },\n    \"references\": [{\n        \"path\": \"../primary\"\n    }]\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/does not error when the referenced project doesnt have composite if its a container project",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--p",
+        "reference/tsconfig.json"
+      ],
+      "files": [
+        {
+          "path": "primary/a.ts",
+          "text": "export { };"
+        },
+        {
+          "path": "primary/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": false,\n        \"outDir\": \"bin\",\n    }\n}"
+        },
+        {
+          "path": "reference/b.ts",
+          "text": "import * as mod_1 from \"../primary/a\";"
+        },
+        {
+          "path": "reference/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"outDir\": \"bin\",\n    },\n    \"files\": [ ],\n    \"references\": [{\n        \"path\": \"../primary\"\n    }]\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/doesnt infer the rootDir from source paths",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--p",
+        "alpha/tsconfig.json"
+      ],
+      "files": [
+        {
+          "path": "alpha/src/a.ts",
+          "text": "export const m: number = 3;"
+        },
+        {
+          "path": "alpha/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"outDir\": \"bin\",\n    },\n    \"references\": []\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/incremental nested triple-slash reference to composite project source",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/solution",
+      "args": [
+        "--p",
+        "project"
+      ],
+      "files": [
+        {
+          "path": "project/src/index.ts",
+          "text": "/// <reference path=\"../../utils/index.ts\" />\nlet value: ReferencedType;"
+        },
+        {
+          "path": "project/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"disableSourceOfProjectReferenceRedirect\": true,\n        \"incremental\": true\n    },\n    \"files\": [\"src/index.ts\"],\n    \"references\": [\n        { \"path\": \"../utils\" }\n    ]\n}"
+        },
+        {
+          "path": "utils/index.d.ts",
+          "text": "interface ReferencedType {}"
+        },
+        {
+          "path": "utils/index.ts",
+          "text": "interface ReferencedType {}"
+        },
+        {
+          "path": "utils/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true\n    }\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/js file with import in jsdoc in composite project",
+      "test": "TestTscIncremental",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--noEmit"
+      ],
+      "files": [
+        {
+          "path": "index.js",
+          "text": "test(\"\", async function () {\n  ;(/** @type {typeof import(\"a\")} */ ({}))\n})\n\ntest(\"\", async function () {\n  ;(/** @type {typeof import(\"a\")} */ a)\n})\n\ntest(\"\", async function () {\n  (/** @type {typeof import(\"a\")} */ ({}))\n  ;(/** @type {typeof import(\"a\")} */ ({}))\n})\n\ntest(\"\", async function () {\n  (/** @type {typeof import(\"a\")} */ a)\n  ;(/** @type {typeof import(\"a\")} */ a)\n})\n\ntest(\"\", async function () {\n  (/** @type {typeof import(\"a\")} */ ({}))\n  ;(/** @type {typeof import(\"a\")} */ ({}))\n})"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\"compilerOptions\": {\"allowJs\": true, \"composite\": true}}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/referencing ambient const enum from referenced project with preserveConstEnums",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/solution",
+      "args": [
+        "--p",
+        "project"
+      ],
+      "files": [
+        {
+          "path": "project/index.ts",
+          "text": "import { E } from \"../utils\"; E.A;"
+        },
+        {
+          "path": "project/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"isolatedModules\": true,\n    },\n    \"references\": [\n        { \"path\": \"../utils\" },\n    ],\n}"
+        },
+        {
+          "path": "utils/index.d.ts",
+          "text": "export declare const enum E { A = 1 }"
+        },
+        {
+          "path": "utils/index.ts",
+          "text": "export const enum E { A = 1 }"
+        },
+        {
+          "path": "utils/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"declaration\": true,\n        \"preserveConstEnums\": true,\n    },\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/rewriteRelativeImportExtensionsProjectReferences2",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/solution",
+      "args": [
+        "--p",
+        "src/services",
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "dist/compiler/parser.d.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "src/compiler/parser.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "src/compiler/tsconfig.json",
+          "text": "{\n    \"extends\": \"../tsconfig-base.json\",\n    \"compilerOptions\": {}\n}"
+        },
+        {
+          "path": "src/services/services.ts",
+          "text": "import {} from \"../compiler/parser.ts\";"
+        },
+        {
+          "path": "src/services/tsconfig.json",
+          "text": "{\n    \"extends\": \"../tsconfig-base.json\",\n    \"compilerOptions\": {},\n    \"references\": [\n        { \"path\": \"../compiler\" }\n    ]\n}"
+        },
+        {
+          "path": "src/tsconfig-base.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"module\": \"nodenext\",\n        \"composite\": true,\n        \"rootDir\": \".\",\n        \"outDir\": \"../dist\",\n        \"rewriteRelativeImportExtensions\": true\n    }\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/rewriteRelativeImportExtensionsProjectReferences3",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/solution",
+      "args": [
+        "--p",
+        "src/services",
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "dist/compiler/parser.d.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "src/compiler/parser.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "src/compiler/tsconfig.json",
+          "text": "{\n    \"extends\": \"../tsconfig-base.json\",\n    \"compilerOptions\": {\n        \"rootDir\": \".\",\n        \"outDir\": \"../../dist/compiler\"\n    }\n}"
+        },
+        {
+          "path": "src/services/services.ts",
+          "text": "import {} from \"../compiler/parser.ts\";"
+        },
+        {
+          "path": "src/services/tsconfig.json",
+          "text": "{\n    \"extends\": \"../tsconfig-base.json\",\n    \"compilerOptions\": {\n        \"rootDir\": \".\", \n        \"outDir\": \"../../dist/services\"\n    },\n    \"references\": [\n        { \"path\": \"../compiler\" }\n    ]\n}"
+        },
+        {
+          "path": "src/tsconfig-base.json",
+          "text": "{\n    \"compilerOptions\": { \n        \"module\": \"nodenext\",\n        \"composite\": true,\n        \"rewriteRelativeImportExtensions\": true\n    }\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/specifying files when config file absent",
+      "test": "TestTscIgnoreConfig",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "src/a.ts"
+      ],
+      "files": [
+        {
+          "path": "c.ts",
+          "text": "export const c = 10;"
+        },
+        {
+          "path": "src/a.ts",
+          "text": "export const a = 10;"
+        },
+        {
+          "path": "src/b.ts",
+          "text": "export const b = 10;"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/specifying files when config file absent with --ignoreConfig",
+      "test": "TestTscIgnoreConfig",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "src/a.ts",
+        "--ignoreConfig"
+      ],
+      "files": [
+        {
+          "path": "c.ts",
+          "text": "export const c = 10;"
+        },
+        {
+          "path": "src/a.ts",
+          "text": "export const a = 10;"
+        },
+        {
+          "path": "src/b.ts",
+          "text": "export const b = 10;"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/specifying files with --ignoreConfig",
+      "test": "TestTscIgnoreConfig",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "src/a.ts",
+        "--ignoreConfig"
+      ],
+      "files": [
+        {
+          "path": "c.ts",
+          "text": "export const c = 10;"
+        },
+        {
+          "path": "src/a.ts",
+          "text": "export const a = 10;"
+        },
+        {
+          "path": "src/b.ts",
+          "text": "export const b = 10;"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\n    \"include\": [\"src\"],\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/when project references composite",
+      "test": "TestTscProjectReferences",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/solution",
+      "args": [
+        "--p",
+        "project"
+      ],
+      "files": [
+        {
+          "path": "project/index.ts",
+          "text": "import { x } from \"../utils\";"
+        },
+        {
+          "path": "project/tsconfig.json",
+          "text": "{\n    \"references\": [\n        { \"path\": \"../utils\" },\n    ],\n}"
+        },
+        {
+          "path": "utils/index.d.ts",
+          "text": "export declare const x = 10;"
+        },
+        {
+          "path": "utils/index.ts",
+          "text": "export const x = 10;"
+        },
+        {
+          "path": "utils/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true\n    }\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    },
+    {
+      "id": "tsc/without any options with --ignoreConfig",
+      "test": "TestTscIgnoreConfig",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--ignoreConfig"
+      ],
+      "files": [
+        {
+          "path": "c.ts",
+          "text": "export const c = 10;"
+        },
+        {
+          "path": "src/a.ts",
+          "text": "export const a = 10;"
+        },
+        {
+          "path": "src/b.ts",
+          "text": "export const b = 10;"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\n    \"include\": [\"src\"],\n}"
+        }
+      ],
+      "expected": {
+        "status": 0,
+        "stdout": "",
+        "diagnostics": 0
+      }
+    }
+  ]
+}
