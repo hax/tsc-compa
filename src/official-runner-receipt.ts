@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { OfficialRunnerInput } from "./official-inventory.ts";
+import type { OfficialCompilerRunnerPlan } from "./case-model.ts";
 import { validateProjectInput, type ProjectInput } from "./project-input.ts";
 
 const pathOptions = new Set(["baseUrl", "declarationDir", "outDir", "outFile", "rootDir", "tsBuildInfoFile"]);
@@ -14,7 +15,8 @@ function rootRelative(path: string): string {
 }
 
 /** The runner picks Program options; the adapter only relocates the virtual tree. */
-export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: OfficialRunnerInput):
+export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: OfficialRunnerInput,
+  fixture?: Pick<OfficialCompilerRunnerPlan, "fixtureFiles" | "fixtureLinks">):
   { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string } {
   const gap = (reason: string) => ({ status: "uncovered" as const, reason });
   if (!receipt.caseSensitive) return gap("官方 Program 使用不区分大小写的文件系统；当前会话未还原");
@@ -24,6 +26,12 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
   try {
     if (input.cwd !== rootRelative(receipt.cwd)) return gap("还原的工作目录与官方运行器不一致");
     if (!isDeepStrictEqual(input.invocation.files, receipt.rootFiles.map(rootRelative))) return gap("还原的入口文件与官方运行器不一致");
+    if (receipt.fixtureFiles !== undefined && !isDeepStrictEqual(fixture?.fixtureFiles, receipt.fixtureFiles)) {
+      return gap("还原的原始文件路径或内容与官方运行器不一致");
+    }
+    if (receipt.fixtureLinks !== undefined && !isDeepStrictEqual(fixture?.fixtureLinks, receipt.fixtureLinks)) {
+      return gap("还原的符号链接与官方运行器不一致");
+    }
     const relocated = (path: unknown): string => {
       if (typeof path !== "string") throw new Error("官方路径选项不是字符串");
       if (path === "") return path;

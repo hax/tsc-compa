@@ -64,6 +64,9 @@ export interface OfficialCompilerRunnerPlan {
   otherFiles: readonly string[];
   /** 原始嵌入配置；官方只识别 tsconfig.json / jsconfig.json。 */
   embeddedConfig: OfficialEmbeddedConfig | null;
+  /** Original case files and links, before support-library relocation. */
+  fixtureFiles: Readonly<Record<string, string>>;
+  fixtureLinks: Readonly<Record<string, string>>;
   /**
    * 官方 runner 在发现输入文件含 `/.lib/` 时挂载的固定测试库。
    * 项目输入不能携带绝对虚拟路径，因此计划显式记录重基到 `.lib` 的结果；

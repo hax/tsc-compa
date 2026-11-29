@@ -42,6 +42,9 @@ export interface OfficialRunnerInput {
   compilerOptions: Readonly<Record<string, unknown>>;
   caseSensitive: boolean;
   captureSuggestions: boolean;
+  /** Hashes of original case units and absolute targets of virtual symlinks, before any emit or mapping. */
+  fixtureFiles?: Readonly<Record<string, string>>;
+  fixtureLinks?: Readonly<Record<string, string>>;
 }
 
 export interface ReferenceEvidence {
@@ -154,6 +157,12 @@ export function parseOfficialRunnerInput(value: unknown, field = "runnerInput"):
   };
   const files = input.rootFiles;
   if (!Array.isArray(files)) return fail(`${field}.rootFiles must be an array`);
+  const fixtureMap = (name: string, kind: "file" | "link") => input[name] === undefined ? undefined
+    : Object.fromEntries(Object.entries(object(input[name], `${field}.${name}`)).map(([key, value]) => [path(key, `${field}.${name} key`),
+      kind === "file" ? hash(value, `${field}.${name}[${key}]`)! : path(value, `${field}.${name}[${key}]`)]));
+  const fixtureFiles = fixtureMap("fixtureFiles", "file");
+  const fixtureLinks = fixtureMap("fixtureLinks", "link");
+  if ((fixtureFiles === undefined) !== (fixtureLinks === undefined)) fail(`${field} requires paired fixtureFiles and fixtureLinks`);
   return {
     cwd: path(input.cwd, `${field}.cwd`),
     baseDirectory: path(input.baseDirectory, `${field}.baseDirectory`),
@@ -161,6 +170,7 @@ export function parseOfficialRunnerInput(value: unknown, field = "runnerInput"):
     compilerOptions: object(input.compilerOptions, `${field}.compilerOptions`),
     caseSensitive: boolean(input.caseSensitive, `${field}.caseSensitive`),
     captureSuggestions: boolean(input.captureSuggestions, `${field}.captureSuggestions`),
+    ...(fixtureFiles === undefined ? {} : { fixtureFiles, fixtureLinks: fixtureLinks! }),
   };
 }
 

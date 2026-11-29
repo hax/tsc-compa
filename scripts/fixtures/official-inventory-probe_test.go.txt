@@ -39,19 +39,39 @@ type probeRunnerInput struct {
 	CompilerOptions    *core.CompilerOptions `json:"compilerOptions"`
 	CaseSensitive      bool                  `json:"caseSensitive"`
 	CaptureSuggestions bool                  `json:"captureSuggestions"`
+	FixtureFiles       map[string]string     `json:"fixtureFiles"`
+	FixtureLinks       map[string]string     `json:"fixtureLinks"`
 }
 
-func effectiveRunnerInput(test *compilerTest) *probeRunnerInput {
+func effectiveRunnerInput(test *compilerTest, payload *testCaseContent) *probeRunnerInput {
 	program := test.result.Program.Program()
 	roots := program.CommandLine().FileNames()
 	files := make([]string, len(roots))
 	for i, root := range roots {
 		files[i] = root.AsString()
 	}
+	// Use the official parser's original units, not source files after the
+	// compiler ran: emit and content mappers can change the observed output FS.
+	fixtureFiles := make(map[string]string, len(payload.testUnitData)+1)
+	add := func(unit *testUnit) {
+		if unit != nil {
+			path := tspath.GetNormalizedAbsolutePath(unit.name, test.currentDirectory)
+			digest := sha256.Sum256([]byte(unit.content))
+			fixtureFiles[path] = hex.EncodeToString(digest[:])
+		}
+	}
+	for _, unit := range payload.testUnitData {
+		add(unit)
+	}
+	add(payload.tsConfigFileUnitData)
+	fixtureLinks := make(map[string]string, len(payload.symlinks))
+	for link, target := range payload.symlinks {
+		fixtureLinks[tspath.GetNormalizedAbsolutePath(link, test.currentDirectory)] = tspath.GetNormalizedAbsolutePath(target, test.currentDirectory)
+	}
 	return &probeRunnerInput{
 		Cwd: test.currentDirectory.AsString(), BaseDirectory: program.BaseDirectory().AsString(),
 		RootFiles: files, CompilerOptions: test.options, CaseSensitive: program.UseCaseSensitiveFileNames(),
-		CaptureSuggestions: test.harnessOptions.CaptureSuggestions,
+		CaptureSuggestions: test.harnessOptions.CaptureSuggestions, FixtureFiles: fixtureFiles, FixtureLinks: fixtureLinks,
 	}
 }
 
@@ -206,7 +226,7 @@ func TestOfficialInventoryProbe(t *testing.T) {
 				// Build the exact compilerTest to reuse official option parsing, defaults, and file units.
 				compilerTest := newCompilerTest(t, base, test.filename, &payload, config)
 				probe.OptionsCanonical = canonicalOptions(compilerTest.options)
-				probe.RunnerInput = effectiveRunnerInput(compilerTest)
+				probe.RunnerInput = effectiveRunnerInput(compilerTest, &payload)
 				probe.SkipStatic, probe.SkipStaticCode = staticSkip(compilerTest.options)
 				probe.DiagnosticCount = len(compilerTest.result.Diagnostics)
 				record.Configurations = append(record.Configurations, probe)

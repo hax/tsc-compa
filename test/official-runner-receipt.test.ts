@@ -28,3 +28,16 @@ test("a root/cwd disagreement or an unsupported official environment cannot beco
     { ...receipt, compilerOptions: { runExternalCode: true } },
   ]) expect(applyOfficialRunnerReceipt(input, mismatch).status).toBe("uncovered");
 });
+
+test("official unit and symlink receipts are independently reconciled before execution", () => {
+  const file = { "/.src/a.ts": "a".repeat(64) };
+  const links = { "/.src/alias.ts": "/.src/a.ts" };
+  const official = { ...receipt, fixtureFiles: file, fixtureLinks: links };
+  expect(applyOfficialRunnerReceipt(input, official, { fixtureFiles: file, fixtureLinks: links }).status).toBe("ok");
+  expect(applyOfficialRunnerReceipt(input, official, { fixtureFiles: { "/.src/a.ts": "b".repeat(64) }, fixtureLinks: links })).toMatchObject({
+    status: "uncovered", reason: expect.stringContaining("文件路径或内容"),
+  });
+  expect(applyOfficialRunnerReceipt(input, official, { fixtureFiles: file, fixtureLinks: { "/.src/alias.ts": "/.src/b.ts" } })).toMatchObject({
+    status: "uncovered", reason: expect.stringContaining("符号链接"),
+  });
+});

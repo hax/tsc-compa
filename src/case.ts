@@ -19,6 +19,7 @@ import type { OfficialCompilerCaseSource, OfficialCompilerRunnerPlan, OfficialEm
 import { decodeCaseText } from "./discover.ts";
 import { validateProjectInput, type ProjectFile, type ProjectInput } from "./project-input.ts";
 import { isValidCaseId } from "./discover.ts";
+import { sha256 } from "./provenance.ts";
 
 // 官方 TS7 Go runner 的 optionRegex 固定在行首并强制 `@name:`：
 //   `(?m)^\/{2}\s*@(\w+)\s*:\s*([^\r\n]*)`
@@ -657,6 +658,16 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   const otherFiles = embedded !== null ? normalizedUnits.map((unit) => unit.path) :
     compileLast ? normalizedUnits.slice(0, -1).map((unit) => unit.path) : normalizedUnits.filter((unit) => !isDirectInput(unit.path)).map((unit) => unit.path);
 
+  // Save evidence of the original fixture before support libraries and path
+  // rewriting are applied. The pinned runner supplies its own independent copy.
+  const fixtureFiles: Record<string, string> = {};
+  const fixtureLinks: Record<string, string> = {};
+  for (const file of projectFiles) {
+    const key = `/${file.path}`;
+    if (file.kind === "symlink") fixtureLinks[key] = posix.join(posix.dirname(key), file.target);
+    else fixtureFiles[key] = sha256(file.text);
+  }
+
   // 官方 includeLibDir 只看 CompileFilesEx 的 inputFiles（这里的 rootFiles）。
   // 从 otherFiles 引用 /.lib 时官方不会挂载测试库，不能替它补文件。此处只
   // 处理 rootFiles 内可核实的 triple-slash 引用替换。
@@ -707,6 +718,8 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     rootFiles,
     otherFiles,
     embeddedConfig,
+    fixtureFiles,
+    fixtureLinks,
     testLib: libMounted ? {
       officialRoot: OFFICIAL_TEST_LIB_ROOT,
       projectRoot: PROJECT_TEST_LIB_ROOT,

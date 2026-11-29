@@ -81,7 +81,7 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
         return { status: "uncovered", reason: result.details.length > 0 ? result.details.join("；") : result.reason };
       }
       if (entry.configuration.runnerInput !== undefined) {
-        const applied = applyOfficialRunnerReceipt(result.project, entry.configuration.runnerInput);
+        const applied = applyOfficialRunnerReceipt(result.project, entry.configuration.runnerInput, result.runner);
         if (applied.status === "ok") project = applied.input;
         return applied;
       }
