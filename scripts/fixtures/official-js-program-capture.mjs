@@ -270,7 +270,7 @@ if (loadError === null) {
         })),
         harnessSettings: { ...(harnessSettings ?? {}) },
         // The harness keys the VFS with `!useCaseSensitiveFileNames` from the
-        // *options*; absent means the VFS stays case-insensitive. Read the host
+        // *options*; absent leaves the harness default in place. Read the host
         // policy from `result.options`, or fall back to the VFS itself.
         caseSensitive: typeof result.options?.useCaseSensitiveFileNames === "boolean"
           ? result.options.useCaseSensitiveFileNames
@@ -309,7 +309,15 @@ if (loadError === null) {
     if (currentCase !== null) {
       const suiteTitle = currentCase.chain[currentCase.chain.length - 1] ?? "";
       if (baselineResults.has(suiteTitle)) throw new Error(`suite ${suiteTitle} compared its baseline more than once`);
+      // CompilerTest.verifyDiagnostics prepends the exact original config
+      // document; compileFiles receives its parsed options, not that document.
+      const config = compileCalls.get(suiteTitle)?.effectiveConfigFile;
+      const unit = inputFiles[0];
+      const configDocument = config && typeof unit?.content === "string" &&
+        /(^|[\\/])(?:tsconfig|jsconfig)\.json$/i.test(unit.unitName) && sha256(unit.content) === config.sha256
+        ? { unitName: String(unit.unitName), text: unit.content } : undefined;
       baselineResults.set(suiteTitle, {
+        configDocument,
         configuredName: String(configuredName),
         diagnostics: diagnostics.map((diagnostic) => ({
           code: Number(diagnostic.code),
