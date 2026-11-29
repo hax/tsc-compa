@@ -27,7 +27,7 @@ import { gzipSync } from "node:zlib";
 import { writeMergedOfficialCoverage, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
-import { verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
+import { OFFICIAL_TRANSPILE_REFERENCE, verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 
 const HASH = /^[a-f0-9]{64}$/;
 const ARTIFACT = /^[a-z0-9][a-z0-9._-]{0,127}$/;
@@ -307,6 +307,7 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
     referenceChecks: null, selfCalibration: null, candidate: null, fixture: null,
     rows: records.sort((a, b) => a.id.localeCompare(b.id)),
     transpileSourceSha256,
+    release: version === "7.1.0-beta" ? OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].release : null,
     referenceSourceSha256: transpileSourceSha256,
   };
 }
@@ -744,7 +745,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     fixture: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
       delivered: number; scope: string } | null;
     rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
-    transpileSourceSha256?: string | null; referenceSourceSha256?: string | null };
+    transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null };
   const candidates: Candidate[] = [];
   const gaps = validateGaps(options.gaps);
   const generatedAt = options.generatedAt === undefined ? new Date().toISOString() : timestamp(options.generatedAt, "generatedAt");

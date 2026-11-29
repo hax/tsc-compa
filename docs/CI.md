@@ -27,7 +27,7 @@ Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-
 
 从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program、真实 CLI 和缓存参考校验器。TranspileRunner 子任务只校验 0788bb0 锁定的既有官方记录，不构建 Go；CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
 
-旧版 JS 工件中的 `transpile-inventory.json` 会作为 `transpile-reference` 快照发布（5.9.3／6.0.3 各 37 条官方输出基线），只核对官方输出，不执行候选。TS 7.1 的 `official-ts71-transpile` 只作为同一可信运行的独立可选输入；若该运行没有可核实的工件，发布链记录 `index.gaps` 并在页面“本次缺失的可选输入”中明示，保留已有快照，不按 0 条计，也不导入 PR 或临时 artifact。TS7 快照还要求固定 `TranspileBaselineRunner` source SHA 和完整 41-ID 分母；旧 artifact 缺字段时不能被当作已证明身份。页面结果不构成候选转译或诊断兼容率。
+旧版 JS 工件中的 `transpile-inventory.json` 会作为 `transpile-reference` 快照发布（5.9.3／6.0.3 各 37 条官方输出基线），只核对官方输出，不执行候选。TS 7.1 的 `official-ts71-transpile` 由同一可信运行调用缓存参考校验器产生；Pages 快照写入 0788bb0 锁定的仓库内压缩证据、原 Actions run／artifact、ZIP SHA-256 和完整 41-ID 分母，不重新构建 Go。若该运行没有可核实的工件，发布链记录 `index.gaps` 并在页面“本次缺失的可选输入”中明示，保留已有快照，不按 0 条计，也不导入 PR 或临时 artifact。页面结果不构成候选转译或诊断兼容率。
 
 生产成功后，`Publish official coverage evidence` 核对运行来源，将逐案证据保存到公开报告数据分支，再重新部署 Pages。若存储或部署失败，可从默认分支手动运行发布任务并传入原生产 run ID，不用重跑评测。若生产任务本身失败，从默认分支发起新的收集任务；发布不接受同一 run 的重跑工件。页面单列不同官方类别、未覆盖阶段和逐案下载；外部候选评测仍走独立入口。
 

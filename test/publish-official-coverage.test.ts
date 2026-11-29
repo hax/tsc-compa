@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -517,3 +518,23 @@ test("rejects a JS TranspileRunner snapshot without its required runner hash", (
   expect(() => stagePublicOfficialCoverage(join(root, "data"), join(root, "site")))
     .toThrow("official-runner snapshots require the built runner SHA-256");
 }));
+
+test("replays the cached TS7 worker output through publisher and Pages with release provenance", () => withRoot((root) => {
+  const worker = join(root, "artifacts", "transpile-inventory.json");
+  const replay = spawnSync(process.execPath, ["scripts/reuse-official-ts71-reference.ts", "transpile", worker], {
+    cwd: join(import.meta.dir, ".."), encoding: "utf8", timeout: 20_000,
+  });
+  expect(replay.stderr).toBe("");
+  expect(replay.status).toBe(0);
+  const workerInventory = JSON.parse(readFileSync(worker, "utf8"));
+  expect(workerInventory).toMatchObject({ coverage: { official: 41, compared: 0 }, configuredTests: 28 });
+  const built = buildOfficialCoverage({ transpile: [{ version: "7.1.0-beta", inventory: worker }] });
+  expect(built.index.snapshots[0]).toMatchObject({ id: "transpile-7.1.0-beta",
+    release: { runId: 46288892782, artifactId: 15321232046 } });
+  writeOfficialCoverage(join(root, "data", "official-coverage"), built);
+  expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site"))).toEqual({ snapshots: 1, records: 41 });
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("原 Actions run 46288892782");
+  expect(html).toContain("b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f");
+  expect(html).not.toContain("诊断命中：");
+}), 30_000);

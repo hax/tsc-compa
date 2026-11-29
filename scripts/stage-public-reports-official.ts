@@ -27,7 +27,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
+import { OFFICIAL_TRANSPILE_REFERENCE, verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 
 export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
 export const OFFICIAL_COVERAGE_FORMAT = "jsonl+gzip" as const;
@@ -98,6 +98,15 @@ export interface OfficialReferenceOutcomeCounts {
   notRun: number;
 }
 
+export interface OfficialReleaseArtifact {
+  sourceBlob: string;
+  sourceSha256: string;
+  runId: number;
+  artifactId: number;
+  artifactMember: string;
+  artifactZipSha256: string;
+}
+
 export interface OfficialReferenceChecks {
   executed: number;
   passed: number;
@@ -150,6 +159,8 @@ export interface OfficialCoverageSnapshot {
   referenceOutcomes: OfficialReferenceOutcomeCounts | null;
   /** TS7's pinned TranspileBaselineRunner source hash; JS uses the built runner hash in source. */
   transpileSourceSha256: string | null;
+  /** Cached release evidence that backs TS7; JS transpile evidence instead binds a sibling runner. */
+  release: OfficialReleaseArtifact | null;
   candidate: OfficialCandidateIdentity | null;
   referenceChecks: OfficialReferenceChecks | null;
   selfCalibration: OfficialSelfCalibration | null;
@@ -255,6 +266,30 @@ function parseTranspileSourceSha(value: unknown, kind: OfficialCoverageKind, ver
   }
   if (version !== "7.1.0-beta") fail("JS transpile-reference binds the built runner in source.runnerSha256, not transpileSourceSha256");
   return sourceSha256;
+}
+
+function parseRelease(value: unknown, kind: OfficialCoverageKind, version: OfficialCoverageVersion): OfficialReleaseArtifact | null {
+  if (value === null || value === undefined) {
+    if (kind === "transpile-reference" && version === "7.1.0-beta") fail("TS7 transpile-reference requires cached release artifact provenance");
+    return null;
+  }
+  if (kind !== "transpile-reference" || version !== "7.1.0-beta") fail("release provenance is only valid on the cached TS7 transpile reference");
+  const release = object(value, "release");
+  if (!exactKeys(release, "sourceBlob sourceSha256 runId artifactId artifactMember artifactZipSha256")) {
+    fail("release has unexpected or missing fields");
+  }
+  const sourceBlob = text(release.sourceBlob, "release.sourceBlob");
+  const artifactMember = text(release.artifactMember, "release.artifactMember");
+  if (!/^config\/evidence\/ts71\/[a-z0-9._-]+\.json\.gz$/.test(sourceBlob)) fail("release.sourceBlob is not the in-repo cached evidence path");
+  if (artifactMember !== "transpile-inventory.json") fail("release.artifactMember is not the TS7 transpile inventory");
+  return {
+    sourceBlob,
+    sourceSha256: hash(release.sourceSha256, "release.sourceSha256")!,
+    runId: positiveInteger(release.runId, "release.runId"),
+    artifactId: positiveInteger(release.artifactId, "release.artifactId"),
+    artifactMember,
+    artifactZipSha256: hash(release.artifactZipSha256, "release.artifactZipSha256")!,
+  };
 }
 
 function parseReferenceOutcomes(value: unknown, kind: OfficialCoverageKind): OfficialReferenceOutcomeCounts | null {
@@ -455,7 +490,7 @@ function parseFixture(value: unknown, kind: OfficialCoverageKind): OfficialFixtu
 
 function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot {
   const snapshot = object(value, `snapshots[${index}]`);
-  const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}${Object.hasOwn(snapshot, "referenceOutcomes") ? " referenceOutcomes" : ""}${Object.hasOwn(snapshot, "transpileSourceSha256") ? " transpileSourceSha256" : ""}`;
+  const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}${Object.hasOwn(snapshot, "referenceOutcomes") ? " referenceOutcomes" : ""}${Object.hasOwn(snapshot, "transpileSourceSha256") ? " transpileSourceSha256" : ""}${Object.hasOwn(snapshot, "release") ? " release" : ""}`;
   if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}`)) {
     fail(`snapshots[${index}] has unexpected or missing fields`);
   }
@@ -483,6 +518,7 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
     counts: parseCounts(snapshot.counts, kind),
     referenceOutcomes: parseReferenceOutcomes(snapshot.referenceOutcomes, kind),
     transpileSourceSha256: parseTranspileSourceSha(snapshot.transpileSourceSha256, kind, version),
+    release: parseRelease(snapshot.release, kind, version),
     referenceChecks: parseReferenceChecks(snapshot.referenceChecks, kind),
     selfCalibration: parseSelfCalibration(snapshot.selfCalibration, kind),
     evidence: parseEvidence(snapshot.evidence, id),
@@ -707,6 +743,16 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
     }
     if (snapshot.transpileSourceSha256 !== null && snapshot.source.commit !== "3e9236361fa97a9e6c685f4833ac457ae2d8c50a") {
       fail(`${snapshot.id} carries a TranspileBaselineRunner hash outside the TS7 corpus`);
+    }
+    if (snapshot.version === "7.1.0-beta") {
+      const expected = OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].release;
+      if (snapshot.release === null || snapshot.release.sourceSha256 !== expected.sourceSha256 ||
+          snapshot.release.runId !== expected.runId || snapshot.release.artifactId !== expected.artifactId ||
+          snapshot.release.artifactMember !== expected.artifactMember || snapshot.release.artifactZipSha256 !== expected.artifactZipSha256) {
+        fail(`${snapshot.id} cached release provenance is not the pinned 0788bb0 reference artifact`);
+      }
+    } else if (snapshot.release !== null) {
+      fail(`${snapshot.id} JS transpile-reference must not carry release provenance`);
     }
     if (snapshot.counts.enumeratedInstances !== rows.length ||
         snapshot.counts.comparedInstances !== 0 || snapshot.counts.uncoveredInstances !== rows.length) {
@@ -940,6 +986,7 @@ function snapshotCountsHtml(snapshot: OfficialCoverageSnapshot): string {
 <li>官方配置记录：${numericCount(snapshot, "enumeratedInstances")} 条${sourceCount}；实际候选已比较 ${numericCount(snapshot, "comparedInstances")} 条。</li>
 <li>官方输出基线：通过 ${outcomes.passed}，失败 ${outcomes.failed}，未完成核对 ${outcomes.notRun}。</li>
 ${snapshot.transpileSourceSha256 === null ? "" : `<li>官方 TranspileBaselineRunner 源文件 SHA-256：<code>${escapeHtml(snapshot.transpileSourceSha256)}</code></li>`}
+${snapshot.release === null ? "" : `<li>缓存参考来源：仓库内 <code>${escapeHtml(snapshot.release.sourceBlob)}</code>，原 Actions run ${snapshot.release.runId}／artifact ${snapshot.release.artifactId}；ZIP SHA-256 <code>${escapeHtml(snapshot.release.artifactZipSha256)}</code>。这只是同一可信运行对既有官方记录的校验，不重新构建 Go。</li>`}
 <li>未执行候选的输入阶段缺口：${numericCount(snapshot, "uncoveredInstances")} 条。未比较不等于通过。</li>
 <li><strong>外部候选比较：无。</strong> 不能把这里的输出基线结果当作诊断兼容率、候选通过率或排名。</li>
 </ul>`;

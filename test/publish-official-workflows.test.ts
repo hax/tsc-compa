@@ -92,5 +92,7 @@ test("the publisher marks absent TS7 transpile input as a gap instead of zero ro
   expect(workflow).toContain('test -f "artifacts/js-$version/transpile-inventory.json"');
   expect(workflow).toContain('args+=(--transpile=7.1.0-beta artifacts/transpile/transpile-inventory.json)');
   expect(workflow).toContain('args+=(--gap=7.1.0-beta official-ts71-transpile "可选官方转译工件未随本次可信运行提供；保留已有快照，不按 0 条计")');
+  expect(workflow).toContain("cached-evidence verifier");
+  expect(workflow).toContain("absence is an explicit publication gap");
   expect(workflow).not.toContain("official-js-transpile");
 });

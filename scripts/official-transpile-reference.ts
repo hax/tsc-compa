@@ -10,16 +10,26 @@ export const OFFICIAL_TRANSPILE_REFERENCE = {
     instances: 37,
     sources: 22,
     idsSha256: "8c30e665d4ae509a966f33e9e144b78c08711502f4007c6de2fade411e281229",
+    release: null,
   },
   "6.0.3": {
     instances: 37,
     sources: 22,
     idsSha256: "8c30e665d4ae509a966f33e9e144b78c08711502f4007c6de2fade411e281229",
+    release: null,
   },
   "7.1.0-beta": {
     instances: 41,
     sources: 25,
     idsSha256: "74f93a794798efc258c8a42bfd23cf6bea61fcad316d4fcbdc28617708127ff7",
+    release: Object.freeze({
+      sourceBlob: "config/evidence/ts71/transpile.json.gz",
+      sourceSha256: "84381544f1ba7532f3f20ff7167beccd3eea3828824cf8fe04015ce00d9a3d8e",
+      runId: 46288892782,
+      artifactId: 15321232046,
+      artifactMember: "transpile-inventory.json",
+      artifactZipSha256: "b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f",
+    }),
   },
 } as const;
 

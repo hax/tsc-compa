@@ -15,6 +15,8 @@
 # - `official-project-summary` must contain `summary.json`.
 # - `official-real-cli-ts71` must contain `report/metrics.json` and
 #   `report/details.json`.
+# - `official-ts71-transpile` is the cached-evidence verifier's
+#   `transpile-inventory.json`; absence is an explicit publication gap.
 # If a producer changes those names or JSON shapes, update this workflow and
 # scripts/publish-official-coverage.ts together.
 name: Publish official coverage evidence

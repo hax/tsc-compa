@@ -414,6 +414,29 @@ function transpileSnapshot(rows: Row[], overrides: Record<string, unknown> = {})
   };
 }
 
+const ts7Release = {
+  sourceBlob: "config/evidence/ts71/transpile.json.gz",
+  sourceSha256: "84381544f1ba7532f3f20ff7167beccd3eea3828824cf8fe04015ce00d9a3d8e",
+  runId: 46288892782,
+  artifactId: 15321232046,
+  artifactMember: "transpile-inventory.json",
+  artifactZipSha256: "b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f",
+};
+
+function ts7TranspileSnapshot(rows: Row[], overrides: Record<string, unknown> = {}) {
+  return {
+    ...snapshot("transpile-7.1.0-beta", "transpile-reference", "7.1.0-beta", {
+      enumeratedInstances: rows.length, comparedInstances: 0, uncoveredInstances: rows.length,
+    }, { categories: [{ name: "transpile", instances: rows.length }],
+      referenceOutcomes: { passed: rows.length, failed: 0, notRun: 0 } }),
+    source: { repository: "microsoft/TypeScript", commit: pin["7.1.0-beta"].commit, tag: null,
+      runnerSha256: null, workflow: "official-ts71-transpile" },
+    transpileSourceSha256: "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2",
+    release: ts7Release,
+    ...overrides,
+  };
+}
+
 test("transpile reference keeps every row unexecuted and never renders a candidate compatibility rate", () => withData((root) => {
   const rows = transpileRows();
   writeSnapshot(root, transpileSnapshot(rows), rows);
@@ -485,5 +508,26 @@ test("rejects a self-consistent truncated official denominator with pinned total
     writeSnapshot(root, snapshot, substituted);
     expect(ids).toHaveLength(37);
     expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("transpile reference IDs are not the pinned official ID set");
+  });
+}));
+
+test("TS7 cached release evidence must carry the exact 0788bb0 artifact provenance", () => withData((root) => {
+  const rows = OFFICIAL_TRANSPILE_IDS["7.1.0-beta"].map((id) => transpileRow(id));
+  withData((root) => {
+    const value = ts7TranspileSnapshot(rows);
+    delete (value as Record<string, unknown>).release;
+    writeSnapshot(root, value, rows);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("requires cached release artifact provenance");
+  });
+  withData((root) => {
+    writeSnapshot(root, ts7TranspileSnapshot(rows, { release: { ...ts7Release, artifactZipSha256: "f".repeat(64) } }), rows);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("not the pinned 0788bb0 reference artifact");
+  });
+  withData((root) => {
+    writeSnapshot(root, ts7TranspileSnapshot(rows), rows);
+    stagePublicOfficialCoverage(root, join(root, "site"));
+    const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+    expect(html).toContain("原 Actions run 46288892782");
+    expect(html).toContain("不重新构建 Go");
   });
 }));
