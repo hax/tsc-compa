@@ -5,19 +5,15 @@
 # claim of complete official-suite coverage: transpile, tsbuild, projects, CLI,
 # fourslash, LSP, and category/version combinations remain outside this run.
 #
-# PRs run only the small project-input calibration. A maintainer can add the
-# `official-project-ci` label to run the full pipeline from the PR head workflow.
-# This is a plain pull_request workflow (not pull_request_target) and keeps a
-# read-only token. This workflow does not publish Pages.
+# Start full coverage by explicit dispatch or from the default-branch collector.
+# A PR label never enables the expensive matrix on future updates.
 name: official-project-coverage
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       shards:
-        description: "Number of official-project shards (1-64)"
+        description: "Number of official-project shards (1-8)"
         type: number
         default: 8
       adapter:
@@ -37,8 +33,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: official-project-coverage-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: official-project-coverage-${{ github.ref }}-${{ inputs.adapter }}
+  cancel-in-progress: false
 
 env:
   TYPESCRIPT_REPOSITORY: microsoft/TypeScript
@@ -47,93 +43,27 @@ env:
   BUN_VERSION: "1.4.5"
 
 jobs:
-  # Cheap PR default: five checked-in project-input probes, independent of the
-  # official inventory. Its artifact name intentionally does not match the
-  # aggregate's official-project-[0-9]* shard pattern.
-  pr-calibration:
-    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'official-project-ci')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - name: Install deps
-        run: bun install --frozen-lockfile
-      - name: Run project-input calibration
-        env:
-          ADAPTER: "tsc-cli:node_modules/typescript-7-1/bin/tsc"
-        run: >-
-          bun scripts/project-compatibility.ts
-          test/fixtures/project-compatibility/calibration.json
-          "$ADAPTER"
-          .cache/project-calibration
-      - name: Assert calibration was actually compared
-        run: |
-          set -euo pipefail
-          metrics=.cache/project-calibration/metrics.json
-          if ! jq -e '
-                .meta.selectedCases == 5 and
-                .meta.coverage.records == 5 and
-                .meta.coverage.compared == 5 and
-                .comparison.compatibility.pass == 5 and
-                .comparison.compatibility.fail == 0 and
-                .comparison.compatibility.unknown == 0
-              ' "$metrics" >/dev/null; then
-            echo 'Calibration gate failed: expected 5 compared probes and 5 compatibility passes.' >&2
-            jq . "$metrics" >&2 || true
-            exit 1
-          fi
-          echo 'Calibration gate passed: 5/5 compared, 5/5 compatibility pass.'
-      - name: Step summary
-        if: always()
-        run: |
-          {
-            echo '## official-project PR calibration'
-            echo
-            echo 'Small project-input calibration only; no official inventory was enumerated or run.'
-            echo 'Add the `official-project-ci` label to run the compiler/conformance inventory.'
-            echo
-            if [ -f .cache/project-calibration/metrics.json ]; then
-              echo '```json'
-              jq '{adapter: .meta.adapter, selectedCases: .meta.selectedCases,
-                   coverage: .meta.coverage,
-                   comparison: {compatibility: .comparison.compatibility, strict: .comparison.strict}}' \
-                .cache/project-calibration/metrics.json
-              echo '```'
-            else
-              echo 'No calibration metrics were produced.'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload calibration evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: project-calibration-pr
-          path: |
-            .cache/project-calibration/metrics.json
-            .cache/project-calibration/details.json
-            .cache/project-calibration/report.md
-            .cache/project-calibration/report.html
-          if-no-files-found: warn
-          retention-days: 7
   # Full mode: enumerate once from the exact pinned runner, then share the
   # inventory with every shard and the aggregate job.
   inventory:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       contains(github.event.pull_request.labels.*.name, 'official-project-ci'))
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
+      - name: Plan shards
+        id: plan
+        env:
+          REQUESTED_SHARDS: ${{ inputs.shards || '8' }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$REQUESTED_SHARDS" =~ ^[1-8]$ ]]; then
+            echo "shards must be an integer from 1 through 8, got: $REQUESTED_SHARDS" >&2
+            exit 1
+          fi
+          echo "shards=$REQUESTED_SHARDS" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -cn --argjson n "$REQUESTED_SHARDS" '[range(1; $n + 1) | {index: ., timeout: ((80 / $n) | floor)}]')" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -163,18 +93,6 @@ jobs:
           }
       - name: Generate official inventory
         run: bun scripts/official-inventory.ts generate reference/corpus inventory/official-inventory.json
-      - name: Plan shards
-        id: plan
-        env:
-          REQUESTED_SHARDS: ${{ inputs.shards || '8' }}
-        run: |
-          set -euo pipefail
-          if ! [[ "$REQUESTED_SHARDS" =~ ^[1-9][0-9]*$ ]] || [ "$REQUESTED_SHARDS" -lt 1 ] || [ "$REQUESTED_SHARDS" -gt 64 ]; then
-            echo "shards must be an integer from 1 through 64, got: $REQUESTED_SHARDS" >&2
-            exit 1
-          fi
-          echo "shards=$REQUESTED_SHARDS" >> "$GITHUB_OUTPUT"
-          echo "matrix=$(jq -cn --argjson n "$REQUESTED_SHARDS" '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
       - name: Step summary
         env:
           SHARDS: ${{ steps.plan.outputs.shards }}
@@ -202,13 +120,14 @@ jobs:
     needs: inventory
     if: needs.inventory.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    # Fewer shards have more cases per job. Keep total shard timeout <= 80 minutes.
+    timeout-minutes: ${{ matrix.shard.timeout }}
     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.inventory.outputs.matrix) }}
-    name: official-project / shard ${{ matrix.shard }}/${{ needs.inventory.outputs.shards }}
+    name: official-project / shard ${{ matrix.shard.index }}/${{ needs.inventory.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -240,13 +159,13 @@ jobs:
       - name: Run official project shard
         env:
           ADAPTER: ${{ inputs.adapter || 'ts7-api' }}
-          SHARD: ${{ matrix.shard }}
+          SHARD: ${{ matrix.shard.index }}
           SHARDS: ${{ needs.inventory.outputs.shards }}
         run: bun scripts/official-project-suite.ts inventory/official-inventory.json reference/corpus "$ADAPTER" out "$SHARD/$SHARDS"
       - name: Step summary
         if: always()
         env:
-          SHARD: ${{ matrix.shard }}
+          SHARD: ${{ matrix.shard.index }}
           SHARDS: ${{ needs.inventory.outputs.shards }}
         run: |
           {
@@ -266,7 +185,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: official-project-${{ matrix.shard }}
+          name: official-project-${{ matrix.shard.index }}
           path: out/
           if-no-files-found: warn
           overwrite: true
@@ -278,7 +197,7 @@ jobs:
     needs: [inventory, evaluate]
     if: always() && needs.inventory.result == 'success' && needs.evaluate.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:

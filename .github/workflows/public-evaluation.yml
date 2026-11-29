@@ -1,13 +1,6 @@
 name: public-evaluation
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/public-evaluation.yml
-      - config/implementations.json
-      - scripts/public-evaluation*.ts
-      - scripts/persist-public-evaluation.sh
-      - test/public-evaluation*.test.ts
   workflow_dispatch:
     inputs:
       candidate:
