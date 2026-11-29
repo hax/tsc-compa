@@ -2,6 +2,7 @@ export const pins: Readonly<Record<'5.9.3' | '6.0.3', readonly [commit: string, 
 export const testsMount: '/.src/tests';
 export function bytesOf(bytes: Buffer): { base64: string; sha256: string };
 export function expectedIds(root: string, count: number): Set<string>;
+export function builtTreeHash(root: string): string;
 export function assertCleanWorkingTree(root: string): void;
 export function projectLocation(root: string, projectRoot: string): { hostRoot: string; cwd: string };
 export function projectTree(root: string, hostRoot: string, cwd: string): Array<{

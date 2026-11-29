@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertCleanWorkingTree, bytesOf, expectedIds, pins, projectLocation, projectTree, registration, testsMount, verifyCapture } from '../scripts/official-js-project-capture-schema.mjs';
+import { assertCleanWorkingTree, builtTreeHash, bytesOf, expectedIds, pins, projectLocation, projectTree, registration, testsMount, verifyCapture } from '../scripts/official-js-project-capture-schema.mjs';
 
 const withScratch = (run: (root: string) => void) => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'project-capture-test-')));
@@ -74,15 +74,33 @@ test('pinned input and reference trees must be clean, so a modified checkout can
   withScratch(root => {
     mkdirSync(join(root, 'tests/cases'), { recursive: true });
     writeFileSync(join(root, 'tests/cases/a.ts'), 'export {};\n');
-    execFileSync('git', ['-C', root, 'init', '-q']);
+    execFileSync('git', ['-C', root, 'init', '-q', '--template=']);
     execFileSync('git', ['-C', root, 'add', 'tests']);
-    execFileSync('git', ['-C', root, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture']);
+    execFileSync('git', ['-C', root, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture']);
     expect(() => assertCleanWorkingTree(root)).not.toThrow();
     writeFileSync(join(root, 'tests/cases/a.ts'), 'export const changed = 1;\n');
     expect(() => assertCleanWorkingTree(root)).toThrow('modified or untracked');
     writeFileSync(join(root, 'tests/cases/a.ts'), 'export {};\n');
     writeFileSync(join(root, 'tests/cases/extra.ts'), 'export {};\n');
     expect(() => assertCleanWorkingTree(root)).toThrow('extra.ts');
+    rmSync(join(root, 'tests/cases/extra.ts'));
+    mkdirSync(join(root, '.git/info'), { recursive: true });
+    writeFileSync(join(root, '.git/info/exclude'), '/tests/cases/hidden.ts\n/built/\n');
+    writeFileSync(join(root, 'tests/cases/hidden.ts'), 'export {};\n');
+    expect(() => assertCleanWorkingTree(root)).toThrow('hidden.ts');
+    rmSync(join(root, 'tests/cases/hidden.ts'));
+    mkdirSync(join(root, 'built/local'), { recursive: true });
+    writeFileSync(join(root, 'built/local/run.js'), '');
+    writeFileSync(join(root, 'built/local/lib.es5.d.ts'), '');
+    expect(() => assertCleanWorkingTree(root)).not.toThrow();
+    const bundled = builtTreeHash(root);
+    writeFileSync(join(root, 'built/local/lib.es5.d.ts'), 'declare const changed: 1;');
+    expect(builtTreeHash(root)).not.toBe(bundled);
+    writeFileSync(join(root, 'built/local/lib.es5.d.ts'), '');
+    writeFileSync(join(root, 'built/local/extra.d.ts'), '');
+    expect(builtTreeHash(root)).not.toBe(bundled);
+    execFileSync('git', ['-C', root, 'update-index', '--assume-unchanged', 'tests/cases/a.ts']);
+    expect(() => assertCleanWorkingTree(root)).toThrow('nonstandard index entry');
   });
 }, 20_000);
 

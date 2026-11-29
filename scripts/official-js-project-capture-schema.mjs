@@ -8,6 +8,10 @@ export const pins = {
   '5.9.3': ['c63de15a992d37f0d6cec03ac7631872838602cb', '92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca', 317],
   '6.0.3': ['050880ce59e30b356b686bd3144efe24f875ebc8', '5f599342d964cb22e339f12f0d5f6310f7eb819646d44ab9ddbeeadb6aa890a1', 316],
 };
+const builtTreePins = {
+  '5.9.3': '9b7caf430061f98662d06d5c96bf03c01e78ccef9792d8c4f3e283e9a848ddf5',
+  '6.0.3': 'e8e59314247cf9ff19ad64cfb82a2b6d64b0ac15774b77e001710328336685f2',
+};
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const bytesOf = bytes => ({ base64: bytes.toString('base64'), sha256: hash(bytes) });
 export const same = isDeepStrictEqual;
@@ -42,9 +46,36 @@ export function caseBytes(root, source) {
  * against itself while still carrying the pinned commit and bundle hash.
  */
 export function assertCleanWorkingTree(root) {
-  const dirty = execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=all', '--',
-    'tests', 'built', 'package.json'], { encoding: 'utf8' });
-  check(dirty.trim().length === 0, `Pinned runner checkout has modified or untracked input/reference files: ${dirty.split('\n').slice(0, 10).join('; ')}`);
+  const git = (...args) => execFileSync('git', ['--no-optional-locks', '-C', root, ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const scope = ['tests', 'built', 'package.json'];
+  const dirty = git('status', '--porcelain', '--untracked-files=all', '--', ...scope) +
+    git('ls-files', '--others', '--ignored', '--exclude-standard', '--', 'tests', 'package.json');
+  check(!dirty.trim(), `Pinned runner checkout has modified or untracked input/reference files: ${dirty.trim().split('\n').slice(0, 10).join('; ')}`);
+  const hidden = git('ls-files', '-v', '-z', '--', ...scope).split('\0').find(row => row && !row.startsWith('H '));
+  check(!hidden, `Pinned runner checkout has a nonstandard index entry: ${hidden}`);
+}
+// Git deliberately ignores built/local, which the runner mounts as /.ts.
+// Pin that tree separately so modified or injected ignored libraries cannot
+// produce a self-consistent replay under an unchanged run.js hash.
+export function builtTreeHash(root) {
+  const base = join(root, 'built/local');
+  check(lstatSync(join(root, 'built')).isDirectory() && same(readdirSync(join(root, 'built')), ['local']),
+    'Expected built to contain only the pinned local tree');
+  const digest = createHash('sha256');
+  function visit(relative) {
+    const path = join(base, relative);
+    const entry = lstatSync(path);
+    if (entry.isDirectory()) {
+      digest.update(JSON.stringify(['directory', relative]) + '\n');
+      for (const child of readdirSync(path).sort()) visit(posix.join(relative, child));
+    } else {
+      check(entry.isFile(), `Unsupported bundled runner path: ${path}`);
+      digest.update(JSON.stringify(['file', relative, hash(readFileSync(path))]) + '\n');
+    }
+  }
+  check(lstatSync(base).isDirectory(), 'Expected a real built/local directory');
+  visit('');
+  return digest.digest('hex');
 }
 export function authorityOf(root, version) {
   const pin = pins[version];
@@ -54,6 +85,7 @@ export function authorityOf(root, version) {
   const runnerSha256 = hash(readFileSync(join(root, 'built/local/run.js')));
   check(packageVersion === version && commit === pin[0] && runnerSha256 === pin[1], 'Unexpected runner commit, package version or bundle hash');
   assertCleanWorkingTree(root);
+  check(builtTreeHash(root) === builtTreePins[version], 'Unexpected built/local tree hash');
   return { root, packageVersion, commit, runnerSha256 };
 }
 export function expectedIds(root, count) {
