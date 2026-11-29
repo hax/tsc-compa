@@ -9,6 +9,7 @@ import { decodeCaseText } from "../src/discover.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCompilerProgramInput } from "../src/official-runner-boundary.ts";
+import { applyOfficialRunnerReceipt } from "../src/official-runner-receipt.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
@@ -52,7 +53,7 @@ export function officialTestLibDirOf(checkout: string): { path: string } | { rea
   };
 }
 
-export function officialProjectCase(checkout: string, entry: OfficialInventoryEntry): PlannedProjectCase {
+export function officialProjectCase(checkout: string, entry: OfficialInventoryEntry, options: { requireRunnerInput?: boolean } = {}): PlannedProjectCase {
   let project: import("../src/project-input.ts").ProjectInput | undefined;
   return { id: entry.id,
     restore() {
@@ -72,6 +73,12 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
         }
         return { status: "uncovered", reason: result.details.length > 0 ? result.details.join("；") : result.reason };
       }
+      if (entry.configuration.runnerInput !== undefined) {
+        const applied = applyOfficialRunnerReceipt(result.project, entry.configuration.runnerInput);
+        if (applied.status === "ok") project = applied.input;
+        return applied;
+      }
+      if (options.requireRunnerInput === true) return { status: "uncovered", reason: "官方清单没有记录本案的实际 Program 输入" };
       const direct = officialCompilerProgramInput(result.project, entry.configuration.settings);
       if (direct.status !== "ok" || direct.input === null) {
         return { status: "uncovered", reason: direct.reason ?? "官方 Program 输入无法构造" };
@@ -95,7 +102,8 @@ async function main(args: string[]) {
   if (shard !== undefined && !match) throw new Error(`Invalid shard: ${shard}`);
   const index = Number(match?.[1] ?? "1"), total = Number(match?.[2] ?? "1");
   if (index > total || total > all.length || total > 64) throw new Error(`Invalid shard: ${shard}`);
-  const cases = all.filter((_, i) => i % total === index - 1).map((entry) => officialProjectCase(resolve(checkout), entry));
+  const cases = all.filter((_, i) => i % total === index - 1)
+    .map((entry) => officialProjectCase(resolve(checkout), entry, { requireRunnerInput: true }));
   const adapter = await createAdapter(adapterName);
   const reference = { path: `official-runner:${inventory.authority.runnerCommit}`, version: inventory.authority.typescriptVersion, sha256: sha256(raw) };
   const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);

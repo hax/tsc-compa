@@ -132,3 +132,21 @@ test("allowNonTsExtensions is restored through Program options, never CLI", asyn
     rmSync(checkout, { recursive: true, force: true });
   }
 });
+
+test("official inventory execution needs an actual runner input receipt and preserves its options", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-official-receipt-"));
+  try {
+    const source = "compiler/ordinary.ts";
+    const file = join(checkout, "tsc/testdata/tests/cases", source);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, ordinarySource);
+    const inventoryEntry = entry(source, { target: "es2015" }, ordinarySource);
+    expect(await officialProjectCase(checkout, inventoryEntry, { requireRunnerInput: true }).restore()).toMatchObject({
+      status: "uncovered", reason: expect.stringContaining("实际 Program 输入"),
+    });
+    const configuration = { ...inventoryEntry.configuration!, runnerInput: { cwd: "/.src", baseDirectory: "/.src", rootFiles: ["/.src/a.ts"],
+      compilerOptions: { target: 2, strict: false, newLine: 1, noErrorTruncation: true, skipDefaultLibCheck: true }, caseSensitive: true, captureSuggestions: false } };
+    const restored = await officialProjectCase(checkout, { ...inventoryEntry, configuration }, { requireRunnerInput: true }).restore();
+    expect(restored).toMatchObject({ status: "ok", input: { program: { compilerOptions: configuration.runnerInput.compilerOptions } } });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});
