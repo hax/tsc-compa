@@ -55,7 +55,7 @@ export interface ProgramCompileCall {
   programRootFiles: string[] | null;
   programSourceNames: string[] | null;
   fullTitle: string;
-  baseline: { configuredName: string; diagnostics: OfficialJsProgramDiagnostic[] } | null;
+  baseline: { configuredName: string; diagnostics: OfficialJsProgramDiagnostic[]; configDocument?: { unitName: string; text: string } } | null;
   baselinePassed: boolean;
   baselineFailure: string | null;
 }
@@ -206,6 +206,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
     effectiveOptions: record.effectiveOptions ?? {},
     rawConfigFile: record.rawConfigFile ?? null,
     effectiveConfigFile: record.effectiveConfigFile ?? null,
+    ...(record.baseline.configDocument === undefined ? {} : { configDocument: record.baseline.configDocument }),
     ...(record.caseSensitive === undefined ? {} : { caseSensitive: record.caseSensitive }),
     reference: {
       path: reference.path,

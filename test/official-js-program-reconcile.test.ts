@@ -95,9 +95,11 @@ test("reconciliation never counts a missing observation or an incomplete ordered
 
 test("reconciliation binds the independently parsed config by canonical name and content identity", () => {
   const base = record();
-  const config = { fileName: "/.src/tsconfig.json", sha256: sha256('{"files":["A.ts"]}'), length: 18 };
+  const configText = '// preserve original JSONC\n{"files":["A.ts"],}\n';
+  const config = { fileName: "/.src/tsconfig.json", sha256: sha256(configText), length: configText.length };
+  const configDocument = { unitName: "tsconfig.json", text: configText };
   const input = {
-    ...base, options: { ...base.options, configFile: config },
+    ...base, options: { ...base.options, configFile: config, configDocument },
     configNormalized: true, programRoots: ["/.src/A.ts"], rootTransform: [{ path: "/.src/A.ts", kind: "config-absolute" }],
   };
   const withConfig = { ...inventory, entries: inventory.entries.map((entry) => {
@@ -110,6 +112,16 @@ test("reconciliation binds the independently parsed config by canonical name and
   const reconcile = (row: unknown) => reconcileOfficialJsProgram(withConfig, [row], [{ id: b, reason: "not captured" }], []);
   expect(reconcile(input)).toMatchObject({ inputCaptures: 1, issues: [] });
   expect(reconcile({ ...input, options: { ...input.options, configFile: { ...config, fileName: "/other/tsconfig.json" } } })).toMatchObject({
-    inputCaptures: 0, inputGaps: 2, issues: [expect.stringContaining("config identity does not match")],
+    inputCaptures: 0, inputGaps: 2, issues: [expect.stringContaining("path does not match")],
   });
+  const withDocument = (doc: typeof configDocument) => ({ ...input, options: { ...input.options, configDocument: doc } });
+  expect(reconcile(withDocument({ ...configDocument, text: configText.replace("A.ts", "B.ts") }))).toMatchObject({
+    inputCaptures: 0, issues: [expect.stringContaining("bytes do not match")],
+  });
+  expect(reconcile(withDocument({ ...configDocument, unitName: "./tsconfig.json" }))).toMatchObject({
+    inputCaptures: 0, issues: [expect.stringContaining("spelling does not match")],
+  });
+  // Existing identity-only captures remain valid evidence for actual Program
+  // writes; they simply cannot provide source text for candidate config parsing.
+  expect(reconcile({ ...input, options: { ...input.options, configDocument: undefined } })).toMatchObject({ inputCaptures: 1, issues: [] });
 });

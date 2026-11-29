@@ -90,6 +90,12 @@ export interface OfficialJsProgramLink {
   source: "runner-symlink" | "document-symlink";
 }
 
+/** Original config document from the official diagnostic-baseline units, not a Program write. */
+export interface OfficialJsConfigDocument {
+  unitName: string;
+  text: string;
+}
+
 export interface OfficialJsProgramOptions {
   /** Official test-case settings applied after fixed harness defaults. */
   harness: Readonly<Record<string, string>>;
@@ -104,6 +110,7 @@ export interface OfficialJsProgramOptions {
    * The AST itself is not JSON, so its source text hash and length stand in.
    */
   configFile: { fileName: string; sha256: string; length: number } | null;
+  configDocument?: OfficialJsConfigDocument;
   /** Effective options reported by the Program (`program.getCompilerOptions()`). */
   effective: Readonly<Record<string, unknown>>;
   /** SHA-256 over a canonical serialization of `effective`. */
@@ -231,6 +238,7 @@ export interface RawOfficialJsProgramInput {
   rawConfigFile?: { fileName: string; sha256: string; length: number } | null;
   effectiveOptions: Record<string, unknown>;
   effectiveConfigFile?: { fileName: string; sha256: string; length: number } | null;
+  configDocument?: OfficialJsConfigDocument;
   reference: { path: string | null; sha256: string | null; baselineText: string | null; passed: boolean; failure: string | null };
   officialDiagnostics: readonly OfficialJsProgramDiagnostic[];
 }
@@ -461,6 +469,20 @@ export function verifyRootPlan(plan: OfficialJsRootPlan, programRoots: readonly 
  * they name one VFS file, and this comparison must not collapse them.
  */
 
+function verifyConfigDocument(value: unknown, config: OfficialJsProgramOptions["configFile"],
+  key: (name: string) => string): OfficialJsConfigDocument | undefined {
+  if (value === undefined) return undefined;
+  if (config === null) return fail("configDocument without a parsed config identity");
+  const record = object(value, "options.configDocument");
+  const unitName = text(record.unitName, "options.configDocument.unitName");
+  const source = text(record.text, "options.configDocument.text");
+  if (!/(^|\/)tsconfig\.json$/i.test(unitName.replaceAll("\\", "/")) || key(unitName) !== key(config.fileName)) {
+    return fail("configDocument path does not match the parsed config");
+  }
+  if (source.length !== config.length || sha256(source) !== config.sha256) return fail("configDocument bytes do not match the parsed config");
+  return { unitName, text: source };
+}
+
 /** Build a validated record from a runner capture. Nothing is inferred. */
 export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): OfficialJsProgramInput {
   const corpus = raw.corpus === "5.9.3" || raw.corpus === "6.0.3" ? raw.corpus : fail(`unknown corpus ${raw.corpus}`);
@@ -563,6 +585,8 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     fail(`rootTransform does not match the official root plan: expected ${JSON.stringify(plan.steps)}`);
   }
   const effective = { ...raw.effectiveOptions };
+  const configFile = raw.effectiveConfigFile ?? null;
+  const configDocument = verifyConfigDocument(raw.configDocument, configFile, vfsKey);
   return {
     schema: OFFICIAL_JS_PROGRAM_SCHEMA,
     version: OFFICIAL_JS_PROGRAM_VERSION,
@@ -589,7 +613,8 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     options: {
       harness: stringMap(raw.harnessSettings, "harnessSettings"),
       raw: raw.rawCompilerOptions === null ? null : { ...raw.rawCompilerOptions },
-      configFile: raw.effectiveConfigFile ?? null,
+      configFile,
+      ...(configDocument === undefined ? {} : { configDocument }),
       effective,
       effectiveSha256: programOptionsSha256(effective),
     },
@@ -837,6 +862,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
       length: count(identity.length, "options.configFile.length"),
     };
   }
+  const configDocument = verifyConfigDocument(options.configDocument, configFile, vfsKey);
   if (programOptionsSha256(effective) !== hash(options.effectiveSha256, "options.effectiveSha256")) {
     fail("effective option hash does not match the recorded options");
   }
@@ -919,7 +945,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     tree,
     links,
     hostMounts,
-    options: { harness, raw: rawOptions, configFile, effective, effectiveSha256: options.effectiveSha256 as string },
+    options: { harness, raw: rawOptions, configFile, ...(configDocument === undefined ? {} : { configDocument }), effective, effectiveSha256: options.effectiveSha256 as string },
     reference: {
       path: referencePath,
       sha256: referenceSha,

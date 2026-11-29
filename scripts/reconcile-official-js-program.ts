@@ -31,7 +31,11 @@ function verifyDocumentsAgainstExecution(record: OfficialJsProgramInput, executi
     const candidates = expected.flatMap(({ name, sha256 }, index) =>
       /(?:^|\/)tsconfig\.json$/i.test(name.replaceAll("\\", "/")) && key(name) === configPath && sha256 === config.sha256 ? [index] : []);
     if (candidates.length !== 1) throw new Error("Capture config identity does not match one document in the independently executed reference");
-    expected = expected.filter((_, index) => index !== candidates[0]);
+    const configIndex = candidates[0]!;
+    if (record.options.configDocument !== undefined && expected[configIndex]!.name !== record.options.configDocument.unitName) {
+      throw new Error("Capture config document spelling does not match the independently executed reference");
+    }
+    expected = expected.filter((_, index) => index !== configIndex);
   }
   if (expected.length !== record.documents.length || expected.some(({ name, sha256 }, index) => {
     const document = record.documents[index];
