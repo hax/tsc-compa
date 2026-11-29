@@ -36,9 +36,7 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence): Planne
   return inventory.records.map((record) => {
     const capture = captures.get(record.id);
     return { id: record.id,
-      restore: () => record.occurrences !== 1
-        ? { status: "uncovered", reason: `${record.occurrences} 次官方调用共用现有报告 ID；尚未拆分为独立用例` }
-        : capture === undefined
+      restore: () => capture === undefined
         ? { status: "uncovered", reason: record.reason ?? "官方运行器未记录可核实的调用前文件树和结果" }
         : restoreCapture(capture),
       reference: () => capture?.diagnostics === 0 && capture.status === 0 && capture.output === ""
@@ -55,12 +53,12 @@ async function main(args: string[]): Promise<void> {
   const inventory = verifyCliInventory(JSON.parse(raw));
   if (inventory.records.length === 0) throw new Error("官方 CLI 清单为空");
   const cases = plannedOfficialCliCases(inventory);
-  const occurrences = inventory.records.reduce((total, record) => total + record.occurrences, 0);
+  const baselineCount = new Set(inventory.records.map((record) => record.baselineId)).size;
   const adapter = await createAdapter(adapterName);
   const reference = { path: `official-tsctests:${inventory.runnerCommit}`, version: OFFICIAL_TS_VERSION, sha256: sha256(raw) };
   try {
     const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
-    const meta: RunMeta = { suite: `官方 TS7 真实 CLI（观察到 ${occurrences} 次调用，${cases.length} 个报告 ID）`, corpus: `microsoft/TypeScript@${inventory.runnerCommit}`,
+    const meta: RunMeta = { suite: `官方 TS7 真实 CLI（${cases.length} 次独立调用，${baselineCount} 个结果文件 ID）`, corpus: `microsoft/TypeScript@${inventory.runnerCommit}`,
       adapter: adapter.name, mode: "official", verdictEligible: adapter.checkProject !== undefined,
       tscVersion: OFFICIAL_TS_VERSION, tscBin: reference.path, generatedAt: new Date().toISOString(), selectedCases: cases.length,
       manifest: { path: resolve(path), sha256: sha256(raw), selectedIdsSha256: sha256(JSON.stringify(cases.map(({ id }) => id))), parsedInputsSha256: sha256(raw) },

@@ -249,7 +249,7 @@ jobs:
           {
             echo '## Official TS7 real CLI (partial scope)'
             echo
-            jq -r '.records | "\(map(.occurrences) | add) invocations observed; \(length) distinct report IDs."' official-cli/inventory.json
+            jq -r '.records | "\(length) distinct invocations; \(map(.baselineId) | unique | length) baseline IDs."' official-cli/inventory.json
             jq '{coverage: .meta.coverage, compatibility: .comparison.compatibility}' official-cli/report/metrics.json
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload real CLI inventory and per-case report

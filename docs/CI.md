@@ -29,7 +29,8 @@ bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibra
 [`official-cli-inventory.ts`](../scripts/official-cli-inventory.ts) 是独立的真实命令行清单工具：
 它在同一固定版本的官方运行器中记录 check、build、watch 调用，不从文件名推断调用。清单中的
 `one-shot-check-candidate` 仅表示调用可继续尝试还原，**不表示已执行或已比较**。`real-cli` 任务独立保存一份清单和报告；
-对能核实输入和零诊断结果的单次调用，按原参数运行。build、watch 和共用报告 ID 的多次调用仍单列为未覆盖。
+对能核实输入和零诊断结果的单次调用，按原参数运行。同一结果文件对应多个调用时，按官方子测试名分别记账；
+build 和 watch 等无法还原的调用逐条保留原因。
 
 评测检出必须包含 `tsc/testdata/tests/lib`。固定官方运行器在直接入口文件内容出现 `/.lib/` 时，
 会把该目录整体挂到虚拟根 `/.lib`；项目输入不能表达绝对虚拟根，因此测试器只把可核实的
