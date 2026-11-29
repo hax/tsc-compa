@@ -594,13 +594,22 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   const pathCounts = new Map<string, number>();
   for (const unit of normalizedUnits) pathCounts.set(unit.path, (pathCounts.get(unit.path) ?? 0) + 1);
   for (const [path, count] of pathCounts) {
-    if (count > 1) unsupported.push(`重基后虚拟文件路径重复：${path}`);
+    if (count > 1 && source.runnerProvidesProgramOptions !== true) unsupported.push(`重基后虚拟文件路径重复：${path}`);
   }
 
   const projectFiles: ProjectFile[] = [];
   const projectPathSet = new Set<string>();
   const addProjectFile = (file: ProjectFile, what: string): void => {
     if (projectPathSet.has(file.path)) {
+      // The official runner assigns into its virtual file map in declaration
+      // order. Only use its last-wins representation when the receipts will
+      // independently verify the final content and link identity.
+      const previous = projectFiles.findIndex((entry) => entry.path === file.path);
+      if (source.runnerProvidesProgramOptions === true && previous >= 0 && projectFiles[previous]?.kind !== "symlink" &&
+          file.kind !== "symlink" && what.startsWith("@filename ")) {
+        projectFiles[previous] = file;
+        return;
+      }
       unsupported.push(`${what}与用例文件路径重名：${file.path}`);
       return;
     }

@@ -346,3 +346,14 @@ test("official library receipts have deterministic file order across independent
     expect(result.project.files.map(({ path }) => path)).toEqual([".src/ordered-lib.ts", ".lib/aaa.d.ts", ".lib/react16.d.ts"]);
   } finally { rmSync(libDir, { recursive: true, force: true }); }
 });
+
+test("with an official receipt, repeated file declarations follow the runner's last-write VFS", () => {
+  const text = "// @filename: a.ts\nexport const a = 1;\n// @filename: a.ts\nexport const a = 2;";
+  const unverified = restoreOfficialCompilerCase({ sourceId: "compiler/repeated.ts", text });
+  expect(unverified.status).toBe("unsupported");
+  const result = restoreOfficialCompilerCase({ sourceId: "compiler/repeated.ts", text, runnerProvidesProgramOptions: true });
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.project.files).toEqual([{ kind: "file", path: ".src/a.ts", text: "export const a = 2;" }]);
+  expect(result.runner.rootFiles).toEqual([".src/a.ts", ".src/a.ts"]);
+});
