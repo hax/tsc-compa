@@ -220,3 +220,24 @@ test("real fixed TS7 can reject a delivered root without the harness calling it 
     expect(verifyProgramDelivery(rejected, result.programEvidence)).toBeUndefined();
   } finally { await checker.close(); }
 });
+
+test("real TS7 preserves drive spelling and checks the actual sources on two virtual drives", async () => {
+  const project: ProjectInput = { ...input, files: [
+    { path: "A:/foo/bar.ts", text: "var x: number;" },
+    { path: "B:/foo/baz.ts", text: "var y: number;" },
+  ], invocation: { kind: "files", files: ["A:/foo/bar.ts", "B:/foo/baz.ts"], args: [] },
+  program: { ...input.program!, compilerOptions: { target: 2, outDir: "A:/" },
+    preCompilerOptions: { target: 2, outDir: "A:/", traceResolution: false } } };
+  const adapter = new Ts7ApiAdapter({ programRoot: "/" });
+  try {
+    const result = await adapter.checkProject("two-drive-fixture", project);
+    expect(result.status).toBe("ok");
+    expect(result.diagnostics.map(({ code }) => code)).toEqual([5009]);
+    expect(verifyProgramDelivery(project, result.programEvidence, true)).toBeUndefined();
+    for (const pass of [result.programEvidence!.delivery!.pre, result.programEvidence!.delivery!.post]) {
+      expect(pass.roots).toEqual(["A:/foo/bar.ts", "B:/foo/baz.ts"]);
+      expect(pass.observedRootHashes).toEqual({ "A:/foo/bar.ts": programSourceHash("var x: number;"),
+        "B:/foo/baz.ts": programSourceHash("var y: number;") });
+    }
+  } finally { await adapter.close(); }
+});

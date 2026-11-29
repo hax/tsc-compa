@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import type { ProjectInput } from "./project-input.ts";
+import { isVirtualDrivePath, type ProjectInput } from "./project-input.ts";
 import { sha256 } from "./provenance.ts";
 import type { CaseOutcome, ProgramPassReceipt } from "./types.ts";
 
@@ -14,21 +14,26 @@ export function programReceiptHash(value: unknown): string {
 const pathOptions = new Set(["outDir", "outFile", "rootDir", "declarationDir", "tsBuildInfoFile", "baseUrl"]);
 const pathLists = new Set(["rootDirs", "typeRoots"]);
 export function programWireOptions(options: Readonly<Record<string, unknown>>, cwd: string): Record<string, unknown> {
-  const rooted = (value: unknown) => typeof value === "string" && value !== "" ? posix.resolve(cwd, value) : value;
+  const rooted = (value: unknown) => typeof value === "string" && value !== "" && !isVirtualDrivePath(value)
+    ? posix.resolve(cwd, value) : value;
   return Object.fromEntries(Object.entries(options).map(([name, value]) => [name,
     pathOptions.has(name) ? rooted(value) : pathLists.has(name) && Array.isArray(value) ? value.map(rooted) : value]));
+}
+
+export function virtualProgramPath(path: string): string {
+  return isVirtualDrivePath(path) ? path : posix.resolve("/", path);
 }
 
 export function expectedProgramDelivery(input: ProjectInput) {
   if (input.invocation.kind !== "files" || !input.program) throw new Error("Missing Program input");
   const cwd = posix.resolve("/", input.cwd);
-  const files: Record<string, string> = Object.fromEntries(input.files.flatMap((file) => file.kind === "symlink" ? [] : [[posix.resolve("/", file.path), file.text]]));
+  const files: Record<string, string> = Object.fromEntries(input.files.flatMap((file) => file.kind === "symlink" ? [] : [[virtualProgramPath(file.path), file.text]]));
   const symlinks = Object.fromEntries(input.files.flatMap((file) => {
     if (file.kind !== "symlink") return [];
-    const path = posix.resolve("/", file.path);
+    const path = virtualProgramPath(file.path);
     return [[path, posix.resolve(posix.dirname(path), file.target)]];
   }));
-  const roots = input.invocation.files.map((file) => posix.resolve("/", file));
+  const roots = input.invocation.files.map(virtualProgramPath);
   return { cwd, files, symlinks, roots,
     preOptions: programWireOptions(input.program.preCompilerOptions, cwd), postOptions: programWireOptions(input.program.compilerOptions, cwd) };
 }
@@ -56,7 +61,7 @@ export function programOwnedSourceLookup(files: Readonly<Record<string, string>>
     .sort((a, b) => b.path.length - a.path.length);
   return (path) => {
     // In particular bundled:/// SDK identities are not case-owned POSIX paths.
-    if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return undefined;
+    if ((!path.startsWith("/") && !isVirtualDrivePath(path)) || path.startsWith("//") || path.includes("\\")) return undefined;
     let current = posix.normalize(path);
     for (let depth = 0; depth < 40; depth++) {
       const match = symlinks.find((link) => key(current) === key(link.path) || key(current).startsWith(`${key(link.path)}/`));

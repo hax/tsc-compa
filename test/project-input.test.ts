@@ -232,3 +232,17 @@ test("同一路径的文件与链接声明冲突", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("drive-rooted files are virtual Program inputs and never written into a host project", () => fixture((dir) => {
+  const input: ProjectInput = { cwd: ".", files: [{ path: "C:/x.ts", text: "export {};" }],
+    invocation: { kind: "files", files: ["C:/x.ts"], args: [] } };
+  expect(validateProjectInput(input).ok).toBe(false);
+  const program: NonNullable<ProjectInput["program"]> = { diagnosticPolicy: "official-program", programPasses: "independent-pre-post",
+    emitOn: "post-emit", compilerOptions: {}, preCompilerOptions: { traceResolution: false } };
+  expect(validateProjectInput({ ...input, program }).ok).toBe(true);
+  expect(() => materializeProjectInput(dir, { ...input, program })).toThrow("不能落盘");
+  expect(existsSync(join(dir, "C:"))).toBe(false);
+  for (const path of ["C:/../x.ts", "C:relative.ts", "C://x.ts", "C:/./x.ts"]) {
+    expect(validateProjectInput({ ...input, files: [{ path, text: "" }], program }).ok).toBe(false);
+  }
+}));

@@ -17,7 +17,7 @@ import { basename, dirname, join, posix } from "node:path";
 import type { CaseFile, CompilerOption, CompilerOptions, OptionValue } from "./types.ts";
 import type { OfficialCompilerCaseSource, OfficialCompilerRunnerPlan, OfficialEmbeddedConfig, OfficialOverlayOption, RestoreOfficialCompilerCaseResult } from "./case-model.ts";
 import { decodeCaseText } from "./discover.ts";
-import { validateProjectInput, type ProjectFile, type ProjectInput } from "./project-input.ts";
+import { isVirtualDrivePath, validateProjectInput, type ProjectFile, type ProjectInput } from "./project-input.ts";
 import { isValidCaseId } from "./discover.ts";
 import { sha256 } from "./provenance.ts";
 
@@ -318,15 +318,20 @@ function testLibFiles(libDir: string | undefined): Map<string, string> {
 }
 
 /** 把官方虚拟根路径重基到项目根，同时保留目标的确切相对语义。 */
-function rebaseOfficialPath(raw: string, what: string): { path: string; absolute: boolean; unsupported?: string } {
+function rebaseOfficialPath(raw: string, what: string, allowDrive = false): { path: string; absolute: boolean; unsupported?: string } {
   const value = raw.trim();
   if (value.length === 0) return { path: "", absolute: false, unsupported: `${what} 为空` };
+  // The official runner canonicalizes separators in virtual file names, not
+  // source text. The independent receipt must still match roots and file bytes.
+  const drivePath = value.replaceAll("\\", "/");
+  if (allowDrive && isVirtualDrivePath(drivePath) && !drivePath.endsWith("/")) return { path: drivePath, absolute: true };
   if (value.includes("\\") || /^[A-Za-z]:/.test(value)) {
     return { path: value, absolute: true, unsupported: `${what} 含 Windows 路径，当前无法安全重基` };
   }
   if (value.startsWith("/")) {
     const normalized = value.replace(/^\/+/, "");
     if (normalized.length === 0) return { path: "", absolute: true, unsupported: `${what} 指向虚拟根` };
+    if (isVirtualDrivePath(normalized)) return { path: normalized, absolute: true, unsupported: `${what} 是 POSIX 路径，不能作为独立盘符` };
     return { path: normalized, absolute: true };
   }
   const normalized = value.replace(/^\.\/+/, "");
@@ -583,12 +588,13 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     }
     return output + text.slice(from);
   };
+  const allowDrive = embedded === null && source.preserveVirtualRoot === true && source.runnerProvidesProgramOptions === true;
   const normalizedUnits: { original: string; path: string; text: string; symlinks: string[] }[] = [];
   for (const unit of allUnits) {
-    const rebased = rebaseOfficialPath(unit.path, `@filename ${unit.path}`);
+    const rebased = rebaseOfficialPath(unit.path, `@filename ${unit.path}`, allowDrive);
     if (rebased.unsupported !== undefined) unsupported.push(rebased.unsupported);
     // 绝对虚拟路径以官方 `/` 为根重基；相对路径以 official cwd（默认 .src）为根。
-    const path = unit.path.startsWith("/") ? rebased.path : rootedPath(rebased.path);
+    const path = rebased.absolute ? rebased.path : rootedPath(rebased.path);
     normalizedUnits.push({ original: unit.path, path, text: unit.text, symlinks: unit.symlinks });
   }
   const embeddedRebased = embedded === null ? null : rebaseOfficialPath(embedded.path, `@filename ${embedded.path}`);
@@ -629,6 +635,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   for (const unit of normalizedUnits) {
     addProjectFile({ path: unit.path, text: unit.text, kind: "file" }, `@filename ${unit.original}`);
     for (const rawLink of unit.symlinks) {
+      if (isVirtualDrivePath(unit.path)) { unsupported.push(`带盘符的虚拟符号链接尚不可交付：${rawLink} -> ${unit.path}`); continue; }
       const rebased = rebaseOfficialPath(rawLink, `@symlink ${rawLink}`);
       if (rebased.unsupported !== undefined) unsupported.push(rebased.unsupported);
       if (rebased.path.length === 0) {
@@ -676,7 +683,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   const fixtureFiles: Record<string, string> = {};
   const fixtureLinks: Record<string, string> = {};
   for (const file of projectFiles) {
-    const key = `/${file.path}`;
+    const key = isVirtualDrivePath(file.path) ? file.path : `/${file.path}`;
     if (file.kind === "symlink") fixtureLinks[key] = posix.join(posix.dirname(key), file.target);
     else fixtureFiles[key] = sha256(file.text);
   }
@@ -802,7 +809,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     }
   }
   const project: ProjectInput = { files: projectFiles, cwd, invocation };
-  const validation = validateProjectInput(project);
+  const validation = validateProjectInput(project, { stagedOfficialProgram: allowDrive });
   if (!validation.ok) {
     return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null, reason: "项目输入校验失败",
       details: validation.issues.map((issue) => `${issue.code}: ${issue.message}`) };

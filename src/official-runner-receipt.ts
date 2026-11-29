@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { OfficialRunnerInput } from "./official-inventory.ts";
 import type { OfficialCompilerRunnerPlan } from "./case-model.ts";
-import { validateProjectInput, type ProjectInput } from "./project-input.ts";
+import { isVirtualDrivePath, validateProjectInput, type ProjectInput } from "./project-input.ts";
 
 const pathOptions = new Set(["baseUrl", "declarationDir", "outDir", "outFile", "rootDir", "tsBuildInfoFile"]);
 const pathLists = new Set(["rootDirs", "typeRoots"]);
@@ -23,7 +23,7 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
   if (input.invocation.kind !== "files") return gap("官方 Program 需要原始项目配置及官方运行器条件；当前调用未还原");
   try {
     if (input.cwd !== rootRelative(receipt.cwd)) return gap("还原的工作目录与官方运行器不一致");
-    if (!isDeepStrictEqual(input.invocation.files, receipt.rootFiles.map(rootRelative))) return gap("还原的入口文件与官方运行器不一致");
+    if (!isDeepStrictEqual(input.invocation.files, receipt.rootFiles.map((path) => isVirtualDrivePath(path) ? path : rootRelative(path)))) return gap("还原的入口文件与官方运行器不一致");
     if (receipt.fixtureFiles !== undefined && !isDeepStrictEqual(fixture?.fixtureFiles, receipt.fixtureFiles)) {
       return gap("还原的原始文件路径或内容与官方运行器不一致");
     }
@@ -32,7 +32,7 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
     }
     const relocated = (path: unknown): string => {
       if (typeof path !== "string") throw new Error("官方路径选项不是字符串");
-      if (path === "") return path;
+      if (path === "" || isVirtualDrivePath(path)) return path;
       const relative = rootRelative(path);
       return posix.relative(input.cwd, relative) || ".";
     };

@@ -46,3 +46,13 @@ test("the official suggestion-collection condition is preserved independently of
     status: "ok", input: { program: { captureSuggestions: true, caseSensitive: false } },
   });
 });
+
+test("preserves distinct virtual drive roots, ordered files, and the output drive", () => {
+  const project: ProjectInput = { cwd: ".src", files: [{ path: "A:/foo/a.ts", text: "" }, { path: "a:/foo/b.ts", text: "" }],
+    invocation: { kind: "files", files: ["A:/foo/a.ts", "a:/foo/b.ts"], args: [] } };
+  const restored = applyOfficialRunnerReceipt(project, { ...receipt, rootFiles: ["A:/foo/a.ts", "a:/foo/b.ts"],
+    compilerOptions: { outDir: "A:/", typeRoots: ["a:/types", "/.src/types"] } });
+  expect(restored).toMatchObject({ status: "ok", input: { invocation: project.invocation,
+    program: { compilerOptions: { outDir: "A:/", typeRoots: ["a:/types", "types"] } } } });
+  expect(applyOfficialRunnerReceipt(project, { ...receipt, rootFiles: ["A:/foo/a.ts", "A:/foo/b.ts"] }).status).toBe("uncovered");
+});

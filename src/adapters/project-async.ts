@@ -18,9 +18,9 @@ import type {
   ApiFormatHost,
   ApiProgramLike,
 } from "./ts7-api.ts";
-import { validateProjectInput, type ProjectInput } from "../project-input.ts";
+import { isVirtualDrivePath, validateProjectInput, type ProjectInput } from "../project-input.ts";
 import { sha256 } from "../provenance.ts";
-import { programReceiptHash, programWireOptions, programOwnedSourceLookup } from "../program-receipt.ts";
+import { programReceiptHash, programWireOptions, programOwnedSourceLookup, virtualProgramPath } from "../program-receipt.ts";
 import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, ProgramPassReceipt, RelatedDiagnostic } from "../types.ts";
 
 export interface ProjectApiSnapshotLike {
@@ -243,7 +243,9 @@ function exactVirtualRoot(root: string): boolean {
 
 /** Resolve project paths while preserving the canonical `/` virtual root. */
 function anchoredPath(root: string, path: string): string {
-  return exactVirtualRoot(root) ? resolve("/", path) : rootedPath(root, path);
+  if (exactVirtualRoot(root)) return virtualProgramPath(path);
+  if (isVirtualDrivePath(path)) throw new Error("盘符路径需要完整的官方虚拟根");
+  return rootedPath(root, path);
 }
 
 /** Enumerate only actual SDK declaration files, not arbitrary host directories. */
@@ -270,6 +272,7 @@ export function diagnosticFileIdentity(root: string, file: string, knownLibrarie
     return knownLibraries.some((library) => basename(library) === name) ? `sdk-lib/${name}` : undefined;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(file) && !/^[a-z]:[\\/]/i.test(file)) return undefined;
+  if (isVirtualDrivePath(file)) return exactVirtualRoot(root) ? file : undefined;
   const absolute = resolve(file);
   if (exactVirtualRoot(root) && knownLibraries.some((library) => resolve(library) === absolute)) {
     return `sdk-lib/${basename(absolute)}`;
@@ -595,7 +598,7 @@ export async function executeOfficialProgramInput(
             if (aborted()) throw new Error("official Program 请求已取消");
             const owned = ownedSource(name);
             if (sdkFiles.has(sourceKey(name)) || owned === undefined) continue;
-            const path = resolve(name);
+            const path = isVirtualDrivePath(name) ? name : resolve(name);
             if (hashesByKey.has(sourceKey(path))) continue;
             const source = await program.getSourceFile(name);
             if (source === undefined) throw new Error(`official Program 没有返回已加载用例文件：${name}`);
