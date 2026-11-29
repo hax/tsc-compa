@@ -1,0 +1,45 @@
+{
+  "schema": "tsc-compa-official-cli-calibration",
+  "version": 1,
+  "authority": {
+    "runnerCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+    "test": "TestTscComposite",
+    "subScenario": "when setting composite false on command line",
+    "source": "tsc/internal/execute/tsctests/tsc_test.go",
+    "sourceLines": [442, 457],
+    "sourceKind": "case-fields",
+    "sourceSha256": "90c19a27f5bbb500bbaa86f8c09b880866ee124cad4a22c01be859e5963a4092",
+    "baseline": "tsc/testdata/baselines/reference/tsc/composite/when-setting-composite-false-on-command-line.js",
+    "baselineSha256": "30a8172d9330aa14036f7c27c6954c575230c021ba5818ad4e947ddac4cf9ba0",
+    "scope": "single-case calibration; not the official CLI suite inventory"
+  },
+  "project": {
+    "sourceRoot": "/home/src/workspaces/project",
+    "sourceRootRebasedTo": ".",
+    "cwd": ".",
+    "files": {
+      "src/main.ts": "export const x = 10;",
+      "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"es5\",\n    \"module\": \"commonjs\",\n    \"composite\": true,\n  },\n  \"include\": [\n    \"src/**/*.ts\",\n  ],\n}\n"
+    },
+    "invocation": {
+      "kind": "cli",
+      "args": ["--composite", "false"]
+    }
+  },
+  "reference": {
+    "observedAt": "Output::",
+    "sourceLine": 21,
+    "runnerCommand": "tsgo --composite false",
+    "baselineDiagnosticLine": "ansi-colored tsconfig.json:3:19 - error TS5108",
+    "diagnostics": [
+      {
+        "file": "tsconfig.json",
+        "line": 2,
+        "col": 14,
+        "code": 5108,
+        "severity": "error",
+        "message": "Option 'target=ES5' has been removed. Please remove it from your configuration."
+      }
+    ]
+  }
+}

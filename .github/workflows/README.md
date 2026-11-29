@@ -4,8 +4,11 @@
 
 | 工作流 | 什么时候用 |
 | --- | --- |
+| [`official-ts71-cli`](official-ts71-cli.yml) | 从固定 TS 7.1 beta 官方运行器逐条枚举真实 check、build、watch 调用；运行可核实的单次检查，逐案记录缺口。 |
 | [`official-project-coverage`](official-project-coverage.yml) | 从固定 TS 7.1 beta 官方运行器取得 Program 清单，分片按原输入检查 `compiler`／`conformance` 并核对逐案证据。 |
 | [`official-js-reference`](official-js-reference.yml) | 从固定 TS 5.9.3／6.0.3 官方运行器取得 `compiler`、`conformance` 和 ProjectRunner 清单，执行并核对官方诊断；不运行候选。 |
+| [`Collect official coverage evidence`](official-coverage-evidence.yml) | 默认分支手动收集同一次运行中的官方参考和校准工件。 |
+| [`Publish official coverage evidence`](publish-official-coverage.yml) | 核实生产来源后保存逐案覆盖证据并发布到 Pages。 |
 | [`smoke`](smoke.yml) | 推送和 PR 的单元测试与兼容性门禁；也可定时或手动运行。 |
 | [`candidate-adapter-smoke`](candidate-adapter-smoke.yml) | 检查[已登记候选](../../config/implementations.json)能否通过适配器完成 TS7 冒烟。诊断差异用于观察，不作为兼容性门禁。 |
 | [`TS version probes`](version-probes.yml) | 校准固定参考版本在 [TS6／TS7 探针](../../config/version-probes/README.md)上的诊断差异。 |

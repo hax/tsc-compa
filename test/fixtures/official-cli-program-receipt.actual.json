@@ -1,0 +1,238 @@
+{
+  "schema": "tsc-compa-official-cli-program-receipt",
+  "version": 1,
+  "runnerCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+  "sourceInventorySha256": "74b57017e8af086c4d89072b0dec9c7dbf1c2654298416c718932ec9645aea3b",
+  "records": [
+    {
+      "test": "TestForceConsistentCasingInFileNames",
+      "scenario": "forceConsistentCasingInFileNames",
+      "baseline": "tsc",
+      "id": "TestForceConsistentCasingInFileNames/tsc/two_files_exist_on_disk_that_differs_only_in_casing",
+      "baselineId": "tsc/two files exist on disk that differs only in casing",
+      "kind": "check",
+      "args": null,
+      "argsPresent": false,
+      "cwd": "",
+      "edits": 0,
+      "envKeys": [],
+      "outputIsTTY": false,
+      "ignoreCase": false,
+      "windowsStyleRoot": "",
+      "restoration": "one-shot-check-candidate"
+    },
+    {
+      "test": "TestTscCommandline",
+      "scenario": "commandLine",
+      "baseline": "tsc",
+      "id": "TestTscCommandline/tsc/global_diagnostics_produced_during_ordinary_semantic_checking",
+      "baselineId": "tsc/global diagnostics produced during ordinary semantic checking",
+      "kind": "check",
+      "args": [
+        "index.ts",
+        "--noEmit"
+      ],
+      "argsPresent": true,
+      "cwd": "",
+      "edits": 0,
+      "envKeys": [],
+      "outputIsTTY": false,
+      "ignoreCase": false,
+      "windowsStyleRoot": "",
+      "restoration": "one-shot-check-candidate"
+    },
+    {
+      "test": "TestTscIgnoreConfig",
+      "scenario": "ignoreConfig",
+      "baseline": "tsc",
+      "id": "TestTscIgnoreConfig/tsc/specifying_files",
+      "baselineId": "tsc/specifying files",
+      "kind": "check",
+      "args": [
+        "src/a.ts"
+      ],
+      "argsPresent": true,
+      "cwd": "",
+      "edits": 0,
+      "envKeys": [],
+      "outputIsTTY": false,
+      "ignoreCase": false,
+      "windowsStyleRoot": "",
+      "restoration": "one-shot-check-candidate"
+    },
+    {
+      "test": "TestTscIncremental",
+      "scenario": "incremental",
+      "baseline": "tsc",
+      "id": "TestTscIncremental/tsc/serializing_composite_project",
+      "baselineId": "tsc/serializing composite project",
+      "kind": "check",
+      "args": null,
+      "argsPresent": false,
+      "cwd": "",
+      "edits": 0,
+      "envKeys": [],
+      "outputIsTTY": false,
+      "ignoreCase": false,
+      "windowsStyleRoot": "",
+      "restoration": "one-shot-check-candidate"
+    }
+  ],
+  "captured": [
+    {
+      "test": "captured-official-cli",
+      "id": "TestForceConsistentCasingInFileNames/tsc/two_files_exist_on_disk_that_differs_only_in_casing",
+      "baselineId": "tsc/two files exist on disk that differs only in casing",
+      "files": [
+        {
+          "path": "/home/src/workspaces/project/D.ts",
+          "content": "export const x = 10;"
+        },
+        {
+          "path": "/home/src/workspaces/project/c.ts",
+          "content": "import {x} from \"./D\""
+        },
+        {
+          "path": "/home/src/workspaces/project/d.ts",
+          "content": "export const y = 20;"
+        },
+        {
+          "path": "/home/src/workspaces/project/tsconfig.json",
+          "content": "{\n    \"files\": [\"c.ts\", \"d.ts\"]\n}"
+        }
+      ],
+      "cwd": "/home/src/workspaces/project",
+      "args": null,
+      "output": "\u001b[96mc.ts\u001b[0m:\u001b[93m1\u001b[0m:\u001b[93m17\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS1261: \u001b[0mAlready included file name '/home/src/workspaces/project/D.ts' differs from file name '/home/src/workspaces/project/d.ts' only in casing.\n  The file is in the program because:\n    Imported via \"./D\" from file '/home/src/workspaces/project/c.ts'\n    Part of 'files' list in tsconfig.json\n\n\u001b[7m1\u001b[0m import {x} from \"./D\"\n\u001b[7m \u001b[0m \u001b[91m                ~~~~~\u001b[0m\n\n  \u001b[96mtsconfig.json\u001b[0m:\u001b[93m2\u001b[0m:\u001b[93m23\u001b[0m - File is matched by 'files' list specified here.\n    \u001b[7m2\u001b[0m     \"files\": [\"c.ts\", \"d.ts\"]\n    \u001b[7m \u001b[0m \u001b[96m                      ~~~~~~\u001b[0m\n\n\nFound 1 error in c.ts\u001b[90m:1\u001b[0m\n\n",
+      "status": 2,
+      "policy": "needs-project-root-rebase",
+      "reason": "official runner relies on its default cwd; project invocation needs an explicit rebased config path"
+    },
+    {
+      "test": "captured-official-cli",
+      "id": "TestTscCommandline/tsc/global_diagnostics_produced_during_ordinary_semantic_checking",
+      "baselineId": "tsc/global diagnostics produced during ordinary semantic checking",
+      "files": [
+        {
+          "path": "/home/src/workspaces/project/index.ts",
+          "content": "export function* values() { yield 1; }"
+        }
+      ],
+      "cwd": "/home/src/workspaces/project",
+      "args": [
+        "index.ts",
+        "--noEmit"
+      ],
+      "output": "\u001b[91merror\u001b[0m\u001b[90m TS2318: \u001b[0mCannot find global type 'IterableIterator'.\n\nFound 1 error.\n\n",
+      "status": 2,
+      "policy": "failed-promise-check",
+      "reason": "official run ended with status 2 or nonempty output; it is not a clean pass fixture"
+    },
+    {
+      "test": "captured-official-cli",
+      "id": "TestTscIgnoreConfig/tsc/specifying_files",
+      "baselineId": "tsc/specifying files",
+      "files": [
+        {
+          "path": "/home/src/workspaces/project/c.ts",
+          "content": "export const c = 10;"
+        },
+        {
+          "path": "/home/src/workspaces/project/src/a.ts",
+          "content": "export const a = 10;"
+        },
+        {
+          "path": "/home/src/workspaces/project/src/b.ts",
+          "content": "export const b = 10;"
+        },
+        {
+          "path": "/home/src/workspaces/project/tsconfig.json",
+          "content": "{\n    \"include\": [\"src\"],\n}"
+        }
+      ],
+      "cwd": "/home/src/workspaces/project",
+      "args": [
+        "src/a.ts"
+      ],
+      "output": "\u001b[91merror\u001b[0m\u001b[90m TS5112: \u001b[0mtsconfig.json is present but will not be loaded if files are specified on commandline. Use '--ignoreConfig' to skip this error.\n",
+      "status": 1,
+      "policy": "failed-promise-check",
+      "reason": "official run ended with status 1 or nonempty output; it is not a clean pass fixture"
+    },
+    {
+      "test": "captured-official-cli",
+      "id": "TestTscIncremental/tsc/serializing_composite_project",
+      "baselineId": "tsc/serializing composite project",
+      "files": [
+        {
+          "path": "/home/src/workspaces/project/index.tsx",
+          "content": "export const a = 1;"
+        },
+        {
+          "path": "/home/src/workspaces/project/other.ts",
+          "content": "export const b = 2;"
+        },
+        {
+          "path": "/home/src/workspaces/project/tsconfig.json",
+          "content": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"strict\": true,\n        \"module\": \"esnext\",\n    },\n}"
+        }
+      ],
+      "cwd": "/home/src/workspaces/project",
+      "args": null,
+      "output": "",
+      "status": 0,
+      "diagnostics": 0,
+      "policy": "needs-project-root-rebase",
+      "reason": "official runner relies on its default cwd; project invocation needs an explicit rebased config path"
+    }
+  ],
+  "programs": [
+    {
+      "id": "TestForceConsistentCasingInFileNames/tsc/two_files_exist_on_disk_that_differs_only_in_casing",
+      "pass": "non-incremental",
+      "sourceFileCount": 4,
+      "defaultLibs": [
+        {
+          "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
+          "sha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
+          "bytes": 651
+        }
+      ],
+      "testLibs": []
+    },
+    {
+      "id": "TestTscCommandline/tsc/global_diagnostics_produced_during_ordinary_semantic_checking",
+      "pass": "non-incremental",
+      "sourceFileCount": 2,
+      "defaultLibs": [
+        {
+          "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
+          "sha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
+          "bytes": 651
+        }
+      ],
+      "testLibs": []
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/specifying_files",
+      "pass": "not-created",
+      "sourceFileCount": 0,
+      "defaultLibs": [],
+      "testLibs": [],
+      "reason": "official runner returned before creating a Program"
+    },
+    {
+      "id": "TestTscIncremental/tsc/serializing_composite_project",
+      "pass": "incremental",
+      "sourceFileCount": 3,
+      "defaultLibs": [
+        {
+          "path": "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts",
+          "sha256": "7dee939514de4bde7a51760a39e2b3bfa068bfc4a2939e1dbad2bfdf2dc4662e",
+          "bytes": 651
+        }
+      ],
+      "testLibs": []
+    }
+  ]
+}

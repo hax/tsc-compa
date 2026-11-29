@@ -1,0 +1,25 @@
+# Collect all three independent producers under one trusted default-branch run.
+# The read-only caller never saves public reports or runs an arbitrary candidate.
+name: Collect official coverage evidence
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  official-js-reference:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/official-js-reference.yml
+
+  official-ts71-cli:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/official-ts71-cli.yml
+
+  official-ts71-program:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/official-project-coverage.yml
+    with:
+      adapter: ts7-api
+      shards: 8

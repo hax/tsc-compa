@@ -3,8 +3,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { publicCatalog, readIndex, reportHtml, verifyPublic, type Report } from "./public-evaluation.ts";
+import { stagePublicOfficialCoverage } from "./stage-public-reports-official.ts";
 
-export function stagePublicReports(data: string, output: string) {
+export function stagePublicReports(data: string, output: string, siteRoot?: string) {
   verifyPublic(data);
   const index = readIndex(data);
   const writeJson = (name: string, value: unknown) => writeFileSync(join(output, name), `${JSON.stringify(value, null, 2)}\n`);
@@ -19,10 +20,13 @@ export function stagePublicReports(data: string, output: string) {
     writeJson(`${id}.json`, report);
     writeFileSync(join(output, `${id}.html`), reportHtml(report, { showCoverage: true }));
   }
+  if (siteRoot !== undefined) return stagePublicOfficialCoverage(data, siteRoot);
 }
 
 if (import.meta.main) {
-  const [data, output] = process.argv.slice(2);
-  if (!data || !output || process.argv.length !== 4) throw new Error("Expected stage-public-reports <data-checkout> <output-reports>");
-  stagePublicReports(data, output);
+  const [data, output, siteRoot, ...extra] = process.argv.slice(2);
+  if (!data || !output || siteRoot === "" || extra.length !== 0) {
+    throw new Error("Expected stage-public-reports <data-checkout> <output-reports> [site-root]");
+  }
+  stagePublicReports(data, output, siteRoot);
 }

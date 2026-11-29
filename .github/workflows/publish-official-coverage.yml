@@ -1,0 +1,266 @@
+# Publish fixed-version TypeScript official coverage evidence to Pages.
+#
+# This is the default-branch-only bridge from `Collect official coverage evidence` to
+# the public report data branch. It runs after a successful `workflow_dispatch`
+# producer run on the default branch, downloads that run's artifacts by ID,
+# builds a compact validated snapshot, commits it to `public-report-data`, and
+# calls the reusable Pages deployment. A manually supplied producer run ID is
+# accepted only after re-checking its event and head branch.
+#
+# It never reads pull-request artifacts, never deploys site bytes from a PR,
+# never treats a workflow/artifact URL as a public result, and never runs a
+# candidate comparison. Producer contract notes:
+# - `official-js-inventory-<version>` must contain `executed-inventory.json`
+#   and may contain `projects-inventory.json` (optional reference-only check).
+# - `official-project-summary` must contain `summary.json`.
+# - `official-real-cli-ts71` must contain `report/metrics.json` and
+#   `report/details.json`.
+# If a producer changes those names or JSON shapes, update this workflow and
+# scripts/publish-official-coverage.ts together.
+name: Publish official coverage evidence
+
+on:
+  workflow_run:
+    workflows: ["Collect official coverage evidence"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      producer-run-id:
+        description: "Default-branch official-coverage-evidence run ID to publish"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  guard:
+    # Only a completed, successful default-branch producer dispatch can become
+    # public. PR calibration runs are explicitly rejected even when successful.
+    # Manual publish is restricted to the default branch and re-verifies the
+    # supplied run through the API before downloading anything. Artifacts are
+    # listed by run ID, not by attempt: only first attempts are eligible. Use
+    # a new collector dispatch instead of rerunning a failed collector.
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run-id: ${{ steps.run.outputs.run-id }}
+      run-attempt: ${{ steps.run.outputs.run-attempt }}
+      created-at: ${{ steps.run.outputs.created-at }}
+      head-sha: ${{ steps.run.outputs.head-sha }}
+    steps:
+      - name: Require the exact default-branch ref
+        shell: bash
+        env:
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          if ! [[ "$GITHUB_REF" == "$DEFAULT_REF" ]]; then
+            echo '::error::Official coverage publication requires the exact default-branch ref'
+            exit 1
+          fi
+      - name: Resolve and verify the producer run
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
+          MANUAL_RUN_ID: ${{ inputs.producer-run-id }}
+          PRODUCER_EVENT: ${{ github.event.workflow_run.event }}
+          PRODUCER_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          PRODUCER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          EVENT_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == workflow_run ]]; then
+            RUN_ID="$EVENT_RUN_ID"
+            if [[ "$PRODUCER_EVENT" != workflow_dispatch || "$PRODUCER_BRANCH" != "$DEFAULT_BRANCH" || "$PRODUCER_CONCLUSION" != success ]]; then
+              echo "::error::Refusing producer run $RUN_ID: expected a successful workflow_dispatch from $DEFAULT_BRANCH" >&2
+              exit 1
+            fi
+          else
+            RUN_ID="$MANUAL_RUN_ID"
+          fi
+          if [[ ! "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Producer run ID is not a positive integer" >&2
+            exit 1
+          fi
+          # Re-read the run itself, not the caller's claim. This also blocks a
+          # workflow_run event from an unexpected workflow file or branch.
+          run=$(gh api "repos/$REPOSITORY/actions/runs/$RUN_ID")
+          echo "$run" | jq -e --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY" --arg id "$RUN_ID" '
+            (.id | tostring) == $id and .event == "workflow_dispatch" and .head_branch == $branch and
+            .head_repository.full_name == $repo and .status == "completed" and .conclusion == "success" and
+            .path == ".github/workflows/official-coverage-evidence.yml" and
+            .run_attempt == 1 and
+            (.created_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
+            (.head_sha | test("^[a-f0-9]{40}$"))
+          ' >/dev/null || { echo "::error::Producer run $RUN_ID is not an eligible default-branch dispatch" >&2; exit 1; }
+          run_attempt=$(jq -r .run_attempt <<< "$run")
+          if [[ "$EVENT_NAME" == workflow_run && "$EVENT_ATTEMPT" != "$run_attempt" ]]; then
+            echo "::error::Producer was rerun after this publication event" >&2
+            exit 1
+          fi
+          echo "run-id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "run-attempt=$run_attempt" >> "$GITHUB_OUTPUT"
+          echo "created-at=$(jq -r .created_at <<< "$run")" >> "$GITHUB_OUTPUT"
+          echo "head-sha=$(jq -r .head_sha <<< "$run")" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Official coverage publication"
+            echo
+            echo "Source producer run: \`$RUN_ID\` (default branch, workflow_dispatch)."
+            echo "No PR artifact, candidate result, or workflow URL is used as a public result."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  snapshot:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: official-coverage-data-write
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check out the publication code at this trusted default-branch commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Download the verified fixed-version producer attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.guard.outputs.run-id }}
+          RUN_ATTEMPT: ${{ needs.guard.outputs.run-attempt }}
+          HEAD_SHA: ${{ needs.guard.outputs.head-sha }}
+        run: |
+          set -euo pipefail
+          check_attempt() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e \
+              --argjson attempt "$RUN_ATTEMPT" --arg sha "$HEAD_SHA" \
+              '.run_attempt == $attempt and .head_sha == $sha and .status == "completed" and .conclusion == "success"' >/dev/null
+          }
+          check_attempt
+          mkdir artifacts
+          for version in 5.9.3 6.0.3; do
+            gh run download "$RUN_ID" -n "official-js-inventory-$version" -D "artifacts/js-$version"
+          done
+          gh run download "$RUN_ID" -n official-project-summary -D artifacts/program
+          gh run download "$RUN_ID" -n official-real-cli-ts71 -D artifacts/cli
+          check_attempt
+          test -f artifacts/program/summary.json
+          test -f artifacts/cli/inventory.json
+          test -f artifacts/cli/report/metrics.json
+          test -f artifacts/cli/report/details.json
+          test -f artifacts/cli/fixture-libs/fixture-libs.json
+          for version in 5.9.3 6.0.3; do
+            test -f "artifacts/js-$version/executed-inventory.json"
+            test -f "artifacts/js-$version/projects-inventory.json"
+          done
+      - name: Build and validate independent incoming evidence
+        env:
+          CREATED_AT: ${{ needs.guard.outputs.created-at }}
+          RUN_ID: ${{ needs.guard.outputs.run-id }}
+          RUN_ATTEMPT: ${{ needs.guard.outputs.run-attempt }}
+          HEAD_SHA: ${{ needs.guard.outputs.head-sha }}
+        run: |
+          set -euo pipefail
+          bun scripts/publish-official-coverage.ts --out incoming/official-coverage --generated-at "$CREATED_AT" \
+            --producer-run-id="$RUN_ID" --producer-run-attempt="$RUN_ATTEMPT" \
+            --producer-created-at="$CREATED_AT" --producer-workflow=.github/workflows/official-coverage-evidence.yml \
+            --producer-head-sha="$HEAD_SHA" \
+            --js-inventory=5.9.3 artifacts/js-5.9.3 \
+            --js-inventory=6.0.3 artifacts/js-6.0.3 \
+            --js-projects=5.9.3 artifacts/js-5.9.3/projects-inventory.json \
+            --js-projects=6.0.3 artifacts/js-6.0.3/projects-inventory.json \
+            --program=7.1.0-beta artifacts/program/summary.json \
+            --cli-fixture=7.1.0-beta artifacts/cli/report artifacts/cli/fixture-libs/fixture-libs.json
+          bun scripts/stage-public-reports-official.ts incoming validation/site
+          test -f validation/site/official-coverage/index.html
+      - name: Commit the snapshot to public-report-data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.guard.outputs.run-id }}
+          RUN_ATTEMPT: ${{ needs.guard.outputs.run-attempt }}
+          HEAD_SHA: ${{ needs.guard.outputs.head-sha }}
+        run: |
+          set -euo pipefail
+          data="$RUNNER_TEMP/public-report-data"
+          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::${header#AUTHORIZATION: basic }"
+          check_attempt() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e \
+              --argjson attempt "$RUN_ATTEMPT" --arg sha "$HEAD_SHA" \
+              '.run_attempt == 1 and .run_attempt == $attempt and .head_sha == $sha and .status == "completed" and .conclusion == "success"' >/dev/null
+          }
+          remote_git() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="$header" git -C "$data" "$@"
+          }
+          for attempt in 1 2 3 4; do
+            check_attempt
+            rm -rf "$data"
+            git init -q -b public-report-data "$data"
+            git -C "$data" config user.name 'github-actions[bot]'
+            git -C "$data" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            tip=$(remote_git ls-remote --heads "$remote" refs/heads/public-report-data)
+            if [[ -n "$tip" ]]; then
+              remote_git fetch --quiet --no-tags --depth=1 "$remote" refs/heads/public-report-data
+              git -C "$data" reset --hard --quiet FETCH_HEAD
+            fi
+            # Reconcile against the exact fetched tip on *every* retry. Never
+            # push a snapshot merged before reading the current data branch.
+            merged=$(mktemp -d "$RUNNER_TEMP/official-coverage-merge.XXXXXX")
+            bun scripts/stage-public-reports-official.ts merge incoming "$data" "$merged"
+            rm -rf "$data/official-coverage"
+            mv "$merged" "$data/official-coverage"
+            git -C "$data" add -- official-coverage
+            check_attempt
+            if git -C "$data" diff --cached --quiet; then
+              echo "Official coverage snapshot is unchanged; publication can proceed."
+              exit 0
+            fi
+            git -C "$data" commit --quiet -m "Store official coverage snapshot from run $RUN_ID"
+            check_attempt
+            if remote_git push "$remote" "HEAD:refs/heads/public-report-data"; then
+              echo "Committed official coverage snapshot from producer run $RUN_ID."
+              exit 0
+            fi
+            if [[ "$attempt" -lt 4 ]]; then sleep "$((attempt * 2))"; fi
+          done
+          echo "::error::Could not persist official coverage after four attempts" >&2
+          exit 1
+      - name: Upload snapshot for audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-coverage-snapshot
+          path: incoming/official-coverage/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    needs: [guard, snapshot]
+    # The reusable workflow re-checks the default branch and reads only
+    # public-report-data. It also stages the same official-coverage validator.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-public-reports.yml

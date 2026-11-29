@@ -51,6 +51,8 @@ export interface CreateAdapterOptions {
    * historical cwd and case sensitivity.
    */
   officialProgram?: boolean;
+  /** Verified fixture delivery; the adapter must execute that exact binary. */
+  tscCliFixture?: import("./tsc-cli.ts").TscCliFixtureBinding;
 }
 
 export async function createAdapter(name: string, options: CreateAdapterOptions = {}): Promise<Adapter> {
@@ -65,7 +67,9 @@ export async function createAdapter(name: string, options: CreateAdapterOptions 
     // 适配器在临时目录里 spawn，带分隔符的相对路径必须先转绝对路径。
     const bin = raw.includes("/") ? resolve(raw) : raw;
     const extraArgs = (process.env.TSC_COMPA_ADAPTER_ARGS ?? "").split(/\s+/).filter((s) => s.length > 0);
-    return new TscCliAdapter({ name: embedded.length > 0 ? name : "tsc-cli", bin, extraArgs });
+    return new TscCliAdapter({ name: embedded.length > 0 ? name : "tsc-cli", bin,
+      ...(options.tscCliFixture === undefined ? {} : { fixture: options.tscCliFixture }),
+      extraArgs });
   }
   if (name === "ts7-api") return new Ts7ApiAdapter(options.officialProgram === true ? {
     // Synthetic Programs share the canonical virtual root, while one reusable
@@ -75,7 +79,7 @@ export async function createAdapter(name: string, options: CreateAdapterOptions 
     useCaseSensitiveFileNames: true,
     programTimeoutMs: 30_000,
   } : {});
-  if (name === "tsrs-async") return createTsrsAsyncAdapter();
+  if (name === "tsrs-async") return createTsrsAsyncAdapter(options.officialProgram === true ? { programRoot: "/", programTimeoutMs: 30_000 } : {});
   if (name === "bun-check" || name.startsWith("bun-check:")) {
     // 只用显式指定的固定版本：不把当前 runner 的 Bun 当成候选。
     const embedded = name.startsWith("bun-check:") ? name.slice("bun-check:".length) : "";
