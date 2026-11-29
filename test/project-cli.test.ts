@@ -352,3 +352,21 @@ test("unclassified summary-like text and lone Bun annotations stay diagnostic ga
   expect(bunProjectParse("/project", "/project", "a.ts(1,1): error TS2322: bad", annotation.replace("::bad", "::different"), 1))
     .toMatchObject({ status: "skip" });
 });
+
+
+test("CLI adapters refuse a direct Program request without materializing or spawning", async () => {
+  const req: ProjectInput = {
+    ...input([{ path: "a.ts", text: "export const value: string = null;" }], { kind: "files", files: ["a.ts"], args: [] }),
+    program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+      compilerOptions: { strict: false, target: 2 }, preCompilerOptions: { strict: false, target: 2, traceResolution: false } },
+  };
+  const bin = "/must-not-spawn-for-official-program";
+  for (const adapter of [new TscCliAdapter({ bin }), new BunCheckAdapter({ bin }),
+    new CheckerCliAdapter({ bin }), new CliAdapter({ name: "generic-json", bin })]) {
+    const result = await adapter.checkProject("program", req);
+    expect(result).toEqual({ id: "program", status: "skip", executed: false, diagnostics: [], skipReason: "CLI 无法执行官方 Program 调用" });
+  }
+  const unexpected = (): never => { throw new Error("Program input reached a CLI hook"); };
+  expect(runProjectCli("program", req, { prepare: unexpected, invocation: unexpected, parse: unexpected }))
+    .toMatchObject({ status: "skip", executed: false, skipReason: "CLI 无法执行官方 Program 调用" });
+});

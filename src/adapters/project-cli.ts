@@ -78,6 +78,10 @@ function partialResult(
  * is delegated to src/project-input.ts; this function owns lifecycle and evidence.
  */
 export function runProjectCli(id: string, input: ProjectInput, options: ProjectCliOptions): CaseOutcome {
+  // CLI flags cannot reproduce the official runner's two independent Programs.
+  if (input.program !== undefined) {
+    return { id, status: "skip", executed: false, diagnostics: [], skipReason: "CLI 无法执行官方 Program 调用" };
+  }
   const tmp = mkdtempSync(join(tmpdir(), "tsc-compa-project-"));
   try {
     let materialized: MaterializedProjectInput;

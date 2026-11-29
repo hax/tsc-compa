@@ -1,0 +1,324 @@
+package testrunner
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/diagnosticwriter"
+	"github.com/microsoft/TypeScript/tsc/internal/locale"
+	"github.com/microsoft/TypeScript/tsc/internal/repo"
+	"github.com/microsoft/TypeScript/tsc/internal/scanner"
+	"github.com/microsoft/TypeScript/tsc/internal/testutil/harnessutil"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
+)
+
+const probeRunnerCommit = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"
+
+type probeConfig struct {
+	Name             string            `json:"name"`
+	ConfiguredName   string            `json:"configuredName"`
+	Options          map[string]string `json:"options"`
+	OptionsCanonical map[string]string `json:"optionsCanonical"`
+	RunnerInput      *probeRunnerInput `json:"runnerInput,omitempty"`
+	SkipStatic       string            `json:"skipStatic,omitempty"`
+	SkipStaticCode   string            `json:"skipStaticCode,omitempty"`
+	DiagnosticCount  int               `json:"diagnosticCount"`
+	Diagnostics      []probeDiagnostic `json:"diagnostics,omitempty"`
+}
+
+type probeDiagnosticPosition struct {
+	Line      int `json:"line"`
+	Character int `json:"character"`
+}
+
+type probeDiagnostic struct {
+	FileName           string                   `json:"fileName,omitempty"`
+	Pos                int                      `json:"pos"`
+	End                int                      `json:"end"`
+	StartPosition      *probeDiagnosticPosition `json:"startPosition,omitempty"`
+	EndPosition        *probeDiagnosticPosition `json:"endPosition,omitempty"`
+	Code               int32                    `json:"code"`
+	Category           int                      `json:"category"`
+	Source             string                   `json:"source,omitempty"`
+	Text               string                   `json:"text"`
+	ReportsUnnecessary bool                     `json:"reportsUnnecessary,omitempty"`
+	ReportsDeprecated  bool                     `json:"reportsDeprecated,omitempty"`
+	MessageChain       []probeDiagnostic        `json:"messageChain,omitempty"`
+	RelatedInformation []probeDiagnostic        `json:"relatedInformation,omitempty"`
+}
+
+// Use the official diagnostic writer's location and text, including mapping
+// back from generated sources. Positions use the same UTF-16 units as the SDK.
+func captureProbeDiagnostic(d diagnosticwriter.Diagnostic) probeDiagnostic {
+	out := probeDiagnostic{Code: d.Code(), Category: int(d.Category()), Source: d.Source(), Text: d.Localize(locale.Default)}
+	if wrapped, ok := d.(*diagnosticwriter.ASTDiagnostic); ok {
+		out.ReportsUnnecessary = wrapped.ReportsUnnecessary()
+		out.ReportsDeprecated = wrapped.ReportsDeprecated()
+	}
+	if file := d.File(); file != nil {
+		text := file.Text()
+		start := max(0, min(d.Pos(), len(text)))
+		end := max(start, min(d.End(), len(text)))
+		line, col := scanner.GetECMALineAndUTF16CharacterOfPosition(file, start)
+		endLine, endCol := scanner.GetECMALineAndUTF16CharacterOfPosition(file, end)
+		out.FileName = file.FileName().AsString()
+		out.Pos = int(core.UTF16Len(text[:start]))
+		out.End = out.Pos + int(core.UTF16Len(text[start:end]))
+		out.StartPosition = &probeDiagnosticPosition{line, int(col)}
+		out.EndPosition = &probeDiagnosticPosition{endLine, int(endCol)}
+	}
+	for _, child := range d.MessageChain() {
+		out.MessageChain = append(out.MessageChain, captureProbeDiagnostic(child))
+	}
+	for _, related := range d.RelatedInformation() {
+		out.RelatedInformation = append(out.RelatedInformation, captureProbeDiagnostic(related))
+	}
+	return out
+}
+
+type probeRunnerInput struct {
+	Cwd                string                `json:"cwd"`
+	BaseDirectory      string                `json:"baseDirectory"`
+	RootFiles          []string              `json:"rootFiles"`
+	CompilerOptions    *core.CompilerOptions `json:"compilerOptions"`
+	CaseSensitive      bool                  `json:"caseSensitive"`
+	CaptureSuggestions bool                  `json:"captureSuggestions"`
+	FixtureFiles       map[string]string     `json:"fixtureFiles"`
+	FixtureLinks       map[string]string     `json:"fixtureLinks"`
+}
+
+func effectiveRunnerInput(test *compilerTest, payload *testCaseContent) *probeRunnerInput {
+	program := test.result.Program.Program()
+	roots := program.CommandLine().FileNames()
+	files := make([]string, len(roots))
+	for i, root := range roots {
+		files[i] = root.AsString()
+	}
+	// Use the official parser's original units, not source files after the
+	// compiler ran: emit and content mappers can change the observed output FS.
+	fixtureFiles := make(map[string]string, len(payload.testUnitData)+1)
+	add := func(unit *testUnit) {
+		if unit != nil {
+			path := tspath.GetNormalizedAbsolutePath(unit.name, test.currentDirectory)
+			digest := sha256.Sum256([]byte(unit.content))
+			fixtureFiles[path] = hex.EncodeToString(digest[:])
+		}
+	}
+	for _, unit := range payload.testUnitData {
+		add(unit)
+	}
+	add(payload.tsConfigFileUnitData)
+	fixtureLinks := make(map[string]string, len(payload.symlinks))
+	for link, target := range payload.symlinks {
+		fixtureLinks[tspath.GetNormalizedAbsolutePath(link, test.currentDirectory)] = tspath.GetNormalizedAbsolutePath(target, test.currentDirectory)
+	}
+	return &probeRunnerInput{
+		Cwd: test.currentDirectory.AsString(), BaseDirectory: program.BaseDirectory().AsString(),
+		RootFiles: files, CompilerOptions: test.options, CaseSensitive: program.UseCaseSensitiveFileNames(),
+		CaptureSuggestions: test.harnessOptions.CaptureSuggestions, FixtureFiles: fixtureFiles, FixtureLinks: fixtureLinks,
+	}
+}
+
+type probeCase struct {
+	Suite          string        `json:"suite"`
+	Source         string        `json:"source"`
+	Basename       string        `json:"basename"`
+	SourceSha256   string        `json:"sourceSha256"`
+	RunnerStatus   string        `json:"runnerStatus"`
+	RunnerSkip     string        `json:"runnerSkip,omitempty"`
+	Configurations []probeConfig `json:"configurations"`
+}
+
+type probeResult struct {
+	RunnerCommit string         `json:"runnerCommit"`
+	Suites       []string       `json:"suites"`
+	CompilerGlob string         `json:"compilerGlob"`
+	Records      []probeCase    `json:"records"`
+	Counts       map[string]int `json:"counts"`
+}
+
+func configuredNameOf(basename string, config *harnessutil.NamedTestConfiguration) string {
+	name := basename
+	if config != nil && config.Name != "" {
+		extname := tspath.GetAnyExtensionFromPath(basename, nil, tspath.CaseSensitive)
+		stem := basename[:len(basename)-len(extname)]
+		name = fmt.Sprintf("%s(%s)%s", stem, config.Name, extname)
+	}
+	return name
+}
+
+func copySettings(settings map[string]string) map[string]string {
+	out := make(map[string]string, len(settings))
+	for key, value := range settings {
+		out[key] = value
+	}
+	return out
+}
+
+func triString(value int) string {
+	if value == 0 {
+		return ""
+	}
+	return fmt.Sprint(value)
+}
+
+func moduleString(value core.ModuleKind) string {
+	if value == 0 {
+		return ""
+	}
+	return value.String()
+}
+
+func moduleResolutionString(value core.ModuleResolutionKind) string {
+	if value == 0 {
+		return ""
+	}
+	return value.String()
+}
+
+func canonicalOptions(options *core.CompilerOptions) map[string]string {
+	if options == nil {
+		return map[string]string{}
+	}
+	out := map[string]string{
+		"target":                       triString(int(options.Target)),
+		"module":                       moduleString(options.Module),
+		"moduleResolution":             moduleResolutionString(options.ModuleResolution),
+		"esModuleInterop":              options.ESModuleInterop.String(),
+		"allowSyntheticDefaultImports": options.AllowSyntheticDefaultImports.String(),
+		"alwaysStrict":                 options.AlwaysStrict.String(),
+	}
+	if options.BaseUrl != "" {
+		out["baseUrl"] = options.BaseUrl.AsString()
+	}
+	return out
+}
+
+func staticSkip(options *core.CompilerOptions) (string, string) {
+	switch options.Module {
+	case core.ModuleKindAMD:
+		return "fatal-unsupported-option", "module=amd"
+	case core.ModuleKindUMD:
+		return "skip-unsupported-option", "module=umd"
+	case core.ModuleKindSystem:
+		return "skip-unsupported-option", "module=system"
+	}
+	if options.OutFile != "" {
+		return "fatal-unsupported-option", "outFile"
+	}
+	switch options.ModuleResolution {
+	case core.ModuleResolutionKindNode10, core.ModuleResolutionKindClassic:
+		return "skip-unsupported-option", "moduleResolution=node10|classic"
+	}
+	if options.ESModuleInterop.IsFalse() {
+		return "skip-unsupported-option", "esModuleInterop=false"
+	}
+	if options.AllowSyntheticDefaultImports.IsFalse() {
+		return "skip-unsupported-option", "allowSyntheticDefaultImports=false"
+	}
+	if options.BaseUrl != "" {
+		return "skip-unsupported-option", "baseUrl"
+	}
+	if options.Target == core.ScriptTargetES5 {
+		return "skip-unsupported-option", "target=es5"
+	}
+	if options.AlwaysStrict.IsFalse() {
+		return "skip-unsupported-option", "alwaysStrict=false"
+	}
+	return "", ""
+}
+
+func TestOfficialInventoryProbe(t *testing.T) {
+	root := filepath.ToSlash(repo.TestDataPath())
+	casesRoot := root + "/tests/cases/"
+	runners := []*CompilerBaselineRunner{
+		NewCompilerBaselineRunner(TestTypeRegression),
+		NewCompilerBaselineRunner(TestTypeConformance),
+	}
+	var records []probeCase
+	for _, runner := range runners {
+		for _, filename := range runner.EnumerateTestFiles() {
+			base := tspath.GetBaseFileName(filename)
+			rel := strings.TrimPrefix(filepath.ToSlash(filename), casesRoot)
+			record := probeCase{Suite: runner.testSuitName, Source: rel, Basename: base, RunnerStatus: "enumerated", Configurations: []probeConfig{}}
+			if slices.Contains(skippedTests, base) {
+				content, ok := osvfs.FS().ReadFile(tspath.RootedFilePathFromNormalized(filename))
+				if !ok {
+					t.Fatalf("read skipped source %s", filename)
+				}
+				sum := sha256.Sum256([]byte(content))
+				record.SourceSha256 = hex.EncodeToString(sum[:])
+				record.RunnerStatus = "skipped-by-runner"
+				record.RunnerSkip = "skippedTests"
+				records = append(records, record)
+				continue
+			}
+			test := getCompilerFileBasedTest(t, filename)
+			sum := sha256.Sum256([]byte(test.content))
+			record.SourceSha256 = hex.EncodeToString(sum[:])
+			configs := test.configurations
+			if len(configs) == 0 {
+				configs = []*harnessutil.NamedTestConfiguration{nil}
+			}
+			payload := makeUnitsFromTest(test.content, test.filename)
+			for _, config := range configs {
+				probe := probeConfig{ConfiguredName: configuredNameOf(base, config), Options: map[string]string{}}
+				if config != nil {
+					probe.Name = config.Name
+					probe.Options = copySettings(config.Config)
+				}
+				// Build the exact compilerTest to reuse official option parsing, defaults, and file units.
+				compilerTest := newCompilerTest(t, base, test.filename, &payload, config)
+				probe.OptionsCanonical = canonicalOptions(compilerTest.options)
+				probe.RunnerInput = effectiveRunnerInput(compilerTest, &payload)
+				probe.SkipStatic, probe.SkipStaticCode = staticSkip(compilerTest.options)
+				probe.DiagnosticCount = len(compilerTest.result.Diagnostics)
+				if probe.SkipStatic == "" && probe.DiagnosticCount > 0 {
+					for _, diagnostic := range compilerTest.result.Diagnostics {
+						probe.Diagnostics = append(probe.Diagnostics, captureProbeDiagnostic(diagnosticwriter.WrapASTDiagnostic(diagnostic)))
+					}
+				}
+				record.Configurations = append(record.Configurations, probe)
+			}
+			sort.Slice(record.Configurations, func(i, j int) bool {
+				a, b := record.Configurations[i], record.Configurations[j]
+				if a.Name != b.Name {
+					return a.Name < b.Name
+				}
+				return a.ConfiguredName < b.ConfiguredName
+			})
+			records = append(records, record)
+		}
+	}
+	sort.Slice(records, func(i, j int) bool {
+		if records[i].Suite != records[j].Suite {
+			return records[i].Suite < records[j].Suite
+		}
+		return records[i].Source < records[j].Source
+	})
+	out := probeResult{RunnerCommit: probeRunnerCommit, Suites: []string{"compiler", "conformance"}, CompilerGlob: compilerBaselineRegex.String(), Records: records, Counts: map[string]int{}}
+	for _, record := range records {
+		out.Counts[record.RunnerStatus]++
+	}
+	path := os.Getenv("TSC_INVENTORY_PROBE_OUT")
+	if path == "" {
+		t.Fatal("TSC_INVENTORY_PROBE_OUT is required")
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

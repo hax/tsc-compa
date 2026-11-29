@@ -28,6 +28,22 @@ test("a candidate configuration rejection keeps source diagnostics; expected rej
   expect(expected.comparison?.compatibility).toBe("pass");
 });
 
+test("program input is an invocation gap unless the adapter explicitly supports direct programs", async () => {
+  const input = { ...restoration.input, program: { diagnosticPolicy: "official-program" as const, programPasses: "independent-pre-post" as const, emitOn: "post-emit" as const, compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false } } };
+  let calls = 0;
+  const check = async (id: string) => {
+    calls++;
+    return { id, status: "ok" as const, diagnostics: [], fullText: "" };
+  };
+  const unsupported = await runProjectCase("program", { status: "ok", input }, reference, check);
+  expect(unsupported.coverage).toMatchObject({ result: "uncovered", stage: "invocation", restored: true, executed: false });
+  expect(calls).toBe(0);
+  const supported = await runProjectCase("program", { status: "ok", input }, reference, check, undefined, true);
+  expect(supported.coverage.result).toBe("compared");
+  expect(supported.inputEvidence?.program?.compilerOptions).toEqual({ target: 2 });
+  expect(calls).toBe(1);
+});
+
 test("per-case failures and unavailable invocations do not abort later checks", async () => {
   const crash = await runProjectCase("crash", restoration, reference, async (id) => ({ id, status: "crash", diagnostics: [] }));
   const timeout = await runProjectCase("timeout", restoration, reference, async (id) => ({ id, status: "timeout", diagnostics: [] }));

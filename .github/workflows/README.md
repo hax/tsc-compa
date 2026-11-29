@@ -4,6 +4,7 @@
 
 | 工作流 | 什么时候用 |
 | --- | --- |
+| [`official-project-coverage`](official-project-coverage.yml) | 从固定 TS 7.1 beta 官方运行器取得 Program 清单，分片按原输入检查 `compiler`／`conformance` 并核对逐案证据。 |
 | [`official-js-reference`](official-js-reference.yml) | 从固定 TS 5.9.3／6.0.3 官方运行器取得 `compiler`、`conformance` 和 ProjectRunner 清单，执行并核对官方诊断；不运行候选。 |
 | [`smoke`](smoke.yml) | 推送和 PR 的单元测试与兼容性门禁；也可定时或手动运行。 |
 | [`candidate-adapter-smoke`](candidate-adapter-smoke.yml) | 检查[已登记候选](../../config/implementations.json)能否通过适配器完成 TS7 冒烟。诊断差异用于观察，不作为兼容性门禁。 |

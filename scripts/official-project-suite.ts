@@ -1,0 +1,184 @@
+// Consume the pinned runner's configured inventory, never the local parser's
+// idea of which files or configurations happen to be supported.
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import { createAdapter } from "../src/adapters/index.ts";
+import { mapDiagnostic } from "../src/adapters/project-async.ts";
+import type { ApiDiagnosticResponse } from "../src/adapters/ts7-api.ts";
+import { restoreOfficialCompilerCase } from "../src/case.ts";
+import type { RunMeta } from "../src/compare.ts";
+import { decodeCaseText } from "../src/discover.ts";
+import { formatDiagnosticHeader } from "../src/diagnostic.ts";
+import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
+import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
+import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCompilerProgramInput } from "../src/official-runner-boundary.ts";
+import { applyOfficialRunnerReceipt } from "../src/official-runner-receipt.ts";
+import type { ReferenceEvidence } from "../src/project-runner.ts";
+import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
+import { verifyProgramDelivery } from "../src/program-receipt.ts";
+import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
+
+function localPath(root: string, path: string): string {
+  const full = resolve(root, path);
+  const rel = relative(root, full);
+  if (rel.length === 0 || rel === ".." || rel.startsWith(`..${sep}`)) throw new Error(`Inventory path escapes the checkout: ${path}`);
+  return full;
+}
+
+/** Go preserves non-UTF-8 bytes unless it is decoding a UTF-16 BOM. */
+function readOfficialSource(bytes: Buffer, expectedSha256: string): { status: "ok"; text: string } | { status: "uncovered"; reason: string } {
+  const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const officialBytes = bom ? bytes.subarray(3) : bytes;
+  const decoded = decodeCaseText(bytes);
+  if (sha256(utf16 ? decoded : officialBytes) !== expectedSha256) {
+    return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
+  }
+  if (!utf16 && !Buffer.from(decoded, "utf8").equals(officialBytes)) {
+    return { status: "uncovered", reason: "官方源文件含无效 UTF-8 字节；当前 API 只能交付文本，不能用替换字符冒充原始输入" };
+  }
+  return { status: "ok", text: decoded };
+}
+
+function readReference(checkout: string, entry: OfficialInventoryEntry, cwd: string, files: readonly { path: string }[]): ReferenceEvidence {
+  const ref = entry.reference;
+  if (ref.status === "official-run-zero") return { status: "ok", outcome: { diagnostics: [], fullText: "" } };
+  const executed = ref.runnerDiagnostics;
+  const structured = (): ReferenceEvidence | undefined => {
+    if (executed === undefined) return undefined;
+    if (executed.some((diagnostic) => diagnostic.code <= 0)) {
+      return { status: "uncovered", reason: "固定运行器返回无标准诊断码的 Program 附加信息，当前不能做兼容判定" };
+    }
+    const bundled = new Set<string>();
+    const collect = (d: ApiDiagnosticResponse) => {
+      if (d.fileName !== undefined && /^bundled:\/\/\/libs\/lib(?:\.[a-z0-9._-]+)?\.d\.ts$/i.test(d.fileName)) bundled.add(d.fileName);
+      for (const child of [...(d.messageChain ?? []), ...(d.relatedInformation ?? [])]) collect(child);
+    };
+    executed.forEach(collect);
+    const diagnostics = executed.map((raw) => mapDiagnostic(raw, "/", raw, [...bundled]));
+    return { status: "ok", outcome: { diagnostics, fullText: diagnostics.map(formatDiagnosticHeader).join("\n") } };
+  };
+  if (ref.status === "official-run-diagnostics") return structured() ?? { status: "uncovered", reason: "官方执行诊断缺失" };
+  if (ref.status !== "baseline-file" || ref.path === null || ref.sha256 === null) {
+    return { status: "uncovered", reason: ref.reason ?? "官方运行结果未核实" };
+  }
+  const bytes = readFileSync(localPath(join(checkout, OFFICIAL_REFERENCE_ROOT), ref.path));
+  if (sha256(bytes) !== ref.sha256) return { status: "uncovered", reason: "官方基线文件与清单摘要不符" };
+  const filePaths = new Set(files.map(({ path }) => path));
+  const result = readOfficialDiagnostics(decodeCaseText(bytes), (raw) => {
+    const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+    if (path.startsWith("/")) return path.slice(1);
+    if (filePaths.has(path) || cwd === ".") return path;
+    const fromCwd = `${cwd}/${path}`;
+    return filePaths.has(fromCwd) ? fromCwd : path;
+  });
+  if (result.status === "ok" && ref.runnerDiagnosticCount !== undefined && result.diagnostics.length !== ref.runnerDiagnosticCount) {
+    return { status: "uncovered", reason: `基线解析得到 ${result.diagnostics.length} 条诊断；固定运行器实际返回 ${ref.runnerDiagnosticCount} 条` };
+  }
+  // The pinned published baseline is still the first reference. The actual
+  // official runner's structured response is reliable for the forms the text
+  // parser cannot read (pretty output and position placeholders).
+  return result.status === "ok" ? { status: "ok", outcome: result } : structured() ?? { status: "uncovered", reason: result.reason };
+}
+
+/**
+ * The official compiler harness mounts this exact directory as `/.lib` whenever
+ * a directly compiled input contains that path. The evaluation checkout must
+ * include it; if absent, related instances stay uncovered instead of being
+ * compared against candidate TS6053 errors caused by missing test fixtures.
+ */
+export function officialTestLibDirOf(checkout: string): { path: string } | { reason: string } {
+  const directory = join(checkout, "tsc/testdata/tests/lib");
+  return existsSync(directory) ? { path: directory } : {
+    reason: "固定检出的 tsc/testdata/tests/lib 缺失；输入引用 /.lib 的实例未覆盖，不据此推断候选缺文件",
+  };
+}
+
+export function officialProjectCase(checkout: string, entry: OfficialInventoryEntry, options: { requireRunnerInput?: boolean } = {}): PlannedProjectCase {
+  let project: import("../src/project-input.ts").ProjectInput | undefined;
+  return { id: entry.id,
+    restore() {
+      if (entry.status !== "enumerated" || entry.configuration === null) return { status: "uncovered", reason: "官方运行器排除此源用例" };
+      const corpus = join(checkout, "tsc/testdata/tests/cases");
+      const source = readOfficialSource(readFileSync(localPath(corpus, entry.source)), entry.sourceSha256);
+      if (source.status !== "ok") return source;
+      const raw = source.text;
+      if (options.requireRunnerInput === true && entry.configuration.runnerInput === undefined) {
+        return { status: "uncovered", reason: "官方清单没有记录本案的实际 Program 输入" };
+      }
+      // The official compiler/conformance reference comes from Program, not CLI.
+      const lib = officialTestLibDirOf(checkout);
+      const libDir = "path" in lib ? lib.path : undefined;
+      const result = restoreOfficialCompilerCase({ sourceId: entry.source, text: raw,
+        configuration: entry.configuration.name || null, configurationOptions: entry.configuration.settings,
+        runnerProvidesProgramOptions: entry.configuration.runnerInput !== undefined,
+        preserveVirtualRoot: entry.configuration.runnerInput !== undefined,
+        ...(libDir === undefined ? {} : { libDir }) });
+      if (result.status !== "ok") {
+        if (libDir === undefined && /\/\.lib\//.test(raw)) {
+          return { status: "uncovered", reason: "固定检出的 tsc/testdata/tests/lib 缺失，未交付官方 /.lib 挂载" };
+        }
+        const details = result.details.filter((detail) => detail !== result.reason);
+        return { status: "uncovered", reason: details.length === 0 ? result.reason : `${result.reason}：${details.join("；")}` };
+      }
+      if (entry.configuration.runnerInput !== undefined) {
+        const applied = applyOfficialRunnerReceipt(result.project, entry.configuration.runnerInput, result.runner);
+        if (applied.status === "ok") project = applied.input;
+        return applied;
+      }
+      const direct = officialCompilerProgramInput(result.project, entry.configuration.settings);
+      if (direct.status !== "ok" || direct.input === null) {
+        return { status: "uncovered", reason: direct.reason ?? "官方 Program 输入无法构造" };
+      }
+      project = direct.input;
+      return { status: "ok", input: project };
+    },
+    reference: () => project === undefined ? { status: "uncovered", reason: "用例输入尚未还原" } :
+      readReference(checkout, entry, project.cwd, project.files),
+  };
+}
+
+async function main(args: string[]) {
+  if (args.length < 4 || args.length > 5) throw new Error("用法：bun scripts/official-project-suite.ts <inventory.json> <TypeScript checkout> <adapter> <out> [shard/total]");
+  const [inventoryPath, checkout, adapterName, out, shard] = args as [string, string, string, string, string?];
+  const raw = readFileSync(inventoryPath, "utf8");
+  const inventory = verifyOfficialInventory(JSON.parse(raw));
+  if (!inventory.authority.verified) throw new Error("Official runner inventory was not verified");
+  const all = executableEntries(inventory);
+  const match = shard?.match(/^([1-9]\d*)\/([1-9]\d*)$/);
+  if (shard !== undefined && !match) throw new Error(`Invalid shard: ${shard}`);
+  const index = Number(match?.[1] ?? "1"), total = Number(match?.[2] ?? "1");
+  if (index > total || total > all.length || total > 64) throw new Error(`Invalid shard: ${shard}`);
+  const cases = all.filter((_, i) => i % total === index - 1)
+    .map((entry) => officialProjectCase(resolve(checkout), entry, { requireRunnerInput: true }));
+  const adapter = await createAdapter(adapterName, { officialProgram: true });
+  const reference = { path: `official-runner:${inventory.authority.runnerCommit}`, version: inventory.authority.typescriptVersion, sha256: sha256(raw) };
+  const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
+  const corpus = `microsoft/TypeScript@${inventory.authority.runnerCommit}`;
+  const meta: RunMeta = { suite: `官方 compiler/conformance（分片 ${index}/${total}）`, corpus, corpusRef: corpus,
+    adapter: adapter.name, mode: "official", verdictEligible: adapter.checkProject !== undefined && adapter.supportsProgramInput === true,
+    tscVersion: inventory.authority.typescriptVersion, tscBin: reference.path, generatedAt: new Date().toISOString(), selectedCases: cases.length,
+    manifest: { path: resolve(inventoryPath), sha256: sha256(raw), selectedIdsSha256: sha256(JSON.stringify(cases.map(({ id }) => id))), parsedInputsSha256: sha256(raw) },
+    tools: { runner: `Bun ${Bun.version} (${Bun.revision})`, platform: `${process.platform}/${process.arch}`, reference, candidate },
+  };
+  if (adapter.checkProject !== undefined && adapter.supportsProgramInput !== true) {
+    console.log(OFFICIAL_PROGRAM_INVOCATION_GAP);
+  }
+  try {
+    const check = adapter.checkProject;
+    // compiler/conformance is a verified category count, not the complete
+    // official type-check inventory (project and real CLI suites still absent).
+    await runProjectSuite({ cases, enumeratedCategories: inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances })) },
+      check === undefined ? undefined : async (id, input) => {
+        const result = await check.call(adapter, id, input);
+        if (result.status !== "ok" || input.program === undefined) return result;
+        const reason = verifyProgramDelivery(input, result.programEvidence, true);
+        return reason === undefined ? result : { ...result, status: "skip", executed: true, skipReason: reason };
+      }, meta, { dir: out, report: true }, undefined,
+      { supportsProgramInput: adapter.supportsProgramInput === true });
+  } finally {
+    await adapter.close?.();
+  }
+}
+
+if (import.meta.main) await main(process.argv.slice(2));

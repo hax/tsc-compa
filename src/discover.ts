@@ -71,7 +71,7 @@ export function readCase(corpusRoot: string, id: string): ParsedCase {
 }
 
 /** 按 BOM 解码用例文件；与 TS7 Go `vfs/internal.decodeBytes` 保持一致。 */
-function decodeCaseText(bytes: Buffer): string {
+export function decodeCaseText(bytes: Buffer): string {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
     return new TextDecoder("utf-16le", { fatal: false }).decode(bytes.subarray(2));
   }

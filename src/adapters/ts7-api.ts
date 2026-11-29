@@ -20,7 +20,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
+import type { ProjectInput } from "../project-input.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, RelatedDiagnostic } from "../types.ts";
+import { diagnosticFileIdentity, isProjectApi, ProjectAsyncAdapter, officialSdkLibraryFiles, terminateApiTransport, type ProjectApiClientLike, type ProjectExecutionOptions } from "./project-async.ts";
 
 export interface ApiDiagnosticPosition {
   line: number;
@@ -59,6 +61,9 @@ export interface ApiProgramLike {
   getSemanticDiagnostics(): Promise<readonly ApiDiagnosticResponse[]>;
   /** Pinned TS7 async API: declaration-emit diagnostics for the current program. */
   getDeclarationDiagnostics(): Promise<readonly ApiDiagnosticResponse[]>;
+  getSuggestionDiagnostics?(): Promise<readonly ApiDiagnosticResponse[]>;
+  /** Emit the program state the post-emit diagnostic pass must observe. */
+  emitToString?(): Promise<unknown>;
   getConfigFileParsingDiagnostics?(): Promise<readonly ApiDiagnosticResponse[]>;
   dispose(): Promise<void> | void;
 }
@@ -101,6 +106,23 @@ export interface Ts7ApiAdapterOptions {
   apiFactory?: () => Promise<ApiClientLike>;
   /** 诊断渲染器；默认取模块里的 `formatDiagnostics`，不可用时用内置等价实现。 */
   formatter?: ApiDiagnosticFormatter;
+  /** Candidate-owned VFS construction, shared by the project entry. */
+  projectExecution?: ProjectExecutionOptions;
+  /**
+   * Fixed virtual root used by official synthetic Programs. The official
+   * Program entry starts one reusable session per (cwd, case sensitivity)
+   * pair; ordinary callers leave this unset.
+   */
+  programRoot?: string;
+  /** Default case sensitivity for sessions created by the official Program entry. */
+  useCaseSensitiveFileNames?: boolean;
+  /** Timeout applied to each official Program session; defaults to timeoutMs. */
+  programTimeoutMs?: number;
+  /**
+   * Per-session API construction for the official Program entry. The request
+   * is the exact synthetic Program cwd and case-sensitivity authority.
+   */
+  programApiFactory?: (request: { cwd: string; caseSensitive: boolean }) => Promise<ApiClientLike>;
 }
 
 interface NormalizedDiagnostic extends ApiDiagnosticResponse {
@@ -247,7 +269,7 @@ function flattenMessage(d: ApiDiagnosticResponse, newLine: string, indent = 0): 
   return `${pad}${d.text}${children}`;
 }
 
-function mapRelated(d: ApiDiagnosticResponse, root: string): RelatedDiagnostic {
+function mapRelated(d: ApiDiagnosticResponse, root: string, knownLibraries: readonly string[]): RelatedDiagnostic {
   const out: RelatedDiagnostic = {
     message: flattenMessage(d, "\n"),
     category: d.category,
@@ -256,7 +278,8 @@ function mapRelated(d: ApiDiagnosticResponse, root: string): RelatedDiagnostic {
     raw: d,
   };
   if (typeof d.fileName === "string" && d.fileName.length > 0) {
-    out.file = caseRelativePath(root, d.fileName) ?? d.fileName;
+    const file = diagnosticFileIdentity(root, d.fileName, knownLibraries);
+    if (file !== undefined) out.file = file;
   }
   if (d.startPosition !== undefined) {
     out.line = d.startPosition.line;
@@ -278,7 +301,7 @@ function attributesOf(d: ApiDiagnosticResponse): Record<string, unknown> {
   return attributes;
 }
 
-function mapDiagnostic(d: NormalizedDiagnostic, root: string, raw: ApiDiagnosticResponse): Diagnostic {
+function mapDiagnostic(d: NormalizedDiagnostic, root: string, raw: ApiDiagnosticResponse, knownLibraries: readonly string[]): Diagnostic {
   const out: Diagnostic = {
     file: d.fileName,
     line: d.startPosition!.line,
@@ -287,7 +310,7 @@ function mapDiagnostic(d: NormalizedDiagnostic, root: string, raw: ApiDiagnostic
     severity: d.category === 0 ? "warning" : "error",
     message: d.text,
     messageChain: mapMessageChain(d),
-    related: (d.relatedInformation ?? []).map((related) => mapRelated(related, root)),
+    related: (d.relatedInformation ?? []).map((related) => mapRelated(related, root, knownLibraries)),
     attributes: attributesOf(d),
     raw,
   };
@@ -336,6 +359,12 @@ export class Ts7ApiAdapter implements Adapter {
   readonly name: string;
   readonly kind = "api" as const;
   readonly supportsOptions = true;
+  /**
+   * Only an explicitly Program-configured session (fixed root and matching
+   * cwd) can execute official synthetic Programs. Ordinary TS7/TSRS sessions
+   * retain their historical cwd and are invocation-uncovered for that input.
+   */
+  readonly supportsProgramInput: boolean;
   private readonly moduleName: string;
   private readonly cwd: string;
   private readonly tsserverPath?: string;
@@ -351,6 +380,15 @@ export class Ts7ApiAdapter implements Adapter {
   private closed = false;
   private closePromise: Promise<void> | null = null;
   private ownedApi = false;
+  private projectAdapter: ProjectAsyncAdapter | null = null;
+  private readonly projectExecution: ProjectExecutionOptions;
+  private readonly useCaseSensitiveFileNames?: boolean;
+  private readonly programRoot?: string;
+  private projectSessionUnavailable = false;
+  private libraryPromise: Promise<readonly string[]> | null = null;
+  private readonly programSessions = new Map<string, ProjectAsyncAdapter>();
+  private readonly programTimeoutMs: number;
+  private readonly programApiFactory?: (request: { cwd: string; caseSensitive: boolean }) => Promise<ApiClientLike>;
 
   constructor(options: Ts7ApiAdapterOptions = {}) {
     this.name = options.name ?? "ts7-api";
@@ -363,10 +401,24 @@ export class Ts7ApiAdapter implements Adapter {
     this.injectedApi = options.api;
     this.apiFactory = options.apiFactory;
     this.formatter = options.formatter;
+    this.projectExecution = { ...options.projectExecution };
+    this.useCaseSensitiveFileNames = options.useCaseSensitiveFileNames;
+    this.programRoot = options.programRoot;
+    this.supportsProgramInput = this.programRoot !== undefined;
+    this.programTimeoutMs = options.programTimeoutMs ?? this.timeoutMs;
+    this.programApiFactory = options.programApiFactory;
   }
 
   async init(): Promise<void> {
     await this.ensureApi();
+  }
+
+  private async ensureLibraryIdentity(): Promise<void> {
+    // Custom/injected transports must supply their own exact SDK library list.
+    if (this.projectExecution.sdkLibraryFiles !== undefined || this.moduleName !== "typescript-7-1/async" ||
+        this.injectedApi !== undefined || this.apiFactory !== undefined) return;
+    this.libraryPromise ??= officialSdkLibraryFiles();
+    this.projectExecution.sdkLibraryFiles = await this.libraryPromise;
   }
 
   private async ensureApi(): Promise<ApiClientLike> {
@@ -376,6 +428,7 @@ export class Ts7ApiAdapter implements Adapter {
         if (this.apiFactory !== undefined) {
           this.api = await this.apiFactory();
           this.ownedApi = true;
+          if (this.closed) { await this.retireProjectApi(this.api); throw new Error("TS7 API 适配器已关闭"); }
           return this.api;
         }
         if (this.injectedApi !== undefined) {
@@ -383,7 +436,9 @@ export class Ts7ApiAdapter implements Adapter {
           return this.api;
         }
         const module = (await import(this.moduleName)) as {
-          API?: new (options: { cwd: string; tsserverPath?: string }) => ApiClientLike;
+          API?: new (options: {
+            cwd: string; tsserverPath?: string; useCaseSensitiveFileNames?: boolean;
+          }) => ApiClientLike;
           formatDiagnostics?: ApiDiagnosticFormatter;
         };
         if (typeof module.API !== "function") {
@@ -392,11 +447,14 @@ export class Ts7ApiAdapter implements Adapter {
         if (this.formatter === undefined && typeof module.formatDiagnostics === "function") {
           this.formatter = module.formatDiagnostics;
         }
+        await this.ensureLibraryIdentity();
         this.api = new module.API({
           cwd: this.cwd,
           ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
+          ...(this.useCaseSensitiveFileNames === undefined ? {} : { useCaseSensitiveFileNames: this.useCaseSensitiveFileNames }),
         });
         this.ownedApi = true;
+        if (this.closed) { await this.retireProjectApi(this.api); throw new Error("TS7 API 适配器已关闭"); }
         return this.api;
       })();
     }
@@ -407,7 +465,132 @@ export class Ts7ApiAdapter implements Adapter {
     }
   }
 
+  /**
+   * Project-input entry used by the official harness runner. It shares this
+   * adapter's API session but creates and disposes a fresh snapshot per case.
+   * TSRS inherits the same method through its Ts7ApiAdapter instance.
+   */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    if (this.closed || this.projectSessionUnavailable) return {
+      id, status: "skip", diagnostics: [], executed: false, skipReason: "TS7 API 会话不可用；未执行此案",
+    };
+    try { await this.ensureLibraryIdentity(); } catch (error) {
+      return { id, status: "skip", diagnostics: [], executed: false,
+        skipReason: "无法核实候选 SDK 的声明库文件", message: String(error) };
+    }
+    if (this.closed) return { id, status: "skip", diagnostics: [], executed: false,
+      skipReason: "本次 API 请求由适配器关闭而取消" };
+    if (input.program === undefined || this.programRoot === undefined) {
+      if (this.projectAdapter === null) {
+        this.projectAdapter = new ProjectAsyncAdapter({
+          name: this.name,
+          apiFactory: async () => {
+            const api = await this.ensureApi();
+            if (!isProjectApi(api)) throw new Error("TS7 API 客户端没有 createSnapshot；请使用 pinned async API");
+            return api;
+          },
+          recreateOnTimeout: this.injectedApi === undefined || this.apiFactory !== undefined,
+          retireApi: (api) => this.retireProjectApi(api),
+          ...this.projectExecution,
+          // The shared adapter owns and closes the API session.
+          manageApi: false,
+          ownApi: false,
+          formatter: (diagnostics, host) => (this.formatter ?? fallbackFormatDiagnostics)(diagnostics, host),
+          timeoutMs: this.timeoutMs,
+          tempPrefix: this.name === "tsrs-async" ? "tsc-compa-tsrs-program-" : "tsc-compa-ts7-program-",
+        });
+      }
+      return this.projectAdapter.checkProject(id, input);
+    }
+    const cwd = resolve(this.programRoot, input.cwd === "." ? "" : input.cwd);
+    const caseSensitive = input.program.caseSensitive ?? this.useCaseSensitiveFileNames ?? true;
+    const key = `${cwd}\u0000${caseSensitive ? "s" : "i"}`;
+    let session = this.programSessions.get(key);
+    if (session === undefined) {
+      session = this.openProgramSession(cwd, caseSensitive);
+      this.programSessions.set(key, session);
+    }
+    return session.checkProject(id, input);
+  }
+
+  /**
+   * Each Program (cwd, case sensitivity) is a normal ProjectAsyncAdapter
+   * session. That centralizes the writer guard, backend observer, deadline,
+   * cancellation, transport retirement and bounded close instead of keeping a
+   * parallel lifecycle here.
+   */
+  private openProgramSession(cwd: string, caseSensitive: boolean): ProjectAsyncAdapter {
+    return new ProjectAsyncAdapter({
+      name: this.name,
+      moduleName: this.moduleName,
+      apiCwd: cwd,
+      ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
+      apiFactory: async () => {
+        const api = await this.createProgramApi(cwd, caseSensitive);
+        if (!isProjectApi(api)) throw new Error("TS7 API 客户端没有 createSnapshot；请使用 pinned async API");
+        return api;
+      },
+      ...this.projectExecution,
+      programRoot: this.programRoot!,
+      programCwd: cwd,
+      recreateOnTimeout: true,
+      formatter: (diagnostics, host) => (this.formatter ?? fallbackFormatDiagnostics)(diagnostics, host),
+      timeoutMs: this.programTimeoutMs,
+      tempPrefix: this.name === "tsrs-async" ? "tsc-compa-tsrs-program-" : "tsc-compa-ts7-program-",
+    });
+  }
+
+  private async createProgramApi(cwd: string, caseSensitive: boolean): Promise<ApiClientLike> {
+    if (this.programApiFactory !== undefined) {
+      const api = await this.programApiFactory({ cwd, caseSensitive });
+      if (this.closed) {
+        terminateApiTransport(api);
+        await Promise.resolve().then(() => api.close()).catch(() => {});
+        throw new Error("TS7 API 适配器在官方 Program 会话创建期间已关闭");
+      }
+      return api;
+    }
+    if (this.apiFactory !== undefined || this.injectedApi !== undefined) {
+      throw new Error("官方 Program 会话需要 programApiFactory 按 cwd/case sensitivity 创建独立 API；已注入的固定会话不能重用");
+    }
+    const module = (await import(this.moduleName)) as {
+      API?: new (options: { cwd: string; tsserverPath?: string; useCaseSensitiveFileNames?: boolean }) => ApiClientLike;
+      formatDiagnostics?: ApiDiagnosticFormatter;
+    };
+    if (typeof module.API !== "function") throw new Error(`${this.moduleName} 没有导出 API 类`);
+    if (this.formatter === undefined && typeof module.formatDiagnostics === "function") {
+      this.formatter = module.formatDiagnostics;
+    }
+    return new module.API({
+      cwd,
+      ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
+      useCaseSensitiveFileNames: caseSensitive,
+    });
+  }
+
+  private async retireProjectApi(api: ApiClientLike): Promise<void> {
+    if (this.api !== api) return;
+    this.api = null;
+    // An injected API belongs to its host. Never kill it, reacquire it, or
+    // overlap a new request with its timed-out work.
+    if (!this.ownedApi) {
+      this.projectSessionUnavailable = true;
+      return;
+    }
+    terminateApiTransport(api);
+    // SDK close may await snapshot disposal; teardown of JSON-RPC above first
+    // rejects those requests. Bound close even for custom factory transports.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => api.close()).catch(() => {}),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, this.closeGraceMs); }),
+      ]);
+    } finally { if (timer !== undefined) clearTimeout(timer); }
+  }
+
   async check(input: CaseInput): Promise<CaseOutcome> {
+    if (this.projectSessionUnavailable) return { id: input.id, status: "skip", diagnostics: [], executed: false, skipReason: "TS7 API 会话不可用" };
     if (this.closed) {
       return { id: input.id, status: "crash", diagnostics: [], skipReason: "TS7 API 适配器已关闭" };
     }
@@ -547,7 +730,7 @@ export class Ts7ApiAdapter implements Adapter {
       const diagnostics: Diagnostic[] = [];
       const blocks: string[] = [];
       for (const raw of cases) {
-        const diagnostic = mapDiagnostic(raw.mapped, tmp, raw.original);
+        const diagnostic = mapDiagnostic(raw.mapped, tmp, raw.original, this.projectExecution.sdkLibraryFiles ?? []);
         const block = render(raw.mapped);
         diagnostic.fullText = block;
         diagnostics.push(diagnostic);
@@ -588,8 +771,20 @@ export class Ts7ApiAdapter implements Adapter {
 
   private async closeWorker(): Promise<void> {
     this.closed = true;
+    const sessions = [...this.programSessions.values()];
+    this.programSessions.clear();
+    await Promise.all(sessions.map((session) => session.close().catch(() => {})));
+    if (this.projectAdapter !== null) {
+      try { await this.projectAdapter.close(); } catch { /* preserve shared-session close */ }
+    }
     const api = this.api;
     if (api === null) return;
+    // Project requests have their own bounded queue. Closing here must cancel
+    // that SDK transport before waiting for snapshot disposal.
+    if (this.projectAdapter !== null && this.ownedApi) {
+      await this.retireProjectApi(api);
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let clearGrace!: () => void;
     const grace = new Promise<boolean>((resolve) => {
