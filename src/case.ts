@@ -306,7 +306,8 @@ function leadingLineComments(text: string): { start: number; end: number }[] {
 function testLibFiles(libDir: string | undefined): Map<string, string> {
   const files = new Map<string, string>();
   const walk = (directory: string, prefix: string): void => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const entry of entries) {
       const path = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
       if (entry.isDirectory()) walk(join(directory, entry.name), path);
       else files.set(`${OFFICIAL_TEST_LIB_ROOT}/${path}`, decodeCaseText(readFileSync(join(directory, entry.name))));

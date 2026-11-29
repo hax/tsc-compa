@@ -334,3 +334,15 @@ test("a canonical official VFS keeps absolute library references and exact sourc
     expect(result.runner.testLib?.rewrites).toEqual([]);
   } finally { rmSync(libDir, { recursive: true, force: true }); }
 });
+
+test("official library receipts have deterministic file order across independent checkouts", () => {
+  const libDir = fixtureLibDir();
+  try {
+    writeFileSync(join(libDir, "aaa.d.ts"), "export {};\n");
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/ordered-lib.ts", libDir, preserveVirtualRoot: true,
+      text: '/// <reference path="/.lib/react16.d.ts" />\nexport {};' });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.project.files.map(({ path }) => path)).toEqual([".src/ordered-lib.ts", ".lib/aaa.d.ts", ".lib/react16.d.ts"]);
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});
