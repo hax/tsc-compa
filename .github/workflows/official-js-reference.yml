@@ -8,15 +8,6 @@ on:
       capture-program-inputs:
         type: boolean
         default: false
-  pull_request:
-    paths:
-      - '.github/workflows/official-js-reference.yml'
-      - 'src/official-js-inventory.ts'
-      - 'src/provenance.ts'
-      - 'scripts/official-js-*.ts'
-      - 'scripts/fixtures/official-js-*.mjs'
-      - 'bun.lock'
-      - 'package.json'
 
 permissions:
   contents: read

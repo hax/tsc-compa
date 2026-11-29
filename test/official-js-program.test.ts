@@ -12,42 +12,57 @@ import { checkoutCommit, convertRecords, type ProgramCapture } from "../scripts/
 const HASH = "a".repeat(64);
 const COMMIT = "050880ce59e30b356b686bd3144efe24f875ebc8";
 
-const raw = (overrides: Partial<RawOfficialJsProgramInput> = {}): RawOfficialJsProgramInput => ({
-  corpus: "6.0.3",
-  commit: COMMIT,
-  runnerSha256: HASH,
-  id: "compiler/A.ts#default",
-  source: "compiler/A.ts",
-  label: "",
-  suiteTitle: "compiler tests for tests/cases/compiler/A.ts",
-  currentDirectory: "/.src",
-  vfsCwd: "/.src",
-  rootFiles: ["a.ts"],
-  programRoots: ["a.ts"],
-  rootTransform: [{ path: "a.ts", kind: "verbatim" }],
-  configNormalized: false,
-  caseSensitive: true,
-  otherFiles: [],
-  documents: [{ unitName: "a.ts", content: "export {};\n" }],
-  runnerSymlinks: [],
-  documentSymlinks: [],
-  harnessSettings: { target: "es2015" },
-  rawCompilerOptions: null,
-  effectiveOptions: { target: 2 },
-  reference: { path: null, sha256: null, baselineText: null, passed: true, failure: null },
-  officialDiagnostics: [],
-  ...overrides,
-  ...(overrides.rootFiles !== undefined && overrides.programRoots === undefined
-    ? {
-        programRoots: overrides.rootFiles.filter((path) => !/\.json$/i.test(path)),
-        rootTransform: overrides.rootFiles.map((path) => {
-          const normalized = path.startsWith("/") ? path : `/.src/${path}`;
-          if (/\.json$/i.test(normalized)) return { path: normalized, kind: "json-filtered" as const };
-          return { path: normalized === path ? path : normalized, kind: normalized === path ? "verbatim" as const : "config-absolute" as const };
-        }),
-      }
-    : {}),
-});
+const raw = (overrides: Partial<RawOfficialJsProgramInput> = {}): RawOfficialJsProgramInput => {
+  const fixture: RawOfficialJsProgramInput = {
+    corpus: "6.0.3",
+    commit: COMMIT,
+    runnerSha256: HASH,
+    id: "compiler/A.ts#default",
+    source: "compiler/A.ts",
+    label: "",
+    suiteTitle: "compiler tests for tests/cases/compiler/A.ts",
+    currentDirectory: "/.src",
+    vfsCwd: "/.src",
+    rootFiles: ["a.ts"],
+    programRoots: ["a.ts"],
+    rootTransform: [{ path: "a.ts", kind: "verbatim" }],
+    configNormalized: false,
+    caseSensitive: true,
+    otherFiles: [],
+    documents: [{ unitName: "a.ts", content: "export {};\n" }],
+    observedTree: [],
+    runnerSymlinks: [],
+    documentSymlinks: [],
+    harnessSettings: { target: "es2015" },
+    rawCompilerOptions: null,
+    effectiveOptions: { target: 2 },
+    reference: { path: null, sha256: null, baselineText: null, passed: true, failure: null },
+    officialDiagnostics: [],
+    ...overrides,
+    ...(overrides.rootFiles !== undefined && overrides.programRoots === undefined
+      ? {
+          programRoots: overrides.rootFiles.filter((path) => !/\.json$/i.test(path)),
+          rootTransform: overrides.rootFiles.map((path) => {
+            const normalized = path.startsWith("/") ? path : `/.src/${path}`;
+            if (/\.json$/i.test(normalized)) return { path: normalized, kind: "json-filtered" as const };
+            return { path: normalized === path ? path : normalized, kind: normalized === path ? "verbatim" as const : "config-absolute" as const };
+          }),
+        }
+      : {}),
+  };
+  // Synthetic test fixture only: production records must use observed runner
+  // VFS entries, never derive this field from their document writes.
+  if (overrides.observedTree === undefined) {
+    const entries = new Map<string, { path: string; sha256: string }>();
+    for (const { unitName, content } of fixture.documents) {
+      const path = normalizedAbsolutePath(unitName, fixture.vfsCwd);
+      const key = fixture.caseSensitive === false ? path.toLowerCase() : path;
+      entries.set(key, { path: entries.get(key)?.path ?? path, sha256: sha256Of(content) });
+    }
+    fixture.observedTree = [...entries.values()];
+  }
+  return fixture;
+};
 
 describe("official JS Program input evidence", () => {
   test("keeps exact roots, tree, options and links", () => {

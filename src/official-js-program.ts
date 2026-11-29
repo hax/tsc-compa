@@ -226,7 +226,7 @@ export interface RawOfficialJsProgramInput {
   caseSensitive?: boolean;
   harnessSettings: Record<string, string>;
   /** Independent VFS result at Program creation; compared, never trusted alone. */
-  observedTree?: readonly { path: string; sha256: string }[];
+  observedTree: readonly { path: string; sha256: string }[];
   rawCompilerOptions: Record<string, unknown> | null;
   rawConfigFile?: { fileName: string; sha256: string; length: number } | null;
   effectiveOptions: Record<string, unknown>;
@@ -535,19 +535,17 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     ...diagnostic,
     related: diagnostic.related.map((related) => ({ ...related })),
   }));
-  const observedTree = [...(raw.observedTree ?? [])].map((entry) => {
+  if (!Array.isArray(raw.observedTree) || raw.observedTree.length === 0) fail("observedTree must be a non-empty array");
+  const observedTree = raw.observedTree.map((entry) => {
     if (entry.path.length === 0) fail("observed VFS entry has an empty path");
     return { path: vfsPath(entry.path), sha256: hash(entry.sha256, `observedTree ${entry.path}`) };
   }).sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0);
   for (let index = 1; index < observedTree.length; index++) {
     if (vfsKey(observedTree[index - 1]!.path) >= vfsKey(observedTree[index]!.path)) fail("observedTree contains a duplicate path");
   }
-  if (observedTree.length > 0) {
-    const reconstructed = [...tree].map(({ unitName, sha256: value }) => ({ path: unitName, sha256: value }))
-      .sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0);
-    if (canonicalJson(observedTree) !== canonicalJson(reconstructed)) {
-      fail("reconstructed final tree disagrees with the observed VFS");
-    }
+  const reconstructed = tree.map(({ unitName, sha256: value }) => ({ path: unitName, sha256: value }));
+  if (canonicalJson(observedTree) !== canonicalJson(reconstructed)) {
+    fail("reconstructed final tree disagrees with the observed VFS");
   }
   const normalizedMounts = [...(raw.hostMounts ?? [])].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const plan = officialRootPlan({
@@ -687,7 +685,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   };
 
   const rawObserved = root.observedTree;
-  if (!Array.isArray(rawObserved)) fail("observedTree must be an array");
+  if (!Array.isArray(rawObserved) || rawObserved.length === 0) fail("observedTree must be a non-empty array");
   const observedTree = (rawObserved as unknown[]).map((entry, index) => {
     const item = object(entry, `observedTree[${index}]`);
     const path = text(item.path, `observedTree[${index}].path`);
@@ -736,20 +734,32 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   for (let index = 1; index < tree.length; index++) {
     if (vfsKey(tree[index - 1]!.unitName) >= vfsKey(tree[index]!.unitName)) fail("tree is not sorted by path");
   }
-  // The final VFS state must be exactly the last write for that VFS address.
+  // Derive the complete write sequence independently of the final-tree entries.
+  // A claimed prefix can otherwise hide a later write, even with a valid hash.
+  const expectedWrites = new Map<string, number[]>();
+  for (const document of documents) {
+    const key = vfsKey(document.unitName);
+    const orders = expectedWrites.get(key) ?? [];
+    orders.push(document.order);
+    expectedWrites.set(key, orders);
+  }
+  if (tree.length !== expectedWrites.size) fail("tree does not cover every final document path");
   for (const item of tree) {
-    const last = item.writes[item.writes.length - 1]!;
-    const writer = documents[last];
-    if (writer === undefined || vfsKey(writer.unitName) !== vfsKey(item.unitName)) fail(`tree entry ${item.unitName} does not end with a write to itself`);
+    const orders = expectedWrites.get(vfsKey(item.unitName)) ?? [];
+    if (orders.length !== item.writes.length ||
+        orders.some((order, index) => order !== item.writes[index])) {
+      fail(`tree entry ${item.unitName} does not list every write in order`);
+    }
+    const first = documents[orders[0]!]!;
+    if (normalizedAbsolutePath(first.unitName, vfsCwd) !== item.unitName) {
+      fail(`tree entry ${item.unitName} does not preserve the first write's path spelling`);
+    }
+    const writer = documents[orders[orders.length - 1]!]!;
     if (writer.sha256 !== item.sha256 || writer.length !== item.length) fail(`tree entry ${item.unitName} does not match its last write`);
     if (sha256(item.content) !== item.sha256) fail(`tree entry ${item.unitName} content hash does not match`);
     if (item.content.length !== item.length) fail(`tree entry ${item.unitName} content length does not match`);
   }
-  const expectedPaths = new Set(documents.map((document) => vfsKey(document.unitName)));
-  if (tree.length !== expectedPaths.size) fail("tree does not cover every final document path");
-  if (observedTree.length > 0 &&
-      canonicalJson(observedTree) !== canonicalJson([...tree].map(({ unitName, sha256: value }) => ({ path: unitName, sha256: value }))
-        .sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0))) {
+  if (canonicalJson(observedTree) !== canonicalJson(tree.map(({ unitName, sha256: value }) => ({ path: unitName, sha256: value })))) {
     fail("observedTree disagrees with the reconstructed final tree");
   }
 

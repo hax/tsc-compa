@@ -197,7 +197,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
       fileOptions: unitOptions[index] ?? { ...(document.fileOptions ?? {}) },
       partition: roots.has(document.unitName) ? "root" as const : "other" as const,
     })),
-    observedTree: record.observedTree ?? [],
+    observedTree: record.observedTree,
     runnerSymlinks: record.runnerSymlinks,
     documentSymlinks: record.documentSymlinks.map((link) => ({ path: link.path, target: link.target })),
     hostMounts: record.hostMounts ?? [],

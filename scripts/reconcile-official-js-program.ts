@@ -1,8 +1,8 @@
 // Reconcile a full input capture with the IDs from the independently executed
 // official inventory. This does not run a candidate or certify delivery.
 import { readFileSync, writeFileSync } from "node:fs";
-import { verifyOfficialJsInventory, type OfficialJsInventory } from "../src/official-js-inventory.ts";
-import { verifyOfficialJsProgramInput } from "../src/official-js-program.ts";
+import { verifyOfficialJsInventory, type OfficialJsInventory, type RawOfficialJsExecutionEvidence } from "../src/official-js-inventory.ts";
+import { normalizedAbsolutePath, verifyOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
 import { sha256 } from "../src/provenance.ts";
 
 function array(value: unknown): unknown[] {
@@ -15,6 +15,30 @@ function identifier(row: unknown): string {
     throw new Error("Program capture row lacks an instance ID");
   }
   return row.id;
+}
+
+function verifyDocumentsAgainstExecution(record: OfficialJsProgramInput, execution: RawOfficialJsExecutionEvidence) {
+  let expected = execution.inputFiles;
+  const config = record.options.configFile;
+  if (config !== null) {
+    // The JS runner passes this document to its config parser, then removes it
+    // from the Program writes. The independent diagnostics hook still sees it.
+    const key = (path: string) => {
+      const absolute = normalizedAbsolutePath(path, record.vfsCwd);
+      return record.caseSensitive ? absolute : absolute.toLowerCase();
+    };
+    const configPath = key(config.fileName);
+    const candidates = expected.flatMap(({ name, sha256 }, index) =>
+      /(?:^|\/)tsconfig\.json$/i.test(name.replaceAll("\\", "/")) && key(name) === configPath && sha256 === config.sha256 ? [index] : []);
+    if (candidates.length !== 1) throw new Error("Capture config identity does not match one document in the independently executed reference");
+    expected = expected.filter((_, index) => index !== candidates[0]);
+  }
+  if (expected.length !== record.documents.length || expected.some(({ name, sha256 }, index) => {
+    const document = record.documents[index];
+    return name !== document?.unitName || sha256 !== document.sha256;
+  })) {
+    throw new Error("Capture write sequence does not match the independently executed reference documents");
+  }
 }
 
 export function reconcileOfficialJsProgram(inventory: OfficialJsInventory, input: unknown, gaps: unknown, errors: unknown) {
@@ -56,12 +80,14 @@ export function reconcileOfficialJsProgram(inventory: OfficialJsInventory, input
     if (observed.reason !== undefined) return uncovered(observed.reason);
     try {
       const record = verifyOfficialJsProgramInput(observed.input);
-      if (record.id !== id || record.corpus !== corpus.version || record.commit !== corpus.commit || record.runnerSha256 !== runnerSha256 ||
+      const execution = entry.configuration.execution;
+      if (execution === null || record.id !== id || record.corpus !== corpus.version || record.commit !== corpus.commit || record.runnerSha256 !== runnerSha256 ||
           record.source !== entry.source || record.label !== entry.configuration.label ||
           record.reference.path !== entry.reference.path || record.reference.sha256 !== entry.reference.sha256 ||
-          record.reference.diagnostics.length !== entry.configuration.execution?.diagnosticCount) {
+          record.reference.diagnostics.length !== execution.diagnosticCount) {
         throw new Error("Capture identity does not match the independently executed reference");
       }
+      verifyDocumentsAgainstExecution(record, execution);
       return { id, inputCapture: "recorded" } as const;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

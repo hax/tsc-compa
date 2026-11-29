@@ -3,17 +3,6 @@ name: official-js-program
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/official-js-program.yml'
-      - '.github/workflows/official-js-reference.yml'
-      - 'scripts/reconcile-official-js-program.ts'
-      - 'scripts/official-js-*.ts'
-      - 'scripts/fixtures/official-js-*.mjs'
-      - 'src/official-js-*.ts'
-      - 'test/official-js-program*.test.ts'
-      - 'bun.lock'
-      - 'package.json'
 
 permissions:
   contents: read
