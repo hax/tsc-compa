@@ -8,6 +8,7 @@ import {
   collectOfficialProgramDiagnostics,
   officialProgramProject,
   officialProgramRequired,
+  sortApiDiagnostics,
   sortAndDeduplicateObservableDiagnostics,
   type OfficialProgramDiagnosticSource,
   type OfficialPostProgramDiagnosticSource,
@@ -57,6 +58,16 @@ test("compiler/conformance are Program suites; only tsctests keeps real CLI", ()
   expect(() => officialCliInput({
     files: [{ path: "a.ts", text: "" }], cwd: ".", invocation: { kind: "files", files: ["a.ts"], args: [] },
   })).toThrow("必须保留 cli 调用");
+});
+
+test("Program deduplication merges related diagnostics before counting either pass", () => {
+  const main = { fileName: "/.src/main.ts", pos: 1, end: 2, code: 2322, category: 1, text: "Main" };
+  const related = (fileName: string) => ({ fileName, pos: 1, end: 2, code: 6203, category: 3, text: "Related" });
+  const a = related("/.src/a.ts"), b = related("/.src/b.ts");
+  const other = { ...main, text: "Distinct main" };
+  expect(sortApiDiagnostics([{ ...main, relatedInformation: [b, a] }, { ...main, relatedInformation: [a] }, other])).toEqual([
+    other, { ...main, relatedInformation: [a, b] },
+  ]);
 });
 
 test("ordinary compiler cases are Program inputs with independent pre/post options", async () => {

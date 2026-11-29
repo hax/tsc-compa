@@ -455,7 +455,7 @@ function compareText(left: string | undefined, right: string | undefined): numbe
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function compareApiDiagnostic(left: ApiDiagnosticResponse, right: ApiDiagnosticResponse): number {
+function compareApiDiagnostic(left: ApiDiagnosticResponse, right: ApiDiagnosticResponse, includeRelated = true): number {
   let result = compareText(left.fileName, right.fileName);
   if (result !== 0) return result;
   result = left.pos - right.pos;
@@ -480,6 +480,7 @@ function compareApiDiagnostic(left: ApiDiagnosticResponse, right: ApiDiagnosticR
     result = compareApiDiagnostic(leftChain[index]!, rightChain[index]!);
     if (result !== 0) return result;
   }
+  if (!includeRelated) return 0;
   const leftRelated = left.relatedInformation ?? [];
   const rightRelated = right.relatedInformation ?? [];
   result = leftRelated.length - rightRelated.length;
@@ -499,12 +500,21 @@ function compareApiDiagnostic(left: ApiDiagnosticResponse, right: ApiDiagnosticR
  * identity; callers must retain the `api-diagnostic-observable-fields` label.
  */
 export function sortApiDiagnostics(diagnostics: readonly ApiDiagnosticResponse[]): ApiDiagnosticResponse[] {
-  const sorted = [...diagnostics].sort(compareApiDiagnostic);
+  const sorted = [...diagnostics].sort((left, right) => compareApiDiagnostic(left, right));
   const deduplicated: ApiDiagnosticResponse[] = [];
-  for (const diagnostic of sorted) {
-    if (deduplicated.length === 0 || compareApiDiagnostic(deduplicated[deduplicated.length - 1]!, diagnostic) !== 0) {
+  for (let start = 0; start < sorted.length;) {
+    const diagnostic = sorted[start]!;
+    let end = start + 1;
+    while (end < sorted.length && compareApiDiagnostic(diagnostic, sorted[end]!, false) === 0) end++;
+    if (end === start + 1) {
       deduplicated.push(diagnostic);
+    } else {
+      const related = sorted.slice(start, end).flatMap((entry) => entry.relatedInformation ?? [])
+        .sort((left, right) => compareApiDiagnostic(left, right));
+      const unique = related.filter((entry, index) => index === 0 || compareApiDiagnostic(related[index - 1]!, entry) !== 0);
+      deduplicated.push(unique.length === 0 ? diagnostic : { ...diagnostic, relatedInformation: unique });
     }
+    start = end;
   }
   return deduplicated;
 }
