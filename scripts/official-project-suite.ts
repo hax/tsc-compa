@@ -155,7 +155,7 @@ async function main(args: string[]) {
       check === undefined ? undefined : async (id, input) => {
         const result = await check.call(adapter, id, input);
         if (result.status !== "ok" || input.program === undefined) return result;
-        const reason = verifyProgramDelivery(input, result.programEvidence);
+        const reason = verifyProgramDelivery(input, result.programEvidence, true);
         return reason === undefined ? result : { ...result, status: "skip", executed: true, skipReason: reason };
       }, meta, { dir: out, report: true }, undefined,
       { supportsProgramInput: adapter.supportsProgramInput === true });

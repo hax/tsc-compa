@@ -140,10 +140,34 @@ interface ApiProcessLike {
 
 interface ApiClientInternals extends ProjectApiClientLike {
   client?: {
+    sendRequestWithTiming?(type: { method: string }, params: unknown): Promise<unknown>;
     process?: ApiProcessLike | null;
     closed?: boolean;
     connection?: { dispose(): void; onClose?(listener: () => void): { dispose(): void }; onDispose?(listener: () => void): { dispose(): void } };
   };
+}
+
+/** Observe the pinned SDK after createSnapshot preparation and before JSON-RPC send. */
+async function observeSnapshotRequest<T>(api: ProjectApiClientLike, observe: (value: unknown) => void, run: () => Promise<T>): Promise<T> {
+  const client = (api as ApiClientInternals).client;
+  const send = client?.sendRequestWithTiming;
+  if (client === undefined || send === undefined) return run();
+  const own = Object.getOwnPropertyDescriptor(client, "sendRequestWithTiming");
+  const wrapped: typeof send = function (type, params) {
+    if (type.method === "createSnapshot") observe(params);
+    if (type.method === "batchRequests" && typeof params === "object" && params !== null && "requests" in params && Array.isArray(params.requests)) {
+      for (const request of params.requests) if (request?.method === "createSnapshot") observe(request.params);
+    }
+    return send.call(client, type, params);
+  };
+  client.sendRequestWithTiming = wrapped;
+  try { return await run(); }
+  finally {
+    if (client.sendRequestWithTiming === wrapped) {
+      if (own === undefined) delete client.sendRequestWithTiming;
+      else Object.defineProperty(client, "sendRequestWithTiming", own);
+    }
+  }
 }
 const DEFAULT_TEMP_PREFIX = "tsc-compa-project-async-";
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -521,10 +545,11 @@ export async function executeOfficialProgramInput(
       : (await import("typescript-7-1/fs")).createFileSystemWithLib([...files], fsOptions);
     const rootFileNames = input.invocation.files.map((file) => anchoredPath(root, file));
     if (fileSystem.kind !== "full") throw new Error("official Program requires an isolated full VFS");
-    const deliveredVfs = () => programReceiptHash({ files: fileSystem.files,
-      symlinks: Object.fromEntries(Object.entries(fileSystem.symlinks ?? {}).filter(([, link]) => !("host" in link && link.host === true))
+    const deliveredVfs = (fs = fileSystem) => programReceiptHash({ files: fs.files,
+      symlinks: Object.fromEntries(Object.entries(fs.symlinks ?? {}).filter(([, link]) => !("host" in link && link.host === true))
         .map(([path, link]) => [path, link.target])) });
     const vfsSha256 = deliveredVfs();
+    const fullRequestVfsSha256 = programReceiptHash(fileSystem);
     // Ownership comes from the case, not the SDK's loaded file list or a host mount.
     const ownedSource = programOwnedSourceLookup(Object.fromEntries(files),
       Object.fromEntries(Object.entries(symlinks).map(([path, link]) => [path, link.target])), input.program.caseSensitive ?? true);
@@ -539,11 +564,11 @@ export async function executeOfficialProgramInput(
     const createProgram = async (compilerOptions: Readonly<Record<string, unknown>>): Promise<ProgramPass> => {
       if (aborted()) throw new Error("official Program 请求已取消");
       const requested = { rootFiles: rootFileNames, compilerOptions: programWireOptions(compilerOptions, cwdRoot) };
-      const programSnapshot = await api.createSnapshot({
-        fileSystem,
-        createPrograms: [requested],
-        ensurePrograms: true,
-      });
+      const sentTrees: (string | undefined)[] = [];
+      const programSnapshot = await observeSnapshotRequest(api, (params) => {
+        const wire = (params as { fileSystem?: RequestFileSystemLike } | undefined)?.fileSystem;
+        sentTrees.push(wire?.kind === "full" && programReceiptHash(wire) === fullRequestVfsSha256 ? deliveredVfs(wire) : undefined);
+      }, () => api.createSnapshot({ fileSystem, createPrograms: [requested], ensurePrograms: true }));
       executed = true;
       if (aborted()) {
         try { await programSnapshot.dispose(); } catch {}
@@ -586,6 +611,7 @@ export async function executeOfficialProgramInput(
             return hash === undefined ? [] : [[path, hash]];
           }));
           receipt = { id: program.id, snapshotId: programSnapshot.id, cwd: project.currentDirectory, roots: project.parsedCommandLine.fileNames,
+            ...(sentTrees.length === 1 && sentTrees[0] !== undefined ? { wireVfsSha256: sentTrees[0] } : {}),
             requestedOptionsSha256: programReceiptHash(requested.compilerOptions),
             observedOptionsSha256: programReceiptHash(project.parsedCommandLine.options ?? {}), observedRootHashes,
             loadedOwnedFiles, observedOwnedFileHashes };

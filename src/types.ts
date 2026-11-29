@@ -221,6 +221,8 @@ export interface ProgramEmitReceipt {
 export interface ProgramPassReceipt {
   id: string;
   snapshotId: number;
+  /** Full case tree at the pinned SDK's outgoing JSON-RPC boundary. */
+  wireVfsSha256?: string;
   cwd: string;
   roots: readonly string[];
   requestedOptionsSha256: string;

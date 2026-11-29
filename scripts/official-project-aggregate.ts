@@ -162,7 +162,7 @@ function verifyAgainstRunner(checkout: string, row: Record<string, unknown>, cov
   if (!program || !isObject(proof) || !Array.isArray(row.actual) || typeof row.actualOutput !== "string") {
     throw new Error(`${entry.id} lacks a complete Program diagnostic receipt`);
   }
-  const deliveryGap = verifyProgramDelivery(restored.input, proof as CaseOutcome["programEvidence"]);
+  const deliveryGap = verifyProgramDelivery(restored.input, proof as CaseOutcome["programEvidence"], true);
   if (deliveryGap !== undefined) throw new Error(`${entry.id}: ${deliveryGap}`);
   try {
     verifyProgramPhaseEvidence(proof, row.actual as Diagnostic[], row.actualOutput, {

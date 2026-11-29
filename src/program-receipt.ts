@@ -67,7 +67,7 @@ export function programOwnedSourceLookup(files: Readonly<Record<string, string>>
   };
 }
 
-export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["programEvidence"]): string | undefined {
+export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["programEvidence"], requireWire = false): string | undefined {
   const expected = expectedProgramDelivery(input);
   const receipt = proof?.delivery;
   if (receipt === undefined) return "没有从实际检查器取得 Program 输入证据";
@@ -75,6 +75,9 @@ export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["p
     return "交付给检查器的虚拟文件树与官方输入不一致";
   }
   if (receipt.pre === undefined || receipt.post === undefined || receipt.pre === null || receipt.post === null) return "缺少两遍 Program 输入证据";
+  if (requireWire && (receipt.pre.wireVfsSha256 !== receipt.vfsSha256 || receipt.post.wireVfsSha256 !== receipt.vfsSha256)) {
+    return "两遍 Program 实际发送的完整虚拟文件树与预期不一致，或未取得传输证据";
+  }
   if (receipt.pre.snapshotId === receipt.post.snapshotId) return "两次 Program 使用了同一个快照";
   const lookup = programOwnedSourceLookup(expected.files, expected.symlinks, input.program?.caseSensitive ?? true);
   const sourceKey = (path: string) => input.program?.caseSensitive === false ? path.toLowerCase() : path;

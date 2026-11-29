@@ -114,14 +114,16 @@ test("owned path normalization supports explicit links and case policy, excludes
   expect(() => programOwnedSourceLookup({ "/A.ts": "a", "/a.ts": "b" }, {}, false)).toThrow("重名文件");
 });
 
-async function realCheck(source: ProjectInput, corruptDependency = false) {
+async function realCheck(source: ProjectInput, corruption: boolean | "delete" | "package" = false) {
   const reads: string[] = [];
   const adapter = new Ts7ApiAdapter({ programRoot: "/", programApiFactory: async request => {
     const api = new API({ cwd: request.cwd, useCaseSensitiveFileNames: request.caseSensitive });
     const create = api.createSnapshot.bind(api);
     api.createSnapshot = (async (params?: CreateSnapshotParams) => {
       const delivered = structuredClone(params);
-      if (corruptDependency) delivered!.fileSystem!.files!["/.src/mod1.ts"] = "export = class {}";
+      if (corruption === true) delivered!.fileSystem!.files!["/.src/mod1.ts"] = "export = class {}";
+      if (corruption === "delete") delete delivered!.fileSystem!.files!["/.src/mod1.ts"];
+      if (corruption === "package") delivered!.fileSystem!.files!["/.src/package.json"] = '{"type":"module"}';
       const snapshot = await create(delivered ?? {});
       for (const program of snapshot.operation.createdPrograms ?? []) {
         const getSource = program.getSourceFile.bind(program);
@@ -144,6 +146,18 @@ test("real fixed TS7: cloned non-root delivery corruption is rejected, correct i
   expect(changed.outcome.diagnostics.map(d => d.code)).toContain(2339);
   expect(verifyProgramDelivery(input, changed.outcome.programEvidence)).toContain("文件内容或选项");
   expect(changed.reads).toEqual(["/.src/mod1.ts", "/.src/use.ts", "/.src/mod1.ts", "/.src/use.ts"]);
+}, 30_000);
+
+test("real TS7 outgoing VFS receipts detect omitted dependencies and changed non-source files", async () => {
+  const control = await realCheck(input);
+  expect(verifyProgramDelivery(input, control.outcome.programEvidence, true)).toBeUndefined();
+  for (const corruption of ["delete", "package"] as const) {
+    const { outcome } = await realCheck(input, corruption);
+    expect(outcome.status).toBe("ok");
+    expect(outcome.programEvidence?.delivery?.pre.wireVfsSha256).toBeUndefined();
+    expect(outcome.programEvidence?.delivery?.post.wireVfsSha256).toBeUndefined();
+    expect(verifyProgramDelivery(input, outcome.programEvidence, true)).toContain("实际发送的完整虚拟文件树");
+  }
 }, 30_000);
 
 test("real fixed TS7: loaded symlink dependencies and BOM/case-insensitive paths verify", async () => {
