@@ -10,6 +10,7 @@ export interface CoverageSummary {
   /** null until the configured IDs are reconciled against the official runner. */
   official: number | null;
   records: number;
+  enumeratedCategories?: readonly { name: string; instances: number }[];
   restored: number;
   executed: number;
   compared: number;
@@ -43,9 +44,10 @@ export function countCoverage(rows: readonly CaseCoverage[], official: number | 
 
 export function coverageHeadline(c: CoverageSummary): string {
   const complete = c.official !== null && c.official > 0 && c.uncovered === 0;
+  const categories = c.enumeratedCategories?.map(({ name, instances }) => `${name} ${instances}`).join("、");
   return `${complete ? "官方范围已全部核对" : "覆盖不完整"}｜官方实例总数 ${c.official ?? "尚未核实"}｜` +
     `已还原 ${c.restored}｜已执行 ${c.executed}｜已比较 ${c.compared}｜候选配置拒绝 ${c.rejected}｜` +
-    `候选崩溃 ${c.crashed}｜候选超时 ${c.timedOut}｜测试器未覆盖 ${c.uncovered}（本次 ${c.records} 条记录内）`;
+    `候选崩溃 ${c.crashed}｜候选超时 ${c.timedOut}｜测试器未覆盖 ${c.uncovered}（本次 ${c.records} 条记录内）${categories ? `｜已枚举的官方类别：${categories}` : ""}`;
 }
 
 export const uncoveredStageLabels: Record<UncoveredStage, string> = {

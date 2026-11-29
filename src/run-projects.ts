@@ -16,6 +16,7 @@ export interface ProjectSuite {
   cases: readonly PlannedProjectCase[];
   /** Present only for the official runner's verified, exhaustive instance set. */
   verifiedOfficialIds?: readonly string[];
+  enumeratedCategories?: readonly { name: string; instances: number }[];
 }
 
 async function recover<T>(read: () => T | Promise<T>, label: string): Promise<T | { status: "uncovered"; reason: string }> {
@@ -28,7 +29,7 @@ async function recover<T>(read: () => T | Promise<T>, label: string): Promise<T 
 
 /** Run each planned instance exactly once. Reports describe gaps even if no case could be compared. */
 export async function runProjectSuite(suite: ProjectSuite, check: ProjectChecker | undefined, meta: RunMeta,
-  output: { dir: string; report?: boolean }, equivalentCodes?: readonly (readonly number[])[]) {
+  output: { dir: string; report?: boolean }, equivalentCodes?: readonly (readonly number[])[], options: { supportsProgramInput?: boolean } = {}) {
   const ids = new Set(suite.cases.map((entry) => entry.id));
   if (ids.size !== suite.cases.length || ids.has("")) throw new Error("Project plan has invalid or duplicate case IDs");
   const official = suite.verifiedOfficialIds;
@@ -40,9 +41,10 @@ export async function runProjectSuite(suite: ProjectSuite, check: ProjectChecker
     const restoration = await recover(entry.restore, "无法还原项目");
     const reference = restoration.status === "ok" ? await recover(entry.reference, "无法验证参考结果")
       : { status: "uncovered" as const, reason: restoration.reason };
-    records.push(await runProjectCase(entry.id, restoration, reference, check, equivalentCodes));
+    records.push(await runProjectCase(entry.id, restoration, reference, check, equivalentCodes, options.supportsProgramInput === true));
   }
   meta.coverage = countCoverage(records.map(({ coverage }) => coverage), official?.length ?? null);
+  if (suite.enumeratedCategories !== undefined) meta.coverage.enumeratedCategories = suite.enumeratedCategories;
   meta.executionFailures = records.flatMap((record) => record.coverage.result === "crash" || record.coverage.result === "timeout"
     ? [{ id: record.id, side: "candidate", status: record.coverage.result, reason: record.skipReason ?? record.coverage.result }] : []);
   const metrics = summarize(records, meta);

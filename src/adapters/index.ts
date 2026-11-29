@@ -44,7 +44,16 @@ export const ADAPTER_NAMES = [
   "cli:<bin>",
 ] as const;
 
-export async function createAdapter(name: string): Promise<Adapter> {
+export interface CreateAdapterOptions {
+  /**
+   * Official Program suite mode. It gives TS7 a fixed virtual root and a
+   * case-sensitive API session; ordinary CLI/config/legacy callers keep the
+   * historical cwd and case sensitivity.
+   */
+  officialProgram?: boolean;
+}
+
+export async function createAdapter(name: string, options: CreateAdapterOptions = {}): Promise<Adapter> {
   if (name === "tsc-cli" || name.startsWith("tsc-cli:")) {
     // `tsc-cli:<bin>` 允许一次运行里显式指定另一个 tsc（跨版本对照），
     // 缺省取 TSC_COMPA_ADAPTER_TSC，再退到期望源用的 TSC_BIN。
@@ -58,7 +67,14 @@ export async function createAdapter(name: string): Promise<Adapter> {
     const extraArgs = (process.env.TSC_COMPA_ADAPTER_ARGS ?? "").split(/\s+/).filter((s) => s.length > 0);
     return new TscCliAdapter({ name: embedded.length > 0 ? name : "tsc-cli", bin, extraArgs });
   }
-  if (name === "ts7-api") return new Ts7ApiAdapter();
+  if (name === "ts7-api") return new Ts7ApiAdapter(options.officialProgram === true ? {
+    // Synthetic Programs share the canonical virtual root, while one reusable
+    // API session is opened for every exact (cwd, case sensitivity) pair.
+    // Legacy callers retain their historical session unchanged.
+    programRoot: "/",
+    useCaseSensitiveFileNames: true,
+    programTimeoutMs: 30_000,
+  } : {});
   if (name === "tsrs-async") return createTsrsAsyncAdapter();
   if (name === "bun-check" || name.startsWith("bun-check:")) {
     // 只用显式指定的固定版本：不把当前 runner 的 Bun 当成候选。
