@@ -77,3 +77,16 @@ test("data writes compare with the current tip on every optimistic push retry", 
   expect(workflow).toContain(".run_attempt == 1");
   expect(write.slice(0, push)).not.toContain("cp -R official-coverage");
 });
+
+
+test("the publisher marks absent TS7 transpile input as a gap instead of zero rows", () => {
+  const workflow = read(".github/workflows/publish-official-coverage.yml");
+  expect(workflow).toContain('gh run download "$RUN_ID" -n official-ts71-transpile -D artifacts/transpile');
+  expect(workflow).toContain("record a publication gap, not zero rows");
+  expect(workflow).toContain('--transpile=5.9.3 artifacts/js-5.9.3/transpile-inventory.json');
+  expect(workflow).toContain('--transpile=6.0.3 artifacts/js-6.0.3/transpile-inventory.json');
+  expect(workflow).toContain('test -f "artifacts/js-$version/transpile-inventory.json"');
+  expect(workflow).toContain('args+=(--transpile=7.1.0-beta artifacts/transpile/transpile-inventory.json)');
+  expect(workflow).toContain('args+=(--gap=7.1.0-beta official-ts71-transpile "可选官方转译工件未随本次可信运行提供；保留已有快照，不按 0 条计")');
+  expect(workflow).not.toContain("official-js-transpile");
+});

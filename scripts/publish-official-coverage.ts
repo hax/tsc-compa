@@ -29,6 +29,7 @@ import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
 
 const HASH = /^[a-f0-9]{64}$/;
+const ARTIFACT = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 const PINS = {
   "5.9.3": { commit: "c63de15a992d37f0d6cec03ac7631872838602cb", tag: "v5.9.3" },
   "6.0.3": { commit: "050880ce59e30b356b686bd3144efe24f875ebc8", tag: "v6.0.3" },
@@ -45,7 +46,7 @@ export interface OfficialProducerInput {
 
 const WORKFLOW = "official-project-coverage";
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
-const KINDS = ["js-reference", "js-projects-reference", "ts7-program", "ts7-cli", "ts7-cli-fixture"] as const;
+const KINDS = ["js-reference", "js-projects-reference", "transpile-reference", "ts7-program", "ts7-cli", "ts7-cli-fixture"] as const;
 type Kind = (typeof KINDS)[number];
 type Version = keyof typeof PINS;
 type Row = Record<string, unknown>;
@@ -65,6 +66,7 @@ const TS7_CLI_IDENTITY = {
 } as const;
 const TS7_CORPUS = `microsoft/TypeScript@${PINS["7.1.0-beta"].commit}`;
 const TS7_CLI_ADAPTER = "tsc-cli:node_modules/typescript-7-1/bin/tsc";
+const TS7_TRANSPILE_SOURCE_SHA256 = "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2";
 type CandidateIdentity = { adapter: string; version: string; wrapperSha256: string; sdkSha256: string | null; nativeSha256: string };
 type SelfCalibration = { status: "verified" | "unverifiable"; pass: number; fail: number; otherFailures: { id: string; result: "timeout" | "configuration-rejected" | "crash" }[]; differences: { id: string }[] } | null;
 
@@ -181,6 +183,125 @@ function jsReference(inputDir: string, version: Version, workflowNameOverride?: 
     fixture: null as { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
       delivered: number; scope: string } | null,
     rows,
+  };
+}
+
+/* ---------------------------------- Official TranspileRunner ---------------------------------- */
+
+type TranspileRecord = { id: string; source: string; configuration: string; kind: "js" | "declaration";
+  officialTest: string; coverage: Row; referenceCheck: { status: "passed" | "failed" | "not-verified" };
+  sourceSha256: string | null; baselineSha256: string | null };
+
+function transpileSnapshot(inputPath: string, version: Version, workflowNameOverride?: string) {
+  rejectTransientFile(inputPath);
+  const inventory = object(readJson(inputPath), "transpile-inventory.json");
+  const schema = version === "7.1.0-beta" ? "tsc-compa-official-ts71-transpile" : "tsc-compa-official-js-transpile";
+  if (inventory.schema !== schema || inventory.version !== 1) fail(`${version} transpile inventory has an unexpected schema`);
+  const authority = object(inventory.authority, "transpile.authority");
+  if (authority.category !== "transpile") fail("transpile inventory is not in the official transpile category");
+  const pin = PINS[version];
+  const corpus = version === "7.1.0-beta" ? authority : object(authority.corpus, "transpile.authority.corpus");
+  if (corpus.commit !== pin.commit || corpus.version !== version) fail("transpile inventory does not use the pinned corpus");
+  const runnerSha256 = version === "7.1.0-beta"
+    ? null : hash(authority.runnerSha256, "transpile.authority.runnerSha256")!;
+  const transpileSourceSha256 = version === "7.1.0-beta"
+    ? hash(authority.sourceSha, "transpile.authority.sourceSha")! : null;
+  if (transpileSourceSha256 !== null && transpileSourceSha256 !== TS7_TRANSPILE_SOURCE_SHA256) {
+    fail("TS7 transpile inventory is not the pinned TranspileBaselineRunner source");
+  }
+  const rawSources = inventory.sources;
+  const sourceHashes = new Map<string, string>();
+  if (rawSources !== undefined) {
+    for (const [index, entry] of array(rawSources, "transpile.sources").entries()) {
+      const source = object(entry, `transpile.sources[${index}]`);
+      const path = text(source.source, `transpile.sources[${index}].source`);
+      if (!/^transpile\/[A-Za-z0-9_.@+/-]+\.(?:ts|tsx)$/.test(path)) fail(`transpile source ${path} is not a case path`);
+      if (sourceHashes.has(path)) fail(`transpile inventory repeats source ${path}`);
+      sourceHashes.set(path, hash(source.sha256, `transpile.sources[${index}].sha256`)!);
+    }
+  }
+  const records: TranspileRecord[] = array(inventory.records, "transpile.records").map((entry, index) => {
+    const row = object(entry, `transpile.records[${index}]`);
+    const id = text(row.id, `transpile.records[${index}].id`);
+    const source = text(row.source, `transpile.records[${index}].source`);
+    const kind = text(row.kind, `transpile.records[${index}].kind`);
+    const officialTest = text(row.officialTest, `transpile.records[${index}].officialTest`);
+    if (kind !== "js" && kind !== "declaration") fail(`${id} has an unknown output kind`);
+    const prefix = `${source}#`, suffix = `:${kind}`;
+    const derivedConfiguration = id.startsWith(prefix) && id.endsWith(suffix) ? id.slice(prefix.length, -suffix.length) : "";
+    const configuration = row.configuration === undefined ? derivedConfiguration
+      : text(row.configuration, `transpile.records[${index}].configuration`);
+    if (configuration.length === 0 || /[\u0000-\u001f]/.test(configuration)) fail(`${id} has an unsafe configuration`);
+    if (id !== `${source}#${configuration}:${kind}`) fail(`${id} does not match its source, configuration and output kind`);
+    const rowSourceSha = row.sourceSha256 === undefined ? null : hash(row.sourceSha256, `${id}.sourceSha256`);
+    if (version === "7.1.0-beta") {
+      if (rowSourceSha === null) fail(`${id} lacks its source hash`);
+      const previous = sourceHashes.get(source);
+      if (previous !== undefined && previous !== rowSourceSha) fail(`${id} source hash does not match its source`);
+      sourceHashes.set(source, rowSourceSha!);
+    }
+    const expectedSourceSha = sourceHashes.get(source);
+    if (expectedSourceSha === undefined) fail(`${id} is not backed by a listed transpile source`);
+    if (rowSourceSha !== null && rowSourceSha !== expectedSourceSha) fail(`${id} source hash does not match the listed source`);
+    const coverage = object(row.coverage, `${id}.coverage`);
+    if (!exactKeys(coverage, "result stage restored executed reason") || coverage.result !== "uncovered" ||
+        coverage.stage !== "input" || coverage.restored !== false || coverage.executed !== false ||
+        text(coverage.reason, `${id}.coverage.reason`).length === 0) {
+      fail(`${id} must remain an unattempted input-stage gap, never a candidate comparison`);
+    }
+    const rawReference = row.referenceCheck;
+    const status = typeof rawReference === "string" ? rawReference
+      : text(object(rawReference, `${id}.referenceCheck`).status, `${id}.referenceCheck.status`);
+    if (status !== "passed" && status !== "failed" && status !== "not-verified") fail(`${id} has an unknown official output-baseline status`);
+    const baselineSha256 = row.baselineSha256 === undefined || row.baselineSha256 === null
+      ? null : hash(row.baselineSha256, `${id}.baselineSha256`)!;
+    if (status === "passed" && version === "7.1.0-beta" && baselineSha256 === null) {
+      fail(`${id} passed without a baseline hash`);
+    }
+    return { id, source, configuration, kind: kind as "js" | "declaration", officialTest, coverage,
+      referenceCheck: { status: status as "passed" | "failed" | "not-verified" }, sourceSha256: expectedSourceSha!, baselineSha256 };
+  });
+  const ids = new Set<string>();
+  for (const record of records) {
+    if (ids.has(record.id)) fail(`transpile inventory has a duplicate ID ${record.id}`);
+    ids.add(record.id);
+  }
+  const coveredSources = new Set(records.map(({ source }) => source));
+  for (const source of sourceHashes.keys()) {
+    if (!coveredSources.has(source)) fail(`transpile inventory sources includes an uncovered source: ${source}`);
+  }
+  const passed = records.filter(({ referenceCheck }) => referenceCheck.status === "passed").length;
+  const failed = records.filter(({ referenceCheck }) => referenceCheck.status === "failed").length;
+  const notRun = records.filter(({ referenceCheck }) => referenceCheck.status === "not-verified").length;
+  const coverage = object(inventory.coverage, "transpile.coverage");
+  const sourceCount = coveredSources.size;
+  if (count(coverage.sources, "transpile.coverage.sources") !== sourceCount ||
+      count(coverage.official, "transpile.coverage.official") !== records.length ||
+      count(coverage.restored, "transpile.coverage.restored") !== 0 ||
+      count(coverage.executed, "transpile.coverage.executed") !== 0 ||
+      count(coverage.compared, "transpile.coverage.compared") !== 0 ||
+      count(coverage.uncovered, "transpile.coverage.uncovered") !== records.length) {
+    fail("transpile coverage summary contradicts its per-case evidence");
+  }
+  if (inventory.referenceChecks !== undefined && inventory.referenceChecks !== null) {
+    const checks = object(inventory.referenceChecks, "transpile.referenceChecks");
+    if (checks.passed !== passed || checks.failed !== failed || checks["not-verified"] !== notRun ||
+        array(checks.otherFailures, "transpile.referenceChecks.otherFailures").length !== 0) {
+      fail("transpile reference summary contradicts its per-case evidence");
+    }
+  }
+  return {
+    kind: "transpile-reference" as const, version,
+    label: `TypeScript ${version} · 官方 TranspileRunner 输出基线（参考）`,
+    source: sourceFor(version, runnerSha256, sourceWorkflow(workflowNameOverride,
+      version === "7.1.0-beta" ? "official-ts71-transpile" : "official-js-reference")),
+    categories: [{ name: "transpile", instances: records.length }],
+    counts: { enumeratedInstances: records.length, comparedInstances: 0, uncoveredInstances: records.length },
+    referenceOutcomes: { passed, failed, notRun },
+    referenceChecks: null, selfCalibration: null, candidate: null, fixture: null,
+    rows: records.sort((a, b) => a.id.localeCompare(b.id)),
+    transpileSourceSha256,
+    referenceSourceSha256: transpileSourceSha256,
   };
 }
 
@@ -571,12 +692,36 @@ const rowsEnumerated = (categories: readonly { instances: number }[]): number =>
 
 /* ---------------------------------- Output ---------------------------------- */
 
+export interface OfficialCoverageGapInput {
+  kind: "transpile-reference";
+  version: Version;
+  artifact: string;
+  reason: string;
+}
+
+function validateGaps(value: readonly OfficialCoverageGapInput[] | undefined): OfficialCoverageGapInput[] {
+  const gaps = value ?? [];
+  const seen = new Set<string>();
+  return gaps.map((gap) => {
+    if (gap.kind !== "transpile-reference") fail("gap kind must be transpile-reference");
+    if (gap.version !== "7.1.0-beta") fail("only the TS7 transpile reference can be an optional publication gap");
+    if (!ARTIFACT.test(gap.artifact)) fail("gap artifact name is unsafe");
+    if (gap.reason.length === 0 || gap.reason.length > 240) fail("gap reason must contain 1 through 240 characters");
+    const key = `${gap.kind}:${gap.version}`;
+    if (seen.has(key)) fail(`duplicate gap ${key}`);
+    seen.add(key);
+    return { kind: "transpile-reference" as const, version: gap.version, artifact: gap.artifact, reason: gap.reason };
+  });
+}
+
 export interface OfficialCoverageBuildOptions {
   jsInventory?: { version: Version; directory: string; workflow?: string }[];
   jsProjects?: { version: Version; file: string; workflow?: string }[];
   program?: { version: Version; summary: string; workflow?: string };
   cli?: { version: Version; directory: string; workflow?: string };
   cliFixture?: { version: Version; report: string; libs: string; workflow?: string };
+  transpile?: { version: Version; inventory: string; workflow?: string }[];
+  gaps?: OfficialCoverageGapInput[];
   generatedAt?: string;
   producer?: OfficialProducerInput;
 }
@@ -592,13 +737,19 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     candidate: CandidateIdentity | null;
     fixture: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
       delivered: number; scope: string } | null;
-    rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null };
+    rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
+    transpileSourceSha256?: string | null; referenceSourceSha256?: string | null };
   const candidates: Candidate[] = [];
+  const gaps = validateGaps(options.gaps);
   const generatedAt = options.generatedAt === undefined ? new Date().toISOString() : timestamp(options.generatedAt, "generatedAt");
   const producer = options.producer === undefined ? null : parseProducerInput(options.producer);
   for (const input of options.jsInventory ?? []) {
     if (input.version === "7.1.0-beta") fail("JS reference inventory requires TS 5.9.3 or 6.0.3");
     const snapshot = jsReference(input.directory, input.version, input.workflow);
+    candidates.push({ ...snapshot, generatedAt, producer });
+  }
+  for (const input of options.transpile ?? []) {
+    const snapshot = transpileSnapshot(input.inventory, input.version, input.workflow);
     candidates.push({ ...snapshot, generatedAt, producer });
   }
   for (const input of options.jsProjects ?? []) {
@@ -627,21 +778,30 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     kinds.add(key);
     rejectTransient(snapshot.source, `${snapshot.kind} source`);
   }
+  for (const gap of gaps) {
+    if (candidates.some((snapshot) => snapshot.kind === gap.kind && snapshot.version === gap.version)) {
+      fail(`gap ${gap.kind}:${gap.version} also has evidence in this build`);
+    }
+  }
   const evidence = candidates.map((snapshot) => {
     const id = snapshot.kind === "js-reference" ? `js-${snapshot.version}` :
       snapshot.kind === "js-projects-reference" ? `js-projects-${snapshot.version}` :
-      snapshot.kind === "ts7-program" ? "ts7-program" : snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" : "ts7-cli";
+      snapshot.kind === "transpile-reference" ? `transpile-${snapshot.version}` :
+      snapshot.kind === "ts7-program" ? "ts7-program" :
+      snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" : "ts7-cli";
     const records = snapshot.rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
     const bytes = gzipSync(Buffer.from(records));
     return { id, snapshot, rowCount: snapshot.rows.length, bytes, sha256: sha256(bytes), records };
   });
   const snapshots = evidence.map(({ id, snapshot, rowCount, bytes, sha256: digest }) => {
-    const { rows: _rows, generatedAt, ...rest } = snapshot;
+    const { rows: _rows, generatedAt, transpileSourceSha256, referenceSourceSha256: _referenceSourceSha256, ...rest } = snapshot;
     return { ...rest, id, generatedAt: generatedAt ?? new Date().toISOString(), fixture: snapshot.fixture ?? null,
+      referenceOutcomes: (snapshot as { referenceOutcomes?: unknown }).referenceOutcomes ?? null,
+      transpileSourceSha256: transpileSourceSha256 ?? null,
       evidence: { file: `evidence/${id}.jsonl.gz`, format: "jsonl+gzip" as const,
         bytes: bytes.byteLength, records: rowCount, sha256: digest } };
   });
-  return { index: { schemaVersion: 1, snapshots: snapshots as never }, evidence };
+  return { index: { schemaVersion: 1, snapshots: snapshots as never, gaps }, evidence };
 }
 
 export function writeOfficialCoverage(out: string, built: ReturnType<typeof buildOfficialCoverage>): void {
@@ -706,6 +866,18 @@ function main(args: string[]): void {
       if (!flag.startsWith("--generated-at=")) index++;
       continue;
     }
+    if (flag === "--gap" || flag.startsWith("--gap=")) {
+      const suppliedVersion = flag.startsWith("--gap=") ? flag.slice("--gap=".length) : value;
+      if (!suppliedVersion) throw new Error("--gap requires a version, artifact and reason");
+      const version = pinFor(suppliedVersion);
+      const valueIndex = flag.startsWith("--gap=") ? index + 1 : index + 2;
+      const artifact = args[valueIndex];
+      const reason = args[valueIndex + 1];
+      if (!artifact || !reason) throw new Error("--gap requires a version, artifact and reason");
+      (options.gaps ??= []).push({ kind: "transpile-reference", version, artifact, reason });
+      index = valueIndex + 1;
+      continue;
+    }
     const [name, version] = flag.split("=", 2);
     const versionArg = version ?? args[index + 1];
     const versionValue = pinFor(versionArg ?? "");
@@ -716,6 +888,7 @@ function main(args: string[]): void {
     else if (name === "--js-projects") options.jsProjects!.push({ version: versionValue, file: path });
     else if (name === "--program") options.program = { version: versionValue, summary: path };
     else if (name === "--cli") options.cli = { version: versionValue, directory: path };
+    else if (name === "--transpile") (options.transpile ??= []).push({ version: versionValue, inventory: path });
     else if (name === "--cli-fixture") {
       const libs = args[valueIndex + 1];
       if (!libs) throw new Error("--cli-fixture requires a version, report directory and fixture-libs.json");

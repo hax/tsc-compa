@@ -52,6 +52,7 @@
       <p><strong>覆盖不完整。</strong> 官方运行器的校准与清单对账不是候选兼容性排名，不与上面的公开报告混算。</p>
       <ul>
         <li>TS 5.9.3／6.0.3：分别记录官方 <code>compiler</code> 和 <code>conformance</code> 清单及参考基线核对；这不是候选已运行的用例数。</li>
+        <li>TranspileRunner：只发布官方输出基线（5.9.3／6.0.3 各 37 条、TS 7.1 41 条）；候选转译未执行，输出基线结果不是诊断兼容率。</li>
         <li>TS 7.1.0-beta：分开记录 Program 检查和真实 CLI 调用；尚未覆盖所有项目、构建和 watch 用例。</li>
       </ul>
       <p><a href="./official-coverage/index.html">查看固定版本官方覆盖证据与逐案下载</a> · <a href="https://github.com/hax/tsc-compa/issues/37">查看覆盖缺口</a></p>

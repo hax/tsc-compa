@@ -14,7 +14,7 @@ const pin = {
   "7.1.0-beta": { commit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", tag: null },
 } as const;
 
-type Kind = "js-reference" | "js-projects-reference" | "ts7-program" | "ts7-cli" | "ts7-cli-fixture";
+type Kind = "js-reference" | "js-projects-reference" | "transpile-reference" | "ts7-program" | "ts7-cli" | "ts7-cli-fixture";
 type Row = Record<string, unknown>;
 
 function withData(check: (root: string) => void) {
@@ -33,7 +33,7 @@ function writeSnapshot(root: string, snapshot: Record<string, unknown>, rows: Ro
   snapshot.evidence = { ...evidence, file: `evidence/${id}.jsonl.gz`, format: "jsonl+gzip", bytes: bytes.byteLength,
     records: rows.length, sha256: sha256(bytes) };
   writeFileSync(join(evidenceDir, `${id}.jsonl.gz`), bytes);
-  const index = { schemaVersion: 1, snapshots: [snapshot] };
+  const index = { schemaVersion: 1, snapshots: [snapshot], gaps: [] };
   writeFileSync(join(source, "index.json"), `${JSON.stringify(index, null, 2)}\n`);
 }
 
@@ -43,12 +43,14 @@ const sourceFor = (version: keyof typeof pin) => ({ repository: "microsoft/TypeS
 function snapshot(id: string, kind: Kind, version: keyof typeof pin, counts: Record<string, unknown>,
   options: { categories?: { name: string; instances: number }[]; referenceChecks?: unknown; selfCalibration?: unknown;
     fixture?: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
-      delivered: number; scope: string } } = {}) {
+      delivered: number; scope: string };
+    referenceOutcomes?: { passed: number; failed: number; notRun: number } } = {}) {
   return {
     id, kind, label: `${id} 官方证据`, version, generatedAt: "2026-11-29T12:00:00Z",
     source: sourceFor(version), producer: null, fixture: options.fixture ?? null,
     categories: options.categories ?? [{ name: "compiler", instances: 2 }, { name: "conformance", instances: 1 }],
-    counts, candidate: null, referenceChecks: options.referenceChecks ?? null, selfCalibration: options.selfCalibration ?? null,
+    counts, candidate: null, referenceChecks: options.referenceChecks ?? null,
+    referenceOutcomes: options.referenceOutcomes ?? null, selfCalibration: options.selfCalibration ?? null,
     evidence: { file: `evidence/${id}.jsonl.gz`, format: "jsonl+gzip", bytes: 0, records: 0, sha256: "0".repeat(64) },
   };
 }
@@ -67,7 +69,7 @@ test("empty or absent official-coverage data stages a real, explainable empty pa
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("尚未发布固定版本官方覆盖快照");
   expect(html).toContain("不包含外部候选");
-  expect(JSON.parse(readFileSync(join(root, "site", "official-coverage", "index.json"), "utf8"))).toEqual({ schemaVersion: 1, snapshots: [] });
+  expect(JSON.parse(readFileSync(join(root, "site", "official-coverage", "index.json"), "utf8"))).toEqual({ schemaVersion: 1, snapshots: [], gaps: [] });
 }));
 
 test("a pinned TS 5.9 reference snapshot validates every row and exposes a gzip download", () => withData((root) => {
@@ -152,7 +154,7 @@ test("snapshot ordering is deterministic by kind, version and ID", () => withDat
   const js = snapshot("js-6.0.3", "js-reference", "6.0.3", jsCounts);
   const projects = snapshot("js-projects-6.0.3", "js-projects-reference", "6.0.3", { enumeratedInstances: 1 },
     { categories: [{ name: "project", instances: 1 }], referenceChecks: { executed: 0, passed: 0, failed: 0, notRun: 1 } });
-  const index = { schemaVersion: 1, snapshots: [projects, js] };
+  const index = { schemaVersion: 1, snapshots: [projects, js], gaps: [] };
   const source = join(root, "official-coverage");
   mkdirSync(join(source, "evidence"), { recursive: true });
   for (const [value, rows] of [[js, jsRows], [projects, [{ id: "p", referenceCheck: "not-run" }]]] as const) {
@@ -244,6 +246,8 @@ test("rejects missing, duplicate, orphaned or symlinked evidence before staging"
 test("the public homepage links the durable official coverage page instead of a workflow run", () => {
   const html = readFileSync(join(import.meta.dir, "..", "site", "index.html"), "utf8");
   expect(html).toContain("./official-coverage/index.html");
+  expect(html).toContain("候选转译未执行");
+  expect(html).toContain("不是诊断兼容率");
   expect(html).not.toContain("actions/workflows/official-project-coverage.yml");
 });
 
@@ -279,11 +283,11 @@ test("monotonic producer identity prevents an older run from replacing newer evi
   current.producer = producer(200);
   const older = snapshot("js-5.9.3", "js-reference", "5.9.3", { ...jsCounts, referenceZero: 1, referenceNonzero: 2 }) as Record<string, unknown>;
   older.producer = producer(100);
-  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [current as never] }, { schemaVersion: 1, snapshots: [older as never] }))
+  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [current as never], gaps: [] }, { schemaVersion: 1, snapshots: [older as never], gaps: [] }))
     .toThrow("cannot be replaced by an older producer run");
   const sameRunOlderAttempt = { ...older, producer: producer(200, 1) } as Record<string, unknown>;
   const newerAttempt = { ...current, producer: producer(200, 2) } as Record<string, unknown>;
-  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [newerAttempt as never] }, { schemaVersion: 1, snapshots: [sameRunOlderAttempt as never] }))
+  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [newerAttempt as never], gaps: [] }, { schemaVersion: 1, snapshots: [sameRunOlderAttempt as never], gaps: [] }))
     .toThrow("cannot be replaced by an older producer run");
 });
 
@@ -291,7 +295,7 @@ test("producer-less evidence cannot overwrite an identified snapshot, but partia
   const identified = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as Record<string, unknown>;
   identified.producer = producer(300);
   const anonymous = snapshot("js-5.9.3", "js-reference", "5.9.3", { ...jsCounts, referenceZero: 0, referenceNonzero: 3 }) as Record<string, unknown>;
-  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [identified as never] }, { schemaVersion: 1, snapshots: [anonymous as never] }))
+  expect(() => mergeOfficialCoverage({ schemaVersion: 1, snapshots: [identified as never], gaps: [] }, { schemaVersion: 1, snapshots: [anonymous as never], gaps: [] }))
     .toThrow("cannot be replaced by producer-less evidence");
 
   const olderProgram = snapshot("ts7-program", "ts7-program", "7.1.0-beta", {
@@ -301,8 +305,8 @@ test("producer-less evidence cannot overwrite an identified snapshot, but partia
   }) as Record<string, unknown>;
   olderProgram.producer = producer(50);
   const merged = mergeOfficialCoverage(
-    { schemaVersion: 1, snapshots: [identified as never, olderProgram as never] },
-    { schemaVersion: 1, snapshots: [identified as never] },
+    { schemaVersion: 1, snapshots: [identified as never, olderProgram as never], gaps: [] },
+    { schemaVersion: 1, snapshots: [identified as never], gaps: [] },
   );
   expect(merged.snapshots.map((entry) => entry.id).sort()).toEqual(["js-5.9.3", "ts7-program"]);
   expect(merged.snapshots.find((entry) => entry.id === "ts7-program")?.producer?.runId).toBe(50);
@@ -359,12 +363,12 @@ test("a newer producer wins and a non-empty merged output is refused without del
   current.producer = producer(200);
   const newer = snapshot("js-5.9.3", "js-reference", "5.9.3", { ...jsCounts, referenceZero: 1, referenceNonzero: 2 }) as unknown as Record<string, unknown>;
   newer.producer = producer(300);
-  const merged = mergeOfficialCoverage({ schemaVersion: 1, snapshots: [current as never] }, { schemaVersion: 1, snapshots: [newer as never] });
+  const merged = mergeOfficialCoverage({ schemaVersion: 1, snapshots: [current as never], gaps: [] }, { schemaVersion: 1, snapshots: [newer as never], gaps: [] });
   expect((merged.snapshots[0]?.counts as { referenceZero: number }).referenceZero).toBe(1);
   const output = tmpDir();
   writeFileSync(join(output, "sentinel"), "keep");
   expect(() => writeMergedOfficialCoverage(output, {
-    index: { schemaVersion: 1, snapshots: [newer as never] }, evidence: [],
+    index: { schemaVersion: 1, snapshots: [newer as never], gaps: [] }, evidence: [],
   }, null)).toThrow("merged output must be empty");
   expect(readFileSync(join(output, "sentinel"), "utf8")).toBe("keep");
 });
@@ -388,3 +392,89 @@ test("the real data-branch merge output can be read and staged twice", () => {
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+
+const transpileRow = (id: string, source = "transpile/demo.ts") => ({
+  id, source, configuration: id.slice(id.indexOf("#") + 1, id.lastIndexOf(":")),
+  kind: id.endsWith(":declaration") ? "declaration" : "js", officialTest: `transpile test ${source}`,
+  coverage: { result: "uncovered", stage: "input", restored: false, executed: false, reason: "candidate replay absent" },
+  referenceCheck: { status: "passed" }, sourceSha256: "d".repeat(64), baselineSha256: "e".repeat(64),
+});
+
+function transpileSnapshot(rows: Row[], overrides: Record<string, unknown> = {}) {
+  return {
+    ...snapshot("transpile-5.9.3", "transpile-reference", "5.9.3", {
+      enumeratedInstances: rows.length, comparedInstances: 0, uncoveredInstances: rows.length,
+    }, { categories: [{ name: "transpile", instances: rows.length }],
+      referenceOutcomes: { passed: rows.length, failed: 0, notRun: 0 } }),
+    ...overrides,
+  };
+}
+
+test("transpile reference keeps every row unexecuted and never renders a candidate compatibility rate", () => withData((root) => {
+  const rows: Row[] = [
+    transpileRow("transpile/demo.ts#default:js"),
+    transpileRow("transpile/demo.ts#default:declaration"),
+  ];
+  writeSnapshot(root, transpileSnapshot(rows), rows);
+  stagePublicOfficialCoverage(root, join(root, "site"));
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("官方 TranspileRunner 的输出基线核对");
+  expect(html).toContain("不是候选转译或诊断兼容率");
+  expect(html).toContain("未比较不等于通过");
+  expect(html).toContain("官方输出基线：通过 2，失败 0，未完成核对 0");
+  expect(html).not.toContain("诊断命中：");
+}));
+
+test("transpile duplicate, missing, wrong-source and candidate-executed rows are rejected", () => {
+  const check = (rows: Row[], pattern: RegExp | string, overrides: Record<string, unknown> = {}) => withData((root) => {
+    writeSnapshot(root, transpileSnapshot(rows, overrides), rows);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow(pattern);
+  });
+  const row = transpileRow("transpile/demo.ts#default:js");
+  check([row, row], "duplicate ID");
+  check([{ ...row, source: "transpile/other.ts" }], "does not match its source");
+  check([{ ...row, coverage: { result: "compared", restored: true, executed: true } }], "must remain an unattempted input-stage gap");
+  check([row], "categories.instances must sum", { categories: [{ name: "transpile", instances: 2 }] });
+  check([row], "referenceOutcomes do not match", { referenceOutcomes: { passed: 0, failed: 1, notRun: 0 } });
+  check([{ ...row, sourceSha256: null }], "sourceSha256 must be a string");
+  check([{ ...row, baselineSha256: "not-a-hash" }], "baselineSha256 must be a lowercase SHA-256");
+  const ts71 = transpileRow("transpile/demo.ts#default:js");
+  const ts71Snapshot = { ...transpileSnapshot([ts71]), id: "transpile-7.1.0-beta", version: "7.1.0-beta",
+    source: { repository: "microsoft/TypeScript", commit: pin["7.1.0-beta"].commit, tag: null,
+      runnerSha256: null, workflow: "official-ts71-transpile" } };
+  withData((root) => {
+    writeSnapshot(root, ts71Snapshot, [ts71]);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("requires the pinned runner source hash");
+  });
+  withData((root) => {
+    writeSnapshot(root, { ...ts71Snapshot, transpileSourceSha256: "f".repeat(64) }, [ts71]);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("not the pinned TS7 TranspileBaselineRunner source");
+  });
+  withData((root) => {
+    writeSnapshot(root, { ...ts71Snapshot, transpileSourceSha256: "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2" }, [ts71]);
+    stagePublicOfficialCoverage(root, join(root, "site"));
+  });
+  check([row], "candidate identity is only valid", {
+    candidate: { adapter: "tsc-cli", version: "7.1.0-beta",
+      wrapperSha256: "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd", sdkSha256: null,
+      nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70" },
+  });
+});
+
+
+test("omitted optional transpile evidence is reported as a gap, not a zero-case snapshot", () => withData((root) => {
+  mkdirSync(join(root, "official-coverage", "evidence"), { recursive: true });
+  const indexPath = join(root, "official-coverage", "index.json");
+  const index = { schemaVersion: 1, snapshots: [], gaps: [{ kind: "transpile-reference", version: "7.1.0-beta",
+    artifact: "official-ts71-transpile", reason: "可选官方转译工件未随本次可信运行提供" }] };
+  writeFileSync(indexPath, JSON.stringify(index));
+  const output = join(root, "again");
+  expect(stagePublicOfficialCoverage(root, output)).toEqual({ snapshots: 0, records: 0 });
+  const html = readFileSync(join(output, "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("本次缺失的可选输入");
+  expect(html).toContain("不表示 0 条通过");
+  const staged = JSON.parse(readFileSync(join(output, "official-coverage", "index.json"), "utf8"));
+  expect(staged.snapshots).toEqual([]);
+  expect(staged.gaps).toHaveLength(1);
+}));
