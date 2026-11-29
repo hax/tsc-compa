@@ -23,7 +23,9 @@
 
 [参考工件清单](../config/evidence/ts71/README.md)保留了官方运行器先前实际执行留下的数据。新评测校验、读取这些记录，不编译 Go，也不修改发布版后端。检查器收到的输入仍须与对应的官方记录对账。如果参考工件没有证明调用，或者发布版无法收到同样的输入，就按 ID 记录缺口。
 
-Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-watch ID；它记录模拟文件事件、文件快照与官方基线，并不包括候选 watch 执行，也不定义其他 Watch 测试的分母。
+Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-watch ID；它记录模拟文件事件、文件快照与官方基线，并不包括候选 watch 执行，也不定义其他 Watch 测试的分母。历史证据以 `config/evidence/ts71/watch-exact-phases.json.gz` 保存，原始 JSON、压缩字节和 107 个 ID 均由 `config/official-ts71-watch-reference.json` 固定；可用 `bun scripts/official-ts71-watch.ts verify-history` 对真实 git baseline 逐条复验。该证据没有可核实的 Actions run／artifact 来源字段，因此不记录、也不推断 run ID。
+
+历史 Watch inventory 的 SHA-256 是 `0aa207ee…dea6`，不同于当前 CLI reference lock 的 `99a15517…c3f4`。前者是产生这批 phase 观察的历史生产输入，后者是独立运行时用于核对同一 107 个 ID 的输入；两者分开校验，不互相冒充。可移植的锁定输入包括 manifest 摘要和完整 ID 集摘要、真实 runner／testmain／probe 字节、原始与压缩证据摘要，以及真实 baseline 哈希表；`verify-history <pinned-checkout>` 固定从仓库锁读取这些值，不接受调用方传入任意 SHA。
 
 ### 公开官方覆盖证据
 

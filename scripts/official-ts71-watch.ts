@@ -5,12 +5,15 @@
 // these mock-backend timelines.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 import { sha256 } from "../src/provenance.ts";
 import { verifyCliInventory, type CliInventoryEvidence, type CliInventoryRecord } from "./official-cli-inventory.ts";
+import watchLock from "../config/official-ts71-watch-reference.json" with { type: "json" };
+import pinnedBaselines from "../config/evidence/ts71/watch-baselines.json" with { type: "json" };
 
 const packagePath = "tsc/internal/execute/tsctests";
 const baselineRoot = "tsc/testdata/baselines/reference";
@@ -18,6 +21,11 @@ const probeFile = fileURLToPath(new URL("./fixtures/official-ts71-watch-probe_te
 const manifestFile = fileURLToPath(new URL("./fixtures/official-ts71-watch-invocations.jsonl", import.meta.url));
 const byteOrder = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const fail = (reason: string): never => { throw new Error(`Invalid Watch evidence: ${reason}`); };
+const object = (value: unknown, field: string): Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return fail(`${field} must be an object`);
+  return value as Record<string, unknown>;
+};
+const string = (value: unknown, field: string): string => typeof value === "string" ? value : fail(`${field} must be a string`);
 function replaceOnce(source: string, anchor: string, replacement: string): string {
   if (source.indexOf(anchor) < 0 || source.indexOf(anchor) !== source.lastIndexOf(anchor)) return fail(`official anchor changed: ${anchor}`);
   return source.replace(anchor, replacement);
@@ -178,7 +186,122 @@ export function reconcileWatchObservations(inventory: CliInventoryEvidence, obse
     candidateGap: "候选尚未重现官方模拟文件事件、构建周期及注册 watcher 行为。", issues, records };
 }
 
+type HistoricalInput = {
+  compressedBytes: Uint8Array;
+  manifestBytes: Uint8Array;
+  probeBytes: Uint8Array;
+  runnerBytes: Uint8Array;
+  testMainBytes: Uint8Array;
+};
+
+/** The only parsing entry point. Compressed and decompressed bytes are both
+ * checked against the repository lock before the JSON is read. */
+export function verifyHistoricalWatchEvidence(input: HistoricalInput, options: { reference?: (path: string) => string | null } = {}) {
+  const pin = watchLock.watch;
+  const reference = options.reference ?? ((path: string) => (pinnedBaselines as Record<string, string>)[path] ?? null);
+  if (sha256(input.compressedBytes) !== pin.compressedSha256) return fail("compressed historical evidence SHA-256 differs from the repository lock");
+  const raw = gunzipSync(input.compressedBytes, { maxOutputLength: 64 * 1024 * 1024 });
+  if (sha256(raw) !== pin.evidenceSha256) return fail("historical evidence SHA-256 differs from the repository lock");
+  const value = object(JSON.parse(Buffer.from(raw).toString("utf8")), "historical evidence");
+  if (value.schema !== pin.schema || value.version !== pin.version || value.runnerCommit !== watchLock.typescriptCommit ||
+      value.candidateExecuted !== 0 || value.compared !== 0 || value.coverageComplete !== false ||
+      value.officialInstances !== pin.officialInstances || !Array.isArray(value.records) || !Array.isArray(value.issues)) {
+    return fail("historical evidence has an unexpected schema or official scope");
+  }
+  if ((value.records as unknown[]).length !== pin.officialInstances || (value.issues as unknown[]).length !== 0) {
+    return fail(`historical evidence does not retain all ${pin.officialInstances} official Watch invocations`);
+  }
+  const authority = object(value.authority, "historical authority");
+  if (!exactAuthorityKeys(authority)) return fail("historical authority has unexpected or missing fields");
+  const expectedAuthority = { inventorySha256: pin.inventorySha256, runnerSha256: pin.runnerSha256,
+    testMainSha256: pin.testMainSha256, probeSha256: pin.probeSha256, filter: null };
+  for (const [field, expected] of Object.entries(expectedAuthority)) {
+    const actual = field === "filter" ? authority.filter : string(authority[field], `historical authority.${field}`);
+    if (actual !== expected) fail(`historical authority.${field} differs from the repository lock`);
+  }
+  if (!exactKeys(value, "schema version scope runnerCommit officialInstances referenceMatched candidateExecuted compared coverageComplete candidateGap issues records contents authority")) {
+    fail("historical evidence has unexpected or missing top-level fields");
+  }
+  if (sha256(input.manifestBytes) !== pin.manifestSha256) fail("pinned Watch manifest SHA-256 differs from the repository lock");
+  if (sha256(input.runnerBytes) !== pin.runnerSha256) fail("historical runner SHA-256 does not match the pinned git object");
+  if (sha256(input.testMainBytes) !== pin.testMainSha256) fail("historical testMain SHA-256 does not match the pinned git object");
+  if (sha256(input.probeBytes) !== pin.probeSha256) fail("historical probe SHA-256 does not match the checked-in probe");
+  if (sha256(readFileSync(new URL("../config/evidence/ts71/watch-baselines.json", import.meta.url))) !== pin.baselineMapSha256) {
+    fail("pinned Watch baseline map SHA-256 differs from the repository lock");
+  }
+  const manifestRows = Buffer.from(input.manifestBytes).toString("utf8").trimEnd().split("\n")
+    .map((line) => object(JSON.parse(line), "pinned Watch invocation") as WatchInvocation);
+  if (manifestRows.length !== pin.officialInstances) return fail(`pinned Watch manifest does not contain ${pin.officialInstances} invocations`);
+  const manifestIds = manifestRows.map(({ id }) => id).sort(byteOrder);
+  if (sha256(JSON.stringify(manifestIds)) !== pin.idsSha256) fail("pinned Watch manifest ID list differs from the repository lock");
+  const recordIds = (value.records as unknown[]).map((entry, index) => string(object(entry, `historical records[${index}]`).id, `historical records[${index}].id`));
+  if (JSON.stringify([...recordIds].sort(byteOrder)) !== JSON.stringify(manifestIds)) {
+    fail("historical evidence record IDs do not exactly match the pinned Watch manifest");
+  }
+  const manifest: CliInventoryEvidence = { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT,
+    records: manifestRows.map((row) => ({ kind: "watch", ...row })) as CliInventoryRecord[], captured: [] };
+  const contents = object(value.contents, "historical contents");
+  const observations = (value.records as unknown[]).map((entry: unknown, index: number) => {
+    const row = object(entry, `historical records[${index}]`);
+    const id = string(row.id, `historical records[${index}].id`);
+    if (row.reference !== "baseline-matched") fail(`${id} is not a matched historical observation`);
+    const observation = object(row.observation, `${id}.observation`);
+    if (observation.id !== id) fail(`${id} outer record ID differs from observation.id`);
+    return observation as WatchObservation;
+  });
+  const capture = readWatchCapture({ observations, contents });
+  const report = reconcileWatchObservations(manifest, capture.observations, reference);
+  const phases = report.records.reduce((n, row) => n + (row.observation?.phases.length ?? 0), 0);
+  if (report.issues.length !== 0 || report.referenceMatched !== pin.officialInstances ||
+      report.referenceObserved !== pin.officialInstances || phases !== pin.phases) {
+    return fail(`historical Watch evidence failed reconciliation: ${report.issues.join("; ") || "count mismatch"}`);
+  }
+  return { ...report, phases, source: "historical-read-only" as const,
+    authority: { inventorySha256: pin.inventorySha256, runnerSha256: pin.runnerSha256,
+      testMainSha256: pin.testMainSha256, probeSha256: pin.probeSha256, filter: null } };
+}
+
+function exactAuthorityKeys(value: Record<string, unknown>): boolean {
+  const expected = ["filter", "inventorySha256", "probeSha256", "runnerSha256", "testMainSha256"];
+  return Object.keys(value).length === expected.length && Object.keys(value).every((key) => expected.includes(key));
+}
+
+function exactKeys(value: Record<string, unknown>, keys: string): boolean {
+  const expected = new Set(keys.split(" "));
+  return Object.keys(value).length === expected.size && Object.keys(value).every((key) => expected.has(key));
+}
+
 if (import.meta.main) {
+  const command = process.argv[2];
+  if (command === "verify-history") {
+    const [checkoutArg, extra] = process.argv.slice(3);
+    if (!checkoutArg || extra !== undefined) throw new Error("Usage: official-ts71-watch.ts verify-history <pinned-checkout>");
+    // Local audit mode: use the real pinned git objects and baselines.
+    const checkout = resolve(checkoutArg);
+    const git = (...args: string[]) => execFileSync("git", ["-C", checkout, ...args], { maxBuffer: 8 * 1024 * 1024 });
+    if (git("rev-parse", "HEAD").toString().trim() !== OFFICIAL_CLI_RUNNER_COMMIT) fail("wrong checkout");
+    if (git("status", "--porcelain", "--untracked-files=normal", "--", "tsc").length !== 0) fail("official checkout has tracked changes");
+    const gitShow = (rel: string) => git("show", `${OFFICIAL_CLI_RUNNER_COMMIT}:${rel}`);
+    const report = verifyHistoricalWatchEvidence({
+      compressedBytes: readFileSync(new URL("../config/evidence/ts71/watch-exact-phases.json.gz", import.meta.url)),
+      manifestBytes: readFileSync(manifestFile),
+      probeBytes: readFileSync(probeFile),
+      runnerBytes: gitShow(`${packagePath}/runner.go`),
+      testMainBytes: gitShow(`${packagePath}/testmain_test.go`),
+    }, { reference: (name: string) => {
+      try { return sha256(gitShow(`${baselineRoot}/${name}`)); }
+      catch (error) {
+        if (typeof error === "object" && error !== null && "stderr" in error &&
+            /does not exist in|exists on disk, but not in/.test(String(error.stderr))) return null;
+        throw error;
+      }
+    } });
+    console.log(JSON.stringify({ verified: true, source: report.source, officialInstances: report.officialInstances,
+      referenceMatched: report.referenceMatched, phases: report.phases, candidateExecuted: 0, compared: 0,
+      coverageComplete: false, inventorySha256: report.authority.inventorySha256,
+      compressedSha256: watchLock.watch.compressedSha256 }));
+    process.exit(0);
+  }
   const [checkoutArg, inventoryPath, outputPath, pattern, extra] = process.argv.slice(2);
   if (!checkoutArg || !inventoryPath || !outputPath || extra !== undefined) throw new Error("Usage: official-ts71-watch.ts <pinned-checkout> <cli-inventory> <report> [Go -run pattern]");
   const checkout = resolve(checkoutArg);
