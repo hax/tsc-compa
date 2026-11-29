@@ -1,11 +1,27 @@
 import { expect, test } from "bun:test";
-import { projectRegistrations } from "../scripts/official-js-project-inventory.ts";
+import { projectRegistrations, reconcileProjectReference } from "../scripts/official-js-project-inventory.ts";
 
 const path = "tests/cases/project/extends.json";
 const makeSuite = (module: string) => ({
   title: `Compiling project for extends (in project): testcase ${path} (@module: ${module})`,
   tests: ["Correct module resolution tracing", "Correct errors", "Correct JS output", "Correct declarations"].map((label) => `${label} for ${path}`),
   suites: [],
+});
+
+test("reference pass, baseline failure and absent evidence are independently recorded without candidate coverage", () => {
+  const planned = projectRegistrations(raw(), "5.9.3", sources);
+  const pass = { title: planned[0]!.officialTest, result: "pass" };
+  const fail = { title: planned[1]!.officialTest, result: "fail", reason: "Baseline differs" };
+  const evidence = (records: unknown[]) => reconcileProjectReference({ packageVersion: "5.9.3", records }, "5.9.3", planned);
+  expect(evidence([pass, fail]).records.map(({ referenceCheck }) => referenceCheck)).toEqual([
+    { status: "passed" }, { status: "failed", reason: "Baseline differs" },
+  ]);
+  const missing = evidence([pass, { title: "setup hook", result: "fail", reason: "Missing dependency" }]);
+  expect(missing.referenceChecks).toEqual({ passed: 1, failed: 0, "not-verified": 1,
+    otherFailures: [{ title: "setup hook", reason: "Missing dependency" }] });
+  expect(missing.records[1]!.coverage).toMatchObject({ executed: false, result: "uncovered" });
+  expect(() => evidence([pass, pass])).toThrow("Duplicate");
+  expect(() => evidence([{ ...pass, title: "wrong" }])).toThrow("Unregistered");
 });
 const raw = () => ({ schema: "tsc-compa-official-js-runner-raw", version: 1, loadError: null,
   runner: { packageVersion: "5.9.3" }, config: { light: true, runners: ["project"], runUnitTests: false },
