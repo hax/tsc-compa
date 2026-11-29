@@ -1,0 +1,55 @@
+# Run the fixed TS7 Go transpile baselines, independently of Program and CLI.
+name: official-ts71-transpile
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/official-ts71-transpile.yml'
+      - 'scripts/official-ts71-transpile.ts'
+      - 'test/official-ts71-transpile.test.ts'
+      - 'src/provenance.ts'
+      - 'package.json'
+      - 'bun.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: tsc
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.4
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Run and reconcile pinned TranspileRunner
+        run: |
+          set -euo pipefail
+          bun scripts/official-ts71-transpile.ts reference/corpus artifacts/transpile-inventory.json
+          jq -e '.coverage.sources == 25 and .configuredTests == 28 and .coverage.official == 41 and
+            (.records | length) == 41 and all(.records[]; .referenceCheck == "passed" and .coverage.result == "uncovered")' \
+            artifacts/transpile-inventory.json
+          echo 'TranspileRunner: 41 official output baselines passed (28 configured Go tests); no candidate replay. Coverage incomplete.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-ts71-transpile
+          path: artifacts/
+          if-no-files-found: warn

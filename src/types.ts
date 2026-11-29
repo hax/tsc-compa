@@ -4,6 +4,7 @@
 // 每案起一次的 CLI，或者下面协议定义的批量进程（推荐）。
 
 import type { ProjectInput } from "./project-input.ts";
+import type { ApiDiagnosticResponse } from "./adapters/ts7-api.ts";
 
 export type Severity = "error" | "warning";
 
@@ -150,6 +151,25 @@ export interface CaseOutcome {
   optionRejection?: OptionRejection;
   /** Evidence from the per-case subprocess, not inferred from diagnostic text. */
   processFailure?: CandidateProcessFailure;
+  /** Ordered query groups from both completed Program passes. */
+  programEvidence?: {
+    pre: readonly ProgramGroupReceipt[];
+    post: readonly ProgramGroupReceipt[];
+    /** Per-case interned SDK responses; exact final raw objects are referenced, not copied. */
+    rawDiagnostics: readonly ProgramRawDiagnosticReceipt[];
+    /** Only SDK library paths actually named by this case's diagnostic responses. */
+    sdkLibraryFiles: readonly string[];
+    postEmit: ProgramEmitReceipt;
+    preDistinct: number;
+    postDistinct: number;
+    selected: "pre-emit" | "post-emit";
+    diagnosticsSha256: string;
+    delivery?: {
+      vfsSha256: string;
+      pre: ProgramPassReceipt;
+      post: ProgramPassReceipt;
+    };
+  };
   /**
    * 完整诊断输出流（严格比较的 output 字段）：
    * - 与 official `.errors.txt` 摘要区同口径：按输出顺序拼接每条诊断的
@@ -174,6 +194,44 @@ export interface CaseOutcome {
   checkMs?: number;
   /** 实现原始输出的可保留附件（stdout/stderr），用于诊断采集问题，不参与比较。 */
   rawOutput?: { stdout?: string; stderr?: string };
+}
+
+/** Ordered SDK response group belonging to the enclosing pre/post Program delivery. */
+export interface ProgramGroupReceipt {
+  group: string;
+  count: number;
+  sha256: string;
+  /** Order and duplicates matter before canonical sorting/deduplication. */
+  diagnosticIndices: readonly number[];
+}
+
+export type ProgramRawDiagnosticReceipt =
+  | { actualIndex: number }
+  | { diagnostic: ApiDiagnosticResponse };
+
+/** Emit completion and its returned diagnostics, not emitted-file compatibility evidence. */
+export interface ProgramEmitReceipt {
+  completed: true;
+  emitSkipped?: boolean;
+  count: number;
+  sha256: string;
+  diagnosticIndices: readonly number[];
+}
+
+export interface ProgramPassReceipt {
+  id: string;
+  snapshotId: number;
+  /** Full case tree at the pinned SDK's outgoing JSON-RPC boundary. */
+  wireVfsSha256?: string;
+  cwd: string;
+  roots: readonly string[];
+  requestedOptionsSha256: string;
+  observedOptionsSha256: string;
+  observedRootHashes: Readonly<Record<string, string>>;
+  /** Actual loaded case-owned source paths from this Program's getSourceFileNames(). */
+  loadedOwnedFiles?: readonly string[];
+  /** Actual SDK getSourceFile text hashes for those paths only, not unread files or host SDK libraries. */
+  observedOwnedFileHashes?: Readonly<Record<string, string>>;
 }
 
 export interface ToolIdentity {
@@ -219,6 +277,12 @@ export interface Adapter {
    * 的冒烟模式（--mode fixed），这种模式的结果不能作为兼容性结论。
    */
   readonly fixedOptions?: CompilerOptions;
+  /**
+   * The adapter can execute ProjectInput.program (API synthetic program with
+   * in-process compiler options). CLI adapters and adapters without a verified
+   * Project-diagnostic contract must leave this false.
+   */
+  readonly supportsProgramInput?: boolean;
   init?(): Promise<void>;
   check(input: CaseInput): Promise<CaseOutcome>;
   checkProject?(id: string, input: ProjectInput): Promise<CaseOutcome>;

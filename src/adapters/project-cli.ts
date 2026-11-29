@@ -78,6 +78,10 @@ function partialResult(
  * is delegated to src/project-input.ts; this function owns lifecycle and evidence.
  */
 export function runProjectCli(id: string, input: ProjectInput, options: ProjectCliOptions): CaseOutcome {
+  // CLI flags cannot reproduce the official runner's two independent Programs.
+  if (input.program !== undefined) {
+    return { id, status: "skip", executed: false, diagnostics: [], skipReason: "CLI 无法执行官方 Program 调用" };
+  }
   // `mkdtempSync` may return a symlinked spelling of the temporary root (on
   // macOS /var/... resolves to /private/var/...). A real CLI prints its
   // physical cwd in diagnostics, so a lexically different parser root would
