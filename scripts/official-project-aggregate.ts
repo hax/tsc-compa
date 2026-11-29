@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { compareDiagnostics } from "../src/comparison.ts";
 import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverage } from "../src/coverage.ts";
-import { executableEntries, type OfficialInventory, verifyOfficialInventory } from "../src/official-inventory.ts";
+import { executableEntries, type OfficialExecutionGate, type OfficialInventory, type OfficialInventoryEntry, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import type { Diagnostic } from "../src/types.ts";
 import { verifyProgramPhaseEvidence } from "../src/program-phase-evidence.ts";
@@ -15,6 +15,11 @@ import { officialProjectCase } from "./official-project-suite.ts";
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const HASH = /^[a-f0-9]{64}$/;
+
+type RunnerExclusion = Pick<OfficialInventoryEntry, "id" | "suite" | "source"> & { reason: string } & (
+  | { kind: "source" }
+  | { kind: "configuration"; gate: Exclude<OfficialExecutionGate, "runs"> }
+);
 
 function rowCoverage(value: unknown): CaseCoverage {
   if (!isObject(value) || typeof value.restored !== "boolean" || typeof value.executed !== "boolean") throw new Error("Invalid instance evidence");
@@ -248,7 +253,15 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   // Even a flawless compiler/conformance run is not the complete TS type-check suite.
   const coverage = countCoverage(records.map((row) => row.coverage), null);
   coverage.enumeratedCategories = inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances }));
-  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors,
+  // Source exclusions are not configuration instances; keep them separate
+  // from gated configurations, candidate outcomes, and restoration gaps.
+  const runnerExclusions = inventory.entries.flatMap<RunnerExclusion>(({ id, suite, source, configuration, runnerSkipReason }) => {
+    if (configuration === null) return [{ id, suite, source, kind: "source" as const, reason: runnerSkipReason! }];
+    if (configuration.executionGate === "runs") return [];
+    return [{ id, suite, source, kind: "configuration" as const,
+      gate: configuration.executionGate, reason: configuration.executionGateReason! }];
+  });
+  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors, runnerExclusions,
     evidence: { candidateNative: native, parsedInputsSha256: parsedInputs, officialInputsSha256: officialInputs, candidate: candidateEvidence }, records };
 }
 
@@ -262,7 +275,7 @@ function main(args: string[]) {
     `按官方清单核对 ${summary.matchedIds}/${coverage.records} 个可执行实例；官方预先排除 ${summary.summary.runnerSkippedSources} 个源用例，另有 ${summary.summary.executionGatedInstances} 个配置由运行器选项限制排除。`, "",
     `兼容通过 ${summary.verdicts.pass}，失败 ${summary.verdicts.fail}（含候选崩溃、超时和配置拒绝）。`, "",
     ...Object.entries(coverage.byStage).map(([stage, n]) => `- ${uncoveredStageLabels[stage as keyof typeof uncoveredStageLabels]}：${n}`),
-    "", "逐案覆盖状态和兼容结论见 `summary.json`；原始诊断见对应的分片工件。",
+    "", "逐案覆盖状态和兼容结论见 `summary.json` 的 `records`；官方排除 ID 与原因见 `runnerExclusions`。原始诊断见对应的分片工件。",
     ...(errors.length ? ["", "## 分片问题", ...errors.map((e) => `- ${e.replaceAll("\n", " ")}`)] : []), ""];
   const markdown = lines.join("\n");
   mkdirSync(out, { recursive: true });

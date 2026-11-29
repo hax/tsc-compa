@@ -136,7 +136,7 @@ function parseConfiguration(value: unknown, field: string): OfficialConfiguratio
   const executionGate = string(config.executionGate, `${field}.executionGate`);
   if (!["runs", "skip-unsupported-option", "fatal-unsupported-option"].includes(executionGate)) fail(`${field}.executionGate is unknown`);
   const reason = config.executionGateReason === null ? null : string(config.executionGateReason, `${field}.executionGateReason`);
-  if (executionGate !== "runs" && reason === null) fail(`${field}.executionGateReason is required`);
+  if (executionGate === "runs" ? reason !== null : !reason?.trim()) fail(`${field}.executionGateReason contradicts the gate`);
   const runnerInput = config.runnerInput === undefined ? undefined : parseOfficialRunnerInput(config.runnerInput, `${field}.runnerInput`);
   return {
     name: string(config.name, `${field}.name`),
@@ -278,8 +278,8 @@ export function verifyOfficialInventory(value: unknown): OfficialInventory {
     if (status !== "enumerated" && status !== "skipped-by-runner") fail(`entries[${index}].status is unknown`);
     const configuration = entry.configuration === null ? null : parseConfiguration(entry.configuration, `entries[${index}].configuration`);
     const runnerSkipReason = entry.runnerSkipReason === null ? null : string(entry.runnerSkipReason, `entries[${index}].runnerSkipReason`);
-    if (status === "enumerated" && configuration === null) fail(`${id} must have a configuration`);
-    if (status === "skipped-by-runner" && (configuration !== null || runnerSkipReason === null)) fail(`${id} must be a skipped source with a reason`);
+    if (status === "enumerated" && (configuration === null || runnerSkipReason !== null)) fail(`${id} must have a configuration and no source skip reason`);
+    if (status === "skipped-by-runner" && (configuration !== null || !runnerSkipReason?.trim())) fail(`${id} must be a skipped source with a reason`);
     let suffix = "runner-skip";
     if (configuration !== null) {
       if (configuration.name !== "" && !SAFE_CONFIG.test(configuration.name)) fail(`${id} has an unstable configuration name`);
@@ -311,6 +311,19 @@ export function verifyOfficialInventory(value: unknown): OfficialInventory {
     if (Number(counts.enumerated > 0) + counts.skipped !== 1) fail(`${source} must have exactly one source-level status`);
     if (counts.enumerated === 1 && counts.instances === 0) fail(`${source} has no configurations`);
     if (counts.enumerated === 0 && counts.instances !== 0) fail(`${source} is skipped but has configurations`);
+  }
+  for (const category of parsedCategories) {
+    const observed = { enumeratedSources: 0, runnerSkippedSources: 0, enumeratedInstances: 0, executionGatedInstances: 0 };
+    for (const [source, counts] of bySource) {
+      if (!source.startsWith(`${category.name}/`)) continue;
+      observed.enumeratedSources += Number(counts.enumerated > 0);
+      observed.runnerSkippedSources += counts.skipped;
+      observed.enumeratedInstances += counts.instances;
+      observed.executionGatedInstances += counts.gated;
+    }
+    for (const key of Object.keys(observed) as (keyof typeof observed)[]) {
+      if (category[key] !== observed[key]) fail(`${category.name}.${key} does not match entries`);
+    }
   }
   const summary = object(root.summary, "summary");
   const parsedSummary = {
