@@ -42,11 +42,17 @@ export interface OfficialJsConfiguration {
   label: string;
   /** Settings the official runner supplied for this label, sorted by name. */
   settings: Readonly<Record<string, string>>;
-  /** Official summary-block diagnostic count, or null when no reference could be read. */
+  /**
+   * Official diagnostic count. For executed configurations this is the
+   * diagnostics array length observed from the official Program; otherwise it
+   * is the summary-block count, or null when no reference could be read.
+   */
   diagnosticCount: number | null;
+  /** Actual diagnostics from the official Program, when executed. */
+  execution: RawOfficialJsExecutionEvidence | null;
 }
 
-export type OfficialJsReferenceStatus = "errors-file" | "inferred-zero" | "inferred-unsupported";
+export type OfficialJsReferenceStatus = "errors-file" | "verified-zero" | "verified-nonzero" | "inferred-zero" | "inferred-unsupported";
 
 export interface OfficialJsReference {
   status: OfficialJsReferenceStatus;
@@ -76,8 +82,10 @@ export interface OfficialJsCategoryCount {
   defaultInstances: number;
   namedInstances: number;
   withErrorsFile: number;
-  /** Runs whose official baseline comparison passed. Always 0 until execution evidence exists. */
+  /** Executed configurations whose official Program produced zero diagnostics. */
   verifiedZero: number;
+  /** Executed configurations whose official Program produced at least one diagnostic. */
+  verifiedNonzero: number;
   /** Real errors files whose diagnostic count came from location-less/section entries. */
   withErrorsFileZeroSections: number;
   /** No errors file; an emitted artifact was seen, but that does not prove zero diagnostics. */
@@ -93,8 +101,8 @@ export interface OfficialJsInventory {
   authority: {
     corpus: OfficialJsCorpusPin;
     enumeration: "official-js-runner-registration";
-    /** This inventory records registration only; no case has been executed. */
-    execution: "not-run";
+    /** `not-run` when none, `partial` when some, `complete` when every instance was executed. */
+    execution: "not-run" | "partial" | "complete";
     /** The configuration handed to the official runner. */
     config: Readonly<Record<string, unknown>>;
     /** SHA-256 of the built runner that produced this evidence, when available. */
@@ -121,11 +129,37 @@ export interface OfficialJsReferenceEvidence {
   observedArtifact: string | null;
 }
 
+export interface RawOfficialJsInputEvidence {
+  /** Unit name passed to the official Program. */
+  name: string;
+  /** SHA-256 of the exact unit content passed to the official Program. */
+  sha256: string;
+}
+
+export interface RawOfficialJsExecutionEvidence {
+  /** `configuredName` reported by the official runner. */
+  configuredName: string;
+  /** Diagnostic array length the official Program produced. */
+  diagnosticCount: number;
+  /** Exact input units the official runner delivered to the Program. */
+  inputFiles: readonly RawOfficialJsInputEvidence[];
+  /** Whether the official runner's own errors-baseline comparison passed. */
+  baselinePassed: boolean;
+  /** Baseline comparison failure, or null when it passed. */
+  baselineFailure: string | null;
+}
+
 export interface RawOfficialJsConfiguration {
   label: string;
+  /** Present only when this exact configuration was actually executed. */
+  execution?: RawOfficialJsExecutionEvidence | null;
   /** Settings decoded from the label, retained so the evidence is self-checking. */
   settings: Readonly<Record<string, string>>;
-  /** Official diagnostic count read from the reference summary; null if unavailable. */
+  /**
+   * Official reference diagnostic count. Executed records use the observed
+   * Program count; registration-only records use the errors-file count when it
+   * is unambiguous, or null.
+   */
   diagnosticCount: number | null;
   reference: OfficialJsReferenceEvidence;
 }
@@ -186,20 +220,56 @@ export function baselineStem(source: string, label: string): string {
   const base = source.slice(source.lastIndexOf("/") + 1);
   const stem = base.replace(/\.(ts|tsx)$/, "");
   if (label === "") return stem;
-  const suffix = Object.entries(settingsFromLabel(label)).map(([key, value]) => `${key}=${value}`).join(",");
+  // The official runner lowercases both option names and values when it builds
+  // `configuredName`, so baseline filenames are always lowercase.
+  const suffix = Object.entries(settingsFromLabel(label))
+    .map(([key, value]) => `${key.toLowerCase()}=${value.toLowerCase()}`)
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .join(",");
   return `${stem}(${suffix})`;
 }
 
-export function referenceFor(stem: string, diagnosticCount: number | null, evidence: OfficialJsReferenceEvidence): OfficialJsReference {
+/** The official `configuredName`, including the source extension. */
+export function configuredNameOf(source: string, label: string): string {
+  const base = source.slice(source.lastIndexOf("/") + 1);
+  const extension = /\.(ts|tsx)$/.exec(base)?.[0];
+  if (extension === undefined) fail(`source ${source} has no .ts/.tsx extension`);
+  return `${baselineStem(source, label)}${extension}`;
+}
+
+export function referenceFor(stem: string, diagnosticCount: number | null, evidence: OfficialJsReferenceEvidence, execution: RawOfficialJsExecutionEvidence | null = null): OfficialJsReference {
   if (evidence.errorsPath !== null) {
     if (evidence.errorsSha256 === null || !SHA256.test(evidence.errorsSha256)) fail(`${stem} has an errors path without a SHA-256`);
-    if (diagnosticCount === null) fail(`${stem} has an errors file but no official diagnostic count`);
+    if (execution === null && diagnosticCount === null) fail(`${stem} has an errors file but no official diagnostic count`);
+  } else if (evidence.errorsSha256 !== null) {
+    fail(`${stem} has an errors SHA-256 without a path`);
+  }
+  if (execution !== null) {
+    if (!execution.baselinePassed) {
+      fail(`${stem} official baseline comparison failed: ${execution.baselineFailure ?? "no failure detail"}`);
+    }
+    if (diagnosticCount === null) fail(`${stem} execution has no configuration diagnostic count`);
+    if (diagnosticCount !== execution.diagnosticCount) fail(`${stem} configuration diagnostic count does not match its execution evidence`);
+    if (execution.diagnosticCount > 0 && evidence.errorsPath === null) {
+      fail(`${stem} official execution produced diagnostics without an errors baseline`);
+    }
+    const status = execution.diagnosticCount === 0 ? "verified-zero" : "verified-nonzero";
+    return {
+      status,
+      path: evidence.errorsPath,
+      sha256: evidence.errorsSha256,
+      observedArtifact: null,
+      reason: execution.diagnosticCount === 0
+        ? "official Program execution and baseline comparison produced zero diagnostics"
+        : `official Program execution and baseline comparison produced ${execution.diagnosticCount} diagnostics`,
+    };
+  }
+  if (evidence.errorsPath !== null) {
     return {
       status: "errors-file", path: evidence.errorsPath, sha256: evidence.errorsSha256, observedArtifact: null,
       reason: diagnosticCount === 0 ? "official baseline has per-file sections but a zero top-level count" : null,
     };
   }
-  if (evidence.errorsSha256 !== null) fail(`${stem} has an errors SHA-256 without a path`);
   if (diagnosticCount !== null && diagnosticCount > 0) {
     return { status: "inferred-unsupported", path: null, sha256: null, observedArtifact: evidence.observedArtifact, reason: "official diagnostic count is positive but no errors file exists" };
   }
@@ -215,19 +285,22 @@ export function referenceFor(stem: string, diagnosticCount: number | null, evide
   };
 }
 
-const emptyCounts = (): OfficialJsCategoryCount => ({ files: 0, instances: 0, defaultInstances: 0, namedInstances: 0, withErrorsFile: 0, verifiedZero: 0, withErrorsFileZeroSections: 0, inferredZeroWithArtifact: 0, inferredZeroWithoutArtifact: 0, unsupportedReference: 0 });
+const emptyCounts = (): OfficialJsCategoryCount => ({ files: 0, instances: 0, defaultInstances: 0, namedInstances: 0, withErrorsFile: 0, verifiedZero: 0, verifiedNonzero: 0, withErrorsFileZeroSections: 0, inferredZeroWithArtifact: 0, inferredZeroWithoutArtifact: 0, unsupportedReference: 0 });
 
 function summarize(entries: readonly OfficialJsInventoryEntry[]): Record<OfficialJsSuite, OfficialJsCategoryCount> {
   const categories: Record<OfficialJsSuite, OfficialJsCategoryCount> = { compiler: emptyCounts(), conformance: emptyCounts() };
   for (const entry of entries) {
     categories[entry.suite].instances++;
     if (entry.configuration.label === "") categories[entry.suite].defaultInstances++; else categories[entry.suite].namedInstances++;
-    if (entry.reference.status === "errors-file") {
+    if (entry.configuration.execution !== null) {
+      if (entry.configuration.execution.diagnosticCount === 0) categories[entry.suite].verifiedZero++;
+      else categories[entry.suite].verifiedNonzero++;
+    }
+    if (entry.reference.path !== null) {
       categories[entry.suite].withErrorsFile++;
       if (entry.configuration.diagnosticCount === 0) categories[entry.suite].withErrorsFileZeroSections++;
-      // Registration evidence never proves execution. verifiedZero stays 0.
     }
-    else if (entry.reference.status === "inferred-zero") {
+    if (entry.reference.status === "inferred-zero") {
       if (entry.reference.observedArtifact === null) categories[entry.suite].inferredZeroWithoutArtifact++;
       else categories[entry.suite].inferredZeroWithArtifact++;
     }
@@ -261,17 +334,39 @@ export function generateOfficialJsInventory(raw: RawOfficialJsRunner): OfficialJ
       for (const key of Object.keys(declared)) if (!SAFE_SETTING.test(key)) fail(`source ${file.file} has invalid setting ${key}`);
       if (JSON.stringify(settings) !== JSON.stringify(declared)) fail(`source ${file.file} settings do not match label ${config.label}`);
       const diagnosticCount = config.diagnosticCount === null ? null : count(config.diagnosticCount, `source ${file.file} diagnosticCount`);
+      const execution = config.execution ?? null;
+      if (execution !== null) {
+        const expectedName = configuredNameOf(file.file, config.label);
+        if (execution.configuredName !== expectedName) fail(`source ${file.file} execution configuredName ${execution.configuredName} does not match ${expectedName}`);
+        if (!Array.isArray(execution.inputFiles) || execution.inputFiles.length === 0) fail(`source ${file.file} execution has no input files`);
+        for (const input of execution.inputFiles) {
+          if (typeof input !== "object" || input === null || Array.isArray(input)) fail(`source ${file.file} execution has an invalid input file`);
+          const record = input as unknown as Record<string, unknown>;
+          if (typeof record.name !== "string" || record.name.length === 0) fail(`source ${file.file} execution has an input file without a name`);
+          if (typeof record.sha256 !== "string" || !SHA256.test(record.sha256)) fail(`source ${file.file} execution input ${record.name} has no SHA-256`);
+        }
+        if (typeof execution.baselinePassed !== "boolean") fail(`source ${file.file} execution has no baseline status`);
+        if (execution.baselinePassed !== (execution.baselineFailure === null)) fail(`source ${file.file} execution baseline status disagrees with failure detail`);
+        if (execution.baselineFailure !== null && typeof execution.baselineFailure !== "string") fail(`source ${file.file} execution has an invalid baseline failure`);
+        if (diagnosticCount !== null && diagnosticCount !== count(execution.diagnosticCount, `source ${file.file} execution diagnosticCount`)) {
+          fail(`source ${file.file} configuration diagnostic count does not match its execution evidence`);
+        }
+        if (execution.diagnosticCount > 0 && config.reference.errorsPath === null) {
+          fail(`source ${file.file} execution produced diagnostics without an errors baseline`);
+        }
+      }
       entries.push({
         id: `${file.file}#${config.label || "default"}`,
         suite,
         source: file.file,
         sourceSha256: file.sourceSha256,
-        configuration: { label: config.label, settings, diagnosticCount },
-        reference: referenceFor(baselineStem(file.file, config.label), diagnosticCount, config.reference),
+        configuration: { label: config.label, settings, diagnosticCount, execution },
+        reference: referenceFor(baselineStem(file.file, config.label), diagnosticCount, config.reference, execution),
       });
     }
   }
   entries.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const executed = entries.filter((entry) => entry.configuration.execution !== null).length;
   const categories = summarize(entries);
   const summary = emptyCounts();
   for (const suite of OFFICIAL_JS_SUITES) {
@@ -293,7 +388,7 @@ export function generateOfficialJsInventory(raw: RawOfficialJsRunner): OfficialJ
     authority: {
       corpus: pin,
       enumeration: "official-js-runner-registration",
-      execution: "not-run",
+      execution: executed === 0 ? "not-run" : executed === entries.length ? "complete" : "partial",
       config: { ...raw.config },
       runnerSha256: raw.runnerSha256,
       suites: [...OFFICIAL_JS_SUITES],
@@ -329,12 +424,13 @@ export function verifyOfficialJsInventory(value: unknown): OfficialJsInventory {
     const id = text(entry.id, `entries[${index}].id`);
     if (id !== `${source}#${label || "default"}`) fail(`entries[${index}].id must be ${source}#${label || "default"}`);
     const status = text(reference.status, `entries[${index}].reference.status`);
-    if (!["errors-file", "inferred-zero", "inferred-unsupported"].includes(status)) fail(`${id} has an unknown reference status`);
-    if (status === "errors-file") {
-      if (reference.path === null) fail(`${id} errors-file reference requires a path`);
-      if (reference.observedArtifact !== null) fail(`${id} errors-file must not claim an observed artifact`);
-    }
-    if (status !== "errors-file" && reference.path !== null) fail(`${id} non-errors reference must not claim a path`);
+    if (!["errors-file", "verified-zero", "verified-nonzero", "inferred-zero", "inferred-unsupported"].includes(status)) fail(`${id} has an unknown reference status`);
+    if (status === "errors-file" && reference.path === null) fail(`${id} errors-file reference requires a path`);
+    if (status === "errors-file" && reference.observedArtifact !== null) fail(`${id} errors-file must not claim an observed artifact`);
+    if ((status === "verified-zero" || status === "verified-nonzero") && reference.sha256 === null && reference.path !== null) fail(`${id} verified reference with a path requires a SHA-256`);
+    if (status !== "errors-file" && status !== "verified-zero" && status !== "verified-nonzero" && reference.path !== null) fail(`${id} inferred reference must not claim a path`);
+    if ((status === "verified-zero" || status === "verified-nonzero") && reference.observedArtifact !== null) fail(`${id} executed reference must not claim an observed artifact`);
+    if (reference.path === null && reference.sha256 !== null) fail(`${id} reference has a SHA-256 without a path`);
     if (status === "errors-file" && reference.sha256 === null) fail(`${id} errors-file reference requires a SHA-256`);
     let file = files.get(source);
     if (file === undefined) {
@@ -344,10 +440,43 @@ export function verifyOfficialJsInventory(value: unknown): OfficialJsInventory {
     } else if (file.sourceSha256 !== hash(entry.sourceSha256, `entries[${index}].sourceSha256`)) {
       fail(`source ${source} has inconsistent hashes`);
     }
+    const rawExecution = config.execution ?? null;
+    const execution = rawExecution === null ? null : (() => {
+      const value = object(rawExecution, `entries[${index}].configuration.execution`);
+      const rawInputs = value.inputFiles;
+      if (!Array.isArray(rawInputs) || rawInputs.length === 0) fail(`entries[${index}].configuration.execution.inputFiles must be a non-empty array`);
+      const inputFiles = (rawInputs as unknown[]).map((input, inputIndex) => {
+        const record = object(input, `entries[${index}].configuration.execution.inputFiles[${inputIndex}]`);
+        return {
+          name: text(record.name, `entries[${index}].configuration.execution.inputFiles[${inputIndex}].name`),
+          sha256: hash(record.sha256, `entries[${index}].configuration.execution.inputFiles[${inputIndex}].sha256`)!,
+        };
+      });
+      if (typeof value.baselinePassed !== "boolean") fail(`entries[${index}].configuration.execution.baselinePassed must be a boolean`);
+      const baselinePassed = value.baselinePassed as boolean;
+      if (value.baselineFailure !== null && typeof value.baselineFailure !== "string") fail(`entries[${index}].configuration.execution.baselineFailure must be a string or null`);
+      const baselineFailure = value.baselineFailure as string | null;
+      if (baselinePassed !== (baselineFailure === null)) fail(`entries[${index}].configuration.execution baseline status disagrees with failure detail`);
+      if (!baselinePassed) fail(`entries[${index}].configuration.execution baseline did not pass`);
+      const diagnosticCount = count(value.diagnosticCount, `entries[${index}].configuration.execution.diagnosticCount`);
+      const expectedStatus = diagnosticCount === 0 ? "verified-zero" : "verified-nonzero";
+      if (status !== expectedStatus) fail(`${id} reference status ${status} does not match executed diagnostic count ${diagnosticCount}`);
+      return {
+        configuredName: text(value.configuredName, `entries[${index}].configuration.execution.configuredName`),
+        diagnosticCount,
+        inputFiles,
+        baselinePassed,
+        baselineFailure,
+      };
+    })();
+    if (execution === null && (status === "verified-zero" || status === "verified-nonzero")) {
+      fail(`${id} verified reference requires execution evidence`);
+    }
     (file.configurations as RawOfficialJsConfiguration[]).push({
       label,
       settings: settingsFromLabel(label),
       diagnosticCount: config.diagnosticCount === null ? null : count(config.diagnosticCount, `entries[${index}].configuration.diagnosticCount`),
+      execution,
       reference: {
         errorsPath: reference.path === null ? null : text(reference.path, `entries[${index}].reference.path`),
         errorsSha256: hash(reference.sha256, `entries[${index}].reference.sha256`, true),
@@ -362,9 +491,17 @@ export function verifyOfficialJsInventory(value: unknown): OfficialJsInventory {
     runnerSha256: hash(authority.runnerSha256, "authority.runnerSha256", true),
     files: [...files.values()],
   });
+  if (authority.execution !== rebuilt.authority.execution) fail(`authority.execution must be ${rebuilt.authority.execution}`);
   const summary = object(root.summary, "summary");
-  for (const key of ["files", "instances", "defaultInstances", "namedInstances", "withErrorsFile", "verifiedZero", "withErrorsFileZeroSections", "inferredZeroWithArtifact", "inferredZeroWithoutArtifact", "unsupportedReference", "entries"] as const) {
+  for (const key of ["files", "instances", "defaultInstances", "namedInstances", "withErrorsFile", "verifiedZero", "verifiedNonzero", "withErrorsFileZeroSections", "inferredZeroWithArtifact", "inferredZeroWithoutArtifact", "unsupportedReference", "entries"] as const) {
     if (summary[key] !== rebuilt.summary[key]) fail(`summary.${key} must be ${rebuilt.summary[key]}`);
+  }
+  const categories = object(root.categories, "categories");
+  for (const suite of OFFICIAL_JS_SUITES) {
+    const declared = object(categories[suite], `categories.${suite}`);
+    for (const key of Object.keys(rebuilt.categories[suite]) as (keyof OfficialJsCategoryCount)[]) {
+      if (declared[key] !== rebuilt.categories[suite][key]) fail(`categories.${suite}.${key} must be ${rebuilt.categories[suite][key]}`);
+    }
   }
   return rebuilt;
 }

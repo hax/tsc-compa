@@ -1,7 +1,7 @@
 {
   "schema": "tsc-compa-official-js-inventory-summary",
   "version": 1,
-  "inventorySha256": "f02340370008597c351c0377027e30a32401a8c41a1e41dbee3687ff606a189c",
+  "inventorySha256": "d1664a11a50777d3666f416646f7305855796781ede130b034912a5658fac7bf",
   "corpus": {
     "version": "6.0.3",
     "commit": "050880ce59e30b356b686bd3144efe24f875ebc8",
@@ -14,10 +14,11 @@
     "defaultInstances": 10791,
     "namedInstances": 4182,
     "withErrorsFile": 9055,
-    "verifiedZero": 0,
+    "verifiedZero": 5918,
+    "verifiedNonzero": 9055,
     "withErrorsFileZeroSections": 0,
-    "inferredZeroWithArtifact": 5875,
-    "inferredZeroWithoutArtifact": 43,
+    "inferredZeroWithArtifact": 0,
+    "inferredZeroWithoutArtifact": 0,
     "unsupportedReference": 0,
     "entries": 14973
   },
@@ -28,10 +29,11 @@
       "defaultInstances": 5982,
       "namedInstances": 1294,
       "withErrorsFile": 4153,
-      "verifiedZero": 0,
+      "verifiedZero": 3123,
+      "verifiedNonzero": 4153,
       "withErrorsFileZeroSections": 0,
-      "inferredZeroWithArtifact": 3100,
-      "inferredZeroWithoutArtifact": 23,
+      "inferredZeroWithArtifact": 0,
+      "inferredZeroWithoutArtifact": 0,
       "unsupportedReference": 0
     },
     "conformance": {
@@ -40,10 +42,11 @@
       "defaultInstances": 4809,
       "namedInstances": 2888,
       "withErrorsFile": 4902,
-      "verifiedZero": 0,
+      "verifiedZero": 2795,
+      "verifiedNonzero": 4902,
       "withErrorsFileZeroSections": 0,
-      "inferredZeroWithArtifact": 2775,
-      "inferredZeroWithoutArtifact": 20,
+      "inferredZeroWithArtifact": 0,
+      "inferredZeroWithoutArtifact": 0,
       "unsupportedReference": 0
     }
   },
@@ -52,7 +55,8 @@
     "runners": [
       "compiler"
     ],
-    "runUnitTests": false
+    "runUnitTests": false,
+    "instrumented": "runtime wrapper around Harness.Compiler.doErrorBaseline"
   },
-  "execution": "not-run"
+  "execution": "complete"
 }

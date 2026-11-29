@@ -40,6 +40,8 @@ describe("official JS runner inventory", () => {
   test("flattens directories and appends the configuration in sorted key order", () => {
     expect(baselineStem("conformance/es6/Symbols/ES5SymbolProperty1.ts", "@target: es5")).toBe("ES5SymbolProperty1(target=es5)");
     expect(baselineStem("compiler/A.ts", "@module: esnext, @target: es5")).toBe("A(module=esnext,target=es5)");
+    expect(baselineStem("compiler/autoAccessor6.ts", "@target: es2015, @useDefineForClassFields: true"))
+      .toBe("autoAccessor6(target=es2015,usedefineforclassfields=true)");
     expect(baselineStem("compiler/dotted.name.ts", "")).toBe("dotted.name");
   });
 
@@ -124,24 +126,24 @@ describe("official JS runner inventory", () => {
 
 describe("pinned runtime counts", () => {
   const read = (version: string) => JSON.parse(readFileSync(new URL(`./fixtures/official-js-inventory-summary-${version}.json`, import.meta.url), "utf8"));
-  test("5.9.3 records 13,737 registered instances, none execution-verified", () => {
+  test("5.9.3 records 13,737 registered instances, all execution-verified", () => {
     const summary = read("5.9.3");
-    expect(summary.execution).toBe("not-run");
+    expect(summary.execution).toBe("complete");
     expect(summary.counts).toMatchObject({
       files: 12374, instances: 13737, defaultInstances: 11839, namedInstances: 1898,
-      withErrorsFile: 6377, verifiedZero: 0, withErrorsFileZeroSections: 0,
-      inferredZeroWithArtifact: 7299, inferredZeroWithoutArtifact: 61, unsupportedReference: 0,
+      withErrorsFile: 6377, verifiedZero: 7360, verifiedNonzero: 6377, withErrorsFileZeroSections: 0,
+      inferredZeroWithArtifact: 0, inferredZeroWithoutArtifact: 0, unsupportedReference: 0,
     });
     expect(summary.categories.compiler).toMatchObject({ files: 6483, instances: 6748 });
     expect(summary.categories.conformance).toMatchObject({ files: 5891, instances: 6989 });
   });
-  test("6.0.3 records 14,973 registered instances, none execution-verified", () => {
+  test("6.0.3 records 14,973 registered instances, all execution-verified", () => {
     const summary = read("6.0.3");
-    expect(summary.execution).toBe("not-run");
+    expect(summary.execution).toBe("complete");
     expect(summary.counts).toMatchObject({
       files: 12444, instances: 14973, defaultInstances: 10791, namedInstances: 4182,
-      withErrorsFile: 9055, verifiedZero: 0, withErrorsFileZeroSections: 0,
-      inferredZeroWithArtifact: 5875, inferredZeroWithoutArtifact: 43, unsupportedReference: 0,
+      withErrorsFile: 9055, verifiedZero: 5918, verifiedNonzero: 9055, withErrorsFileZeroSections: 0,
+      inferredZeroWithArtifact: 0, inferredZeroWithoutArtifact: 0, unsupportedReference: 0,
     });
     expect(summary.categories.compiler).toMatchObject({ files: 6537, instances: 7276 });
     expect(summary.categories.conformance).toMatchObject({ files: 5907, instances: 7697 });
