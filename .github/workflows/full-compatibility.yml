@@ -1,12 +1,6 @@
 name: full-compatibility
 
 on:
-  # Exercise the full workflow when its own orchestration changes, not on ordinary PR updates.
-  pull_request:
-    paths:
-      - .github/workflows/full-compatibility.yml
-      - scripts/full-compatibility.ts
-      - test/full-compatibility.test.ts
   workflow_dispatch:
     inputs:
       shards:
@@ -23,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: full-compatibility-${{ github.event.pull_request.number || github.ref }}-${{ inputs.reference || 'official-baseline' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: full-compatibility-${{ github.ref }}-${{ inputs.reference || 'official-baseline' }}
+  cancel-in-progress: false
 
 jobs:
   plan:

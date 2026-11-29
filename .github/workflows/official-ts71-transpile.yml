@@ -4,14 +4,6 @@ name: official-ts71-transpile
 on:
   workflow_dispatch:
   workflow_call:
-  pull_request:
-    paths:
-      - '.github/workflows/official-ts71-transpile.yml'
-      - 'scripts/official-ts71-transpile.ts'
-      - 'test/official-ts71-transpile.test.ts'
-      - 'src/provenance.ts'
-      - 'package.json'
-      - 'bun.lock'
 
 permissions:
   contents: read

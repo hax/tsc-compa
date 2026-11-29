@@ -5,9 +5,13 @@
 [接入自有检查器](NATIVE-CHECKERS.md)；该入口不参与公开报告部署。
 设计与术语见 [DESIGN.md](DESIGN.md)，参数和比较规则见 [REFERENCE.md](REFERENCE.md)。
 
+## 执行前检查用量
+
+启动手动全量前，记录固定版本、输入身份、组合／分片数、预估 runner 分钟合计、预计工件大小和保留期；首次执行或超过约定预算时由维护者确认。分片预计时间相加，不取最慢分片的时间。一次只启动一个相同输入的任务；先查已有报告和可复用工件。失败先本地复现，不自动重跑；仅文档或同步分支变化不重跑输入相同的测试。公开发布优先使用既有生产 run ID，不为发布重跑测试。
+
 ## 官方清单和候选评测分别运行
 
-- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 先从固定的 TS 7.1 官方运行器取得 `compiler`／`conformance` Program 清单，再按清单分片执行。手动在 Actions 运行时默认使用同版本 `ts7-api` 校准；同仓库 PR 要完整运行这些分片，需加 `official-project-ci` 标签。汇总工件 `official-project-summary` 对账每个 ID；即使缺片也会列出未覆盖并让 CI 失败。
+- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 先从固定的 TS 7.1 官方运行器取得 `compiler`／`conformance` Program 清单，再按清单分片执行。手动在 Actions 运行时默认使用同版本 `ts7-api` 校准；全量仅由显式手动执行或默认分支证据收集任务启动；PR 更新不启动分片。上限为 8 片；清单和汇总分别限 15 分钟与 5 分钟；所有分片共用 80 分钟的超时额度，按片数均分（此工作流配置的 job 超时总计最多 100 分钟，不含其他工作流）。汇总工件 `official-project-summary` 对账每个 ID；即使缺片也会列出未覆盖并让 CI 失败。
 - [`official-js-reference`](../.github/workflows/official-js-reference.yml) 构建固定 TS 5.9.3、6.0.3 的官方运行器，核对 `compiler`、`conformance`、ProjectRunner 的参考诊断，以及 TranspileRunner 的输出基线。工件为 `official-js-inventory-<版本>`。该工作流不运行外部候选。
 - [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 按固定 Go 官方运行器取得各配置的 JS／声明输出模式，单独运行输出基线。工件为 `official-ts71-transpile`，不执行候选。
 - `public-evaluation` 评估选定候选和已登记测试集；报告不代表整个官方范围。官方覆盖情况见[实现状态](STATUS.md#官方测试覆盖不完整)。
@@ -20,12 +24,9 @@
 
 ## CI 兼容性门禁（`smoke.yml`）
 
-`smoke.yml` 在每次 push / PR 上跑「单元测试 + 门禁式冒烟」（每次提交都要有兼容性结论）。
-`unit` job 先运行 `bun run typecheck`，再运行 `bun test ./test`；没有单独的
-typecheck job。每日 cron（`23 19 * * *`，UTC 19:23 / 北京时间 03:23，避开整点）是
-**变化驱动**的：
-先只跑 `detect` job（约半分钟），输入没变就输出「no changes, skip」并结束、不跑测试；
-有变化才跑下面的矩阵。冒烟矩阵六档：
+PR 只运行 `smoke.yml` 的一份轻量检查：类型检查、单元测试、固定版本差异探针、五个项目输入校准例和稳定的 `compat-gate` 汇总。不上传 PR 工件。分支推送、合并和定时任务不再自动启动六档兼容性矩阵。
+
+需要运行兼容性矩阵时，手动启动 `smoke`。先运行 `detect`；输入没变就跳过，有变化或勾选 `force` 才运行以下六档：
 
 | 任务项（slug） | 参考配置 | 测试集 | 参考结果来源 | 门禁规则 |
 | --- | --- | --- | --- | --- |
@@ -82,7 +83,7 @@ bun src/run.ts --baseline 6.0.3 --corpus /path/to/strada/tests/cases \
 bun src/report.ts --from .cache/run --md .cache/run/report.md --html .cache/run/report.html
 ```
 
-### 每日 cron 的变化检测（`scripts/detect-changes.ts`）
+### 手动冒烟的变化检测（`scripts/detect-changes.ts`）
 
 detect 把当前状态与「上次测试全部通过后」记录的状态（`actions/cache` 里的
 `state.json`）比较，任一变化即跑测试：
@@ -100,26 +101,21 @@ detect 把当前状态与「上次测试全部通过后」记录的状态（`act
 
 - 首次运行 / 缓存缺失视为有变化；只有测试**全部通过**后 record job 才更新状态，
   失败的输入下次会被重新判为有变化并重跑（不会把失败输入记成「已跑过」）；
-- push / PR 不走变化判定（门禁每次都要结论）；`workflow_dispatch` 默认同样先检测，
-  勾 `force` 输入可跳过检测强制跑；
-- 缓存按分支隔离：push / 手动 dispatch 的测试全部通过后保存状态（pull_request 不保存）；
-  每日 cron 在默认分支只读得到默认分支保存的状态。7 天未使用的 cache 会被 GitHub
-  清理，清理后下一次视为首次运行（多跑一次，不影响正确性）。
+- PR 轻量门禁不需要变化检测；手动执行默认先检测，可勾 `force` 跳过检测。
+- 缓存按分支隔离：只在手动六档全部通过后保存状态。若上一次状态不可用，则视为首次运行。
 
 本地模拟两种输入（改 config 文件即等价于「输入变化」）：
 
 ```bash
 # 第一次：无状态 → run=true；不改输入复跑同一条命令 → run=false；改 config → run=true
-GITHUB_EVENT_NAME=schedule GITHUB_SHA=$(git rev-parse HEAD) bun scripts/detect-changes.ts --out .cache/smoke-detect
+GITHUB_EVENT_NAME=workflow_dispatch GITHUB_SHA=$(git rev-parse HEAD) bun scripts/detect-changes.ts --out .cache/smoke-detect
 
 # 强制跑（等价于 workflow_dispatch 勾 force）；--offline 可跳过网络查询
-GITHUB_EVENT_NAME=schedule GITHUB_SHA=$(git rev-parse HEAD) bun scripts/detect-changes.ts --out .cache/smoke-detect --force
+GITHUB_EVENT_NAME=workflow_dispatch GITHUB_SHA=$(git rev-parse HEAD) bun scripts/detect-changes.ts --out .cache/smoke-detect --force
 ```
 
 要把门禁真正用于「阻断合并」，需在仓库设置里把稳定聚合 job **`compat-gate`** 设为
-required status check（它汇总 `detect` / `unit` / `smoke` / `report` 的结果：无变化时
-测试与报告 job skipped 也算通过，测试失败、detect 失败或报告生成/合并失败都会失败；
-也可同时要求 `unit` / `smoke`。分支保护是仓库设置，不在 workflow 文件里）。
+required status check。PR 上它只接受轻量检查通过且手动任务未启动；手动执行时它检查 `detect`、`unit`、矩阵与报告均符合执行计划。分支保护在仓库设置中配置。
 
 本地复现：
 
@@ -153,7 +149,7 @@ bun src/run.ts --baseline 6.0.3 --corpus /path/to/strada/tests/cases \
 
 - `smoke.yml` 的六档运行纳入 `compat-gate`。手动运行 `third-party.yml` 时，仅在官方结果对照已有
   「实现 × 参考配置」回归记录且 `limit=0` 时启用门禁。
-- 每日 cron 的变化检测只覆盖上表列出的输入：范围版本、非 GitHub 获取源、无网络/API
+- 变化检测只覆盖上表列出的输入：范围版本、非 GitHub 获取源、无网络/API
   限流时按「未变化」处理；上游发了新版本但 pin 未改不会触发重跑（需要人工改 pin，
   走推送门禁）。无变化时当天不产出新的兼容性指标，历史指标以最近一次运行为准。
 - 本地实测不等于远端 CI 通过。远端结果以对应运行的 Summary 和 artifact 为准。
@@ -225,8 +221,7 @@ bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TS71_CASES" \
 
 同一份 TS7 官方 28 例列表也用于候选适配器的端到端验证。工作流从
 `config/implementations.json` 选出支持 `7.1.0-beta-official` 的固定版本，
-用各自登记的适配器逐一运行，对照同一提交里的官方 `.errors.txt`。它在改到适配器、
-运行器或相关配置的 PR 上触发，也可以手动运行，不纳入 `smoke.yml` 的 `compat-gate`。
+用各自登记的适配器逐一运行，对照同一提交里的官方 `.errors.txt`。只手动运行，不纳入 `smoke.yml` 的 `compat-gate`。
 
 下载／构建失败、执行崩溃／超时或所有用例都跳过会使对应任务失败。单案跳过和原因
 单列（例如 Bun 1.4.x 不支持继承的 `target=es2026`），诊断差异写入报告但不阻断。
@@ -266,7 +261,7 @@ test -x "$TSRS" && bun scripts/validate-compatibility.ts "$TS71_CASES" "$OUT/tsr
 
 ## TS7 全量类型检查对照（`full-compatibility.yml`）
 
-这项评估与 `smoke.yml` 的 PR 门禁分开。合入后可从 Actions 手动运行；改变该工作流、分片脚本或其测试的 PR 也会触发默认评估。默认使用固定提交的官方 `.errors.txt`，因为参考结果不用逐案重新生成；需要独立检查官方测试框架与现场 CLI 的差异时，手动选择 `reference=tsc`。全量对照不是速度基准。
+这项评估与 `smoke.yml` 的 PR 门禁分开。只从 Actions 手动运行，不随 PR 更新。默认使用固定提交的官方 `.errors.txt`，因为参考结果不用逐案重新生成；需要独立检查官方测试框架与现场 CLI 的差异时，手动选择 `reference=tsc`。全量对照不是速度基准。
 
 计划任务清点 `compiler/` 和 `conformance/` 下的 `.ts`、`.tsx`、`.mts`、`.cts` 源文件。转译、IDE 和辅助文件不算作检查用例。默认每个候选 8 片，4 个候选共 32 个任务，最多同时跑 8 个。按源文件分片：同一源文件的配置不拆开；按配置数、测试源大小和估计的进程启动开销平衡负载。工作流使用固定的语料提交，只检出所需子目录，并优先直接调用原生 tsc，避免每案再启动 npm 的 JavaScript 启动器。
 
@@ -279,8 +274,7 @@ test -x "$TSRS" && bun scripts/validate-compatibility.ts "$TS71_CASES" "$OUT/tsr
 ## TS6 / TS7 版本差异探针（`version-probes.yml`）
 
 `bun run probes:versions` 在同一源码、相同显式选项下，断言官方 TypeScript
-`6.0.3` 和 `7.1.0-beta` 各自的逐例行为。独立 CI 任务在 PR、`main` push 和手动运行时校准
-这两个锚点，不改 28 例冒烟集合或 `compat-gate`。报告保存为 `ts-version-probes-official` artifact。
+`6.0.3` 和 `7.1.0-beta` 各自的逐例行为。PR 在轻量检查中直接运行这条命令，不上传工件。另可手动执行独立工作流并保存 `ts-version-probes-official` 工件。
 
 探针源码和来源见 [`config/version-probes`](../config/version-probes)：从两个固定官方测试集的
 诊断差异里找样本，再用固定编译器在同一配置下实测。样本分别覆盖递归 mixin 不再报错、
@@ -331,8 +325,7 @@ gh workflow run public-evaluation.yml -R hax/tsc-compa --ref main \
 选非默认分支时，只有勾选 `preview` 才允许运行；预演产物留在本次 Actions，永远不写公开报告分支。
 要在预演中重跑用例，可同时传 `-f preview=true -f force=true`。运行摘要会说明是命中后跳过、
 未命中后执行，还是启用 `force` 后执行。
-公开评测 workflow 须先存在于默认分支，才能从 GitHub 手动派发。修改评测 workflow 或相关脚本、测试的 PR
-会自动用 `typescript` / `fixed-120` 做只读验证，不读写公开数据分支。
+公开评测 workflow 须先存在于默认分支，才能从 GitHub 手动派发。要验证分支上的改动，显式选择 `preview`；PR 不自动启动评测。
 
 `plan` 用固定版本与可执行文件指纹、语料提交、用例清单／分片计划、参考来源、执行器代码、
 平台、关键选项和结果计数规则计算请求 ID。规划与执行都校验检出的语料和官方基线字节；请求还绑定各分片的输入摘要及

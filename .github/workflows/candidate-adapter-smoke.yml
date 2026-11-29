@@ -1,26 +1,14 @@
 name: candidate-adapter-smoke
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/candidate-adapter-smoke.yml
-      - config/baselines.json
-      - config/implementations.json
-      - config/smoke-cases-ts71-official.json
-      - config/tsrs-async/**
-      - scripts/install-impl.ts
-      - src/**
-      - test/tsrs-async.test.ts
-      - package.json
-      - bun.lock
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: candidate-adapter-smoke-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: candidate-adapter-smoke-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   plan:

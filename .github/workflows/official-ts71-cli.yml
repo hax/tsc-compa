@@ -4,19 +4,6 @@ name: official-ts71-cli
 on:
   workflow_dispatch:
   workflow_call:
-  pull_request:
-    paths:
-      - '.github/workflows/official-ts71-cli.yml'
-      - 'scripts/official-cli-*.ts'
-      - 'scripts/fixture-lib-candidate.ts'
-      - 'test/official-cli-*.test.ts'
-      - 'test/fixture-lib-candidate.test.ts'
-      - 'scripts/fixtures/official-cli-*'
-      - 'src/official-cli-*.ts'
-      - 'src/project-*.ts'
-      - 'src/adapters/**'
-      - 'bun.lock'
-      - 'package.json'
 
 permissions:
   contents: read
