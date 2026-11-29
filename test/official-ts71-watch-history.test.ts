@@ -1,11 +1,19 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync as gzSync } from "node:zlib";
 import { sha256 } from "../src/provenance.ts";
 import lock from "../config/official-ts71-watch-reference.json" with { type: "json" };
 import { verifyHistoricalWatchEvidence } from "../scripts/official-ts71-watch.ts";
 
-const evidence = () => gunzipSync(readFileSync(new URL("../config/evidence/ts71/watch-exact-phases.json.gz", import.meta.url)));
+const gzFile = () => readFileSync(new URL("../config/evidence/ts71/watch-exact-phases.json.gz", import.meta.url));
+const evidence = () => gunzipSync(gzFile());
+const fixture = () => ({
+  compressedBytes: gzFile(),
+  manifestBytes: readFileSync(new URL("../scripts/fixtures/official-ts71-watch-invocations.jsonl", import.meta.url)),
+  probeBytes: readFileSync(new URL("../scripts/fixtures/official-ts71-watch-probe_test.go.txt", import.meta.url)),
+  runnerBytes: readFileSync(new URL("../config/evidence/ts71/watch-runner.go", import.meta.url)),
+  testMainBytes: readFileSync(new URL("../config/evidence/ts71/watch-testmain_test.go", import.meta.url)),
+});
 
 test("historical Watch evidence is locked by raw and compressed SHA-256 without invented run IDs", () => {
   const gz = readFileSync(new URL("../config/evidence/ts71/watch-exact-phases.json.gz", import.meta.url));
@@ -36,11 +44,27 @@ test("historical Watch evidence retains all 107 official invocations and 399 pha
 test("historical verifier requires all 107 baseline matches and rejects injected mismatches", () => {
   const report = JSON.parse(evidence().toString("utf8"));
   const reference = () => null;
-  expect(() => verifyHistoricalWatchEvidence(report, { reference, expectedInventorySha256: lock.watch.inventorySha256 })).toThrow();
+  expect(() => verifyHistoricalWatchEvidence(fixture(), { reference })).toThrow();
   const mutated = JSON.parse(JSON.stringify(report));
   mutated.records[0].observation.baselineSha256 = "0".repeat(64);
-  expect(() => verifyHistoricalWatchEvidence(mutated, { reference: () => "a".repeat(64) })).toThrow();
+  const mutatedBytes = Buffer.from(JSON.stringify(mutated));
+  const gz = gzSync(mutatedBytes);
+  expect(() => verifyHistoricalWatchEvidence({ ...fixture(), compressedBytes: gz }, { reference: () => "a".repeat(64) })).toThrow();
   const wrongBlob = JSON.parse(JSON.stringify(report));
   wrongBlob.records[0].observation.baselinePath = "tscWatch/../../escape.js";
-  expect(() => verifyHistoricalWatchEvidence(wrongBlob, { reference: () => "a".repeat(64) })).toThrow();
+  expect(() => verifyHistoricalWatchEvidence({ ...fixture(), compressedBytes: gzSync(Buffer.from(JSON.stringify(wrongBlob))) },
+    { reference: () => "a".repeat(64) })).toThrow();
+});
+
+test("historical verifier binds the repo lock by default and checks outer/observation IDs", () => {
+  const good = fixture();
+  expect(verifyHistoricalWatchEvidence(good)).toMatchObject({ officialInstances: 107, referenceMatched: 107,
+    phases: 399, candidateExecuted: 0, compared: 0 });
+  const report = JSON.parse(gunzipSync(good.compressedBytes).toString("utf8"));
+  report.records[0].observation.id = "mismatch";
+  const bad = gzSync(Buffer.from(JSON.stringify(report)));
+  expect(() => verifyHistoricalWatchEvidence({ ...good, compressedBytes: bad })).toThrow("compressed historical evidence SHA-256");
+  const pin = JSON.parse(JSON.stringify(lock));
+  expect(pin.watch).toMatchObject({ manifestSha256: "11a56886451c30233d7ff516f108bd2493dc8c5d12cabb73ece52bef1ee342b5",
+    idsSha256: "25e60f0e30a23d4ac3d89cb5dbeee1ee81d01eda21b6c1b245818fbd4fba5799" });
 });

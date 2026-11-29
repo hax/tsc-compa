@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { gunzipSync } from "node:zlib";
 import lock from "../config/official-ts71-reference.json" with { type: "json" };
 import watchLock from "../config/official-ts71-watch-reference.json" with { type: "json" };
+import { verifyHistoricalWatchEvidence } from "./official-ts71-watch.ts";
 import { executableEntries, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import { verifyCliInventory, type CliInventoryEvidence } from "./official-cli-inventory.ts";
@@ -32,22 +33,28 @@ function projectCliReference(raw: CliInventoryEvidence, lane: "cli" | "build") {
 
 export function prepareReference(lane: Lane, bytes: Uint8Array) {
   const spec = lane === "watch" ? watchLock.watch : lock[lane];
-  const expected = lane === "watch" ? watchLock.watch.evidenceSha256 : spec.inventorySha256;
-  if (sha256(bytes) !== expected) throw new Error(`${lane} reference inventory SHA-256 differs from the lock`);
+  const expected = lane === "watch" ? watchLock.watch.compressedSha256 : spec.inventorySha256;
+  if (sha256(bytes) !== expected) throw new Error(`${lane} reference ${lane === "watch" ? "compressed evidence" : "inventory"} SHA-256 differs from the lock`);
+  if (lane === "watch") {
+    // The watch verifier is the only JSON parser. It validates and projects
+    // the compressed evidence, then reuse returns the same checked bytes.
+    const report = verifyHistoricalWatchEvidence({
+      compressedBytes: bytes,
+      manifestBytes: readFileSync(new URL("./fixtures/official-ts71-watch-invocations.jsonl", import.meta.url)),
+      probeBytes: readFileSync(new URL("./fixtures/official-ts71-watch-probe_test.go.txt", import.meta.url)),
+      runnerBytes: readFileSync(new URL("../config/evidence/ts71/watch-runner.go", import.meta.url)),
+      testMainBytes: readFileSync(new URL("../config/evidence/ts71/watch-testmain_test.go", import.meta.url)),
+    });
+    if (report.officialInstances !== watchLock.watch.officialInstances || report.phases !== watchLock.watch.phases) {
+      throw new Error("Watch reference does not match the pinned official scope");
+    }
+    return { output: Buffer.from(gunzipSync(bytes)), droppedProgramReceiptIds: [] as string[] };
+  }
   const raw = JSON.parse(Buffer.from(bytes).toString("utf8"));
   if (lane === "program") {
     const data = verifyOfficialInventory(raw);
     if (data.authority.runnerCommit !== lock.typescriptCommit || !data.authority.verified || executableEntries(data).length !== 13728) {
       throw new Error("Program reference does not match the pinned official scope");
-    }
-    return { output: Buffer.from(bytes), droppedProgramReceiptIds: [] as string[] };
-  }
-  if (lane === "watch") {
-    const evidence = JSON.parse(Buffer.from(bytes).toString("utf8"));
-    if (evidence.schema !== watchLock.watch.schema || evidence.version !== watchLock.watch.version ||
-        evidence.runnerCommit !== watchLock.typescriptCommit || evidence.officialInstances !== watchLock.watch.officialInstances ||
-        evidence.records?.length !== watchLock.watch.officialInstances) {
-      throw new Error("Watch reference does not match the pinned official scope");
     }
     return { output: Buffer.from(bytes), droppedProgramReceiptIds: [] as string[] };
   }
@@ -66,12 +73,14 @@ export function prepareReference(lane: Lane, bytes: Uint8Array) {
 function main([lane, output, archive, extra]: string[]) {
   if (!isLane(lane) || !output || extra !== undefined) throw new Error("Usage: reuse-official-ts71-reference.ts <program|cli|build|transpile|watch> <out> [existing-artifact.zip]");
   const spec = lane === "watch" ? watchLock.watch : lock[lane];
-  const bytes = archive === undefined
-    ? gunzipSync(readFileSync(new URL(`../config/evidence/ts71/${lane === "watch" ? "watch-exact-phases" : lane}.json.gz`, import.meta.url)), { maxOutputLength: 64 * 1024 * 1024 })
-    : (() => {
-      if (!("zipSha256" in spec) || sha256(readFileSync(archive)) !== spec.zipSha256) throw new Error(`${lane} reference archive SHA-256 differs from the lock`);
-      return execFileSync("unzip", ["-p", archive, spec.member], { maxBuffer: 64 * 1024 * 1024 });
-    })();
+  const bytes = lane === "watch"
+    ? readFileSync(new URL("../config/evidence/ts71/watch-exact-phases.json.gz", import.meta.url))
+    : archive === undefined
+      ? gunzipSync(readFileSync(new URL(`../config/evidence/ts71/${lane}.json.gz`, import.meta.url)), { maxOutputLength: 64 * 1024 * 1024 })
+      : (() => {
+        if (!("zipSha256" in spec) || sha256(readFileSync(archive)) !== spec.zipSha256) throw new Error(`${lane} reference archive SHA-256 differs from the lock`);
+        return execFileSync("unzip", ["-p", archive, spec.member], { maxBuffer: 64 * 1024 * 1024 });
+      })();
   const prepared = prepareReference(lane, bytes);
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, prepared.output);

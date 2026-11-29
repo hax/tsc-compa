@@ -7,11 +7,14 @@
     "evidenceSha256": "5fc2447837919708894ae38e028eef6e38ce91782058c93888c1ff2e90abb793",
     "compressedSha256": "b8e6919408608838846e5df289c45c68cdc0ea58c0415e75b128de3dccbea841",
     "member": "watch-exact-phases.json.gz",
+    "manifestSha256": "11a56886451c30233d7ff516f108bd2493dc8c5d12cabb73ece52bef1ee342b5",
+    "idsSha256": "25e60f0e30a23d4ac3d89cb5dbeee1ee81d01eda21b6c1b245818fbd4fba5799",
     "inventorySha256": "0aa207ee57b1e5709efe35d71a3017aea029e359edcdb98452aadb207bb0dea6",
     "officialInstances": 107,
     "phases": 399,
     "runnerSha256": "6ca6f7936e73ea5f22151416ceb9ce9105605387fac05770d53b3b456d3e1eef",
     "testMainSha256": "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800",
-    "probeSha256": "87e7b23f2f4a9348fc57b34e03161eda34aab85cac32befe2c21962f88e822fc"
+    "probeSha256": "87e7b23f2f4a9348fc57b34e03161eda34aab85cac32befe2c21962f88e822fc",
+    "baselineMapSha256": "c3338aa181c300a5239c2555fe196fa63274a547d7d8b29c1c8a518d88d176d8"
   }
 }
