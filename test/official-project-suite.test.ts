@@ -150,3 +150,22 @@ test("official inventory execution needs an actual runner input receipt and pres
     expect(restored).toMatchObject({ status: "ok", input: { program: { compilerOptions: configuration.runnerInput.compilerOptions } } });
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
+
+test("an executed official structured reference preserves spans, chains and related information", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-official-ref-"));
+  try {
+    const source = "compiler/ordinary.ts";
+    const file = join(checkout, "tsc/testdata/tests/cases", source);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, ordinarySource);
+    const inventoryEntry = entry(source, { target: "es2015" }, ordinarySource);
+    const note = { pos: 0, end: 0, code: 6203, category: 3, text: "The related declaration is here." };
+    const diagnostic = { fileName: "/.src/a.ts", pos: 0, end: 1, startPosition: { line: 0, character: 0 },
+      endPosition: { line: 0, character: 1 }, code: 2322, category: 1, text: "Type mismatch.", relatedInformation: [note], messageChain: [note] };
+    const planned = officialProjectCase(checkout, { ...inventoryEntry, reference: { status: "official-run-diagnostics", path: null,
+      sha256: null, reason: "observed in runner", runnerDiagnosticCount: 1, runnerDiagnostics: [diagnostic] } });
+    expect(await planned.restore()).toMatchObject({ status: "ok" });
+    expect(await planned.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ file: ".src/a.ts", line: 0, col: 0, width: 1,
+      code: 2322, messageChain: { children: [{ code: 6203 }] }, related: [{ code: 6203 }] }] } });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});

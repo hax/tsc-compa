@@ -13,7 +13,10 @@ import (
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/diagnosticwriter"
+	"github.com/microsoft/TypeScript/tsc/internal/locale"
 	"github.com/microsoft/TypeScript/tsc/internal/repo"
+	"github.com/microsoft/TypeScript/tsc/internal/scanner"
 	"github.com/microsoft/TypeScript/tsc/internal/testutil/harnessutil"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
@@ -30,6 +33,57 @@ type probeConfig struct {
 	SkipStatic       string            `json:"skipStatic,omitempty"`
 	SkipStaticCode   string            `json:"skipStaticCode,omitempty"`
 	DiagnosticCount  int               `json:"diagnosticCount"`
+	Diagnostics      []probeDiagnostic `json:"diagnostics,omitempty"`
+}
+
+type probeDiagnosticPosition struct {
+	Line      int `json:"line"`
+	Character int `json:"character"`
+}
+
+type probeDiagnostic struct {
+	FileName           string                   `json:"fileName,omitempty"`
+	Pos                int                      `json:"pos"`
+	End                int                      `json:"end"`
+	StartPosition      *probeDiagnosticPosition `json:"startPosition,omitempty"`
+	EndPosition        *probeDiagnosticPosition `json:"endPosition,omitempty"`
+	Code               int32                    `json:"code"`
+	Category           int                      `json:"category"`
+	Source             string                   `json:"source,omitempty"`
+	Text               string                   `json:"text"`
+	ReportsUnnecessary bool                     `json:"reportsUnnecessary,omitempty"`
+	ReportsDeprecated  bool                     `json:"reportsDeprecated,omitempty"`
+	MessageChain       []probeDiagnostic        `json:"messageChain,omitempty"`
+	RelatedInformation []probeDiagnostic        `json:"relatedInformation,omitempty"`
+}
+
+// Use the official diagnostic writer's location and text, including mapping
+// back from generated sources. Positions use the same UTF-16 units as the SDK.
+func captureProbeDiagnostic(d diagnosticwriter.Diagnostic) probeDiagnostic {
+	out := probeDiagnostic{Code: d.Code(), Category: int(d.Category()), Source: d.Source(), Text: d.Localize(locale.Default)}
+	if wrapped, ok := d.(*diagnosticwriter.ASTDiagnostic); ok {
+		out.ReportsUnnecessary = wrapped.ReportsUnnecessary()
+		out.ReportsDeprecated = wrapped.ReportsDeprecated()
+	}
+	if file := d.File(); file != nil {
+		text := file.Text()
+		start := max(0, min(d.Pos(), len(text)))
+		end := max(start, min(d.End(), len(text)))
+		line, col := scanner.GetECMALineAndUTF16CharacterOfPosition(file, start)
+		endLine, endCol := scanner.GetECMALineAndUTF16CharacterOfPosition(file, end)
+		out.FileName = file.FileName().AsString()
+		out.Pos = int(core.UTF16Len(text[:start]))
+		out.End = out.Pos + int(core.UTF16Len(text[start:end]))
+		out.StartPosition = &probeDiagnosticPosition{line, int(col)}
+		out.EndPosition = &probeDiagnosticPosition{endLine, int(endCol)}
+	}
+	for _, child := range d.MessageChain() {
+		out.MessageChain = append(out.MessageChain, captureProbeDiagnostic(child))
+	}
+	for _, related := range d.RelatedInformation() {
+		out.RelatedInformation = append(out.RelatedInformation, captureProbeDiagnostic(related))
+	}
+	return out
 }
 
 type probeRunnerInput struct {
@@ -229,6 +283,11 @@ func TestOfficialInventoryProbe(t *testing.T) {
 				probe.RunnerInput = effectiveRunnerInput(compilerTest, &payload)
 				probe.SkipStatic, probe.SkipStaticCode = staticSkip(compilerTest.options)
 				probe.DiagnosticCount = len(compilerTest.result.Diagnostics)
+				if probe.SkipStatic == "" && probe.DiagnosticCount > 0 {
+					for _, diagnostic := range compilerTest.result.Diagnostics {
+						probe.Diagnostics = append(probe.Diagnostics, captureProbeDiagnostic(diagnosticwriter.WrapASTDiagnostic(diagnostic)))
+					}
+				}
 				record.Configurations = append(record.Configurations, probe)
 			}
 			sort.Slice(record.Configurations, func(i, j int) bool {

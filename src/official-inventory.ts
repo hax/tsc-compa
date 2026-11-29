@@ -3,6 +3,8 @@
 // It deliberately does not infer completed checks, baseline diagnostics, or
 // candidate coverage. Those are consumed and recorded separately.
 
+import type { ApiDiagnosticResponse } from "./adapters/ts7-api.ts";
+
 export const OFFICIAL_INVENTORY_SCHEMA = "tsc-compa-official-inventory";
 export const OFFICIAL_INVENTORY_VERSION = 1;
 export const OFFICIAL_RUNNER_COMMIT = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a";
@@ -16,6 +18,7 @@ export type OfficialExecutionGate = "runs" | "skip-unsupported-option" | "fatal-
 export type ReferenceEvidenceStatus =
   | "baseline-file"
   | "official-run-zero"
+  | "official-run-diagnostics"
   | "inferred-zero"
   | "inferred-unsupported"
   | "missing";
@@ -55,6 +58,7 @@ export interface ReferenceEvidence {
   reason: string | null;
   /** The official Program's actual count before text serialization. */
   runnerDiagnosticCount?: number;
+  runnerDiagnostics?: readonly ApiDiagnosticResponse[];
 }
 
 export interface OfficialInventoryEntry {
@@ -177,7 +181,7 @@ export function parseOfficialRunnerInput(value: unknown, field = "runnerInput"):
 function parseReference(value: unknown, field: string): ReferenceEvidence {
   const reference = object(value, field);
   const status = string(reference.status, `${field}.status`);
-  if (!["baseline-file", "official-run-zero", "inferred-zero", "inferred-unsupported", "missing"].includes(status)) {
+  if (!["baseline-file", "official-run-zero", "official-run-diagnostics", "inferred-zero", "inferred-unsupported", "missing"].includes(status)) {
     fail(`${field}.status is not recognized`);
   }
   const path = reference.path === null ? null : string(reference.path, `${field}.path`);
@@ -188,11 +192,39 @@ function parseReference(value: unknown, field: string): ReferenceEvidence {
   if (status === "inferred-unsupported" && reason === null) fail(`${field}.reason is required`);
   const runnerDiagnosticCount = reference.runnerDiagnosticCount === undefined ? undefined
     : count(reference.runnerDiagnosticCount, `${field}.runnerDiagnosticCount`);
+  const runnerDiagnostics = reference.runnerDiagnostics === undefined ? undefined
+    : parseRunnerDiagnostics(reference.runnerDiagnostics, `${field}.runnerDiagnostics`);
+  if (runnerDiagnostics !== undefined && runnerDiagnostics.length !== runnerDiagnosticCount) fail(`${field}.runnerDiagnostics count mismatch`);
+  if (status === "official-run-diagnostics" && (path !== null || sha256 !== null || !runnerDiagnostics?.length)) {
+    fail(`${field} requires nonempty executed diagnostics and no baseline path`);
+  }
   if (status === "official-run-zero" && runnerDiagnosticCount !== undefined && runnerDiagnosticCount !== 0) {
     fail(`${field}.runnerDiagnosticCount contradicts official-run-zero`);
   }
   return { status: status as ReferenceEvidenceStatus, path, sha256, reason,
-    ...(runnerDiagnosticCount === undefined ? {} : { runnerDiagnosticCount }) };
+    ...(runnerDiagnosticCount === undefined ? {} : { runnerDiagnosticCount }),
+    ...(runnerDiagnostics === undefined ? {} : { runnerDiagnostics }) };
+}
+
+export function parseRunnerDiagnostics(value: unknown, field = "diagnostics", depth = 0): ApiDiagnosticResponse[] {
+  if (!Array.isArray(value) || depth > 64) return fail(`${field} must be an array with bounded nesting`);
+  return value.map((entry, index) => {
+    const label = `${field}[${index}]`;
+    const d = object(entry, label);
+    if (typeof d.code !== "number" || !Number.isSafeInteger(d.code) || d.code < -1 || d.code === 0) fail(`${label}.code is invalid`);
+    if (count(d.category, `${label}.category`) > 3) fail(`${label}.category is invalid`);
+    const start = count(d.pos, `${label}.pos`), end = count(d.end, `${label}.end`);
+    if (end < start) fail(`${label}.end precedes pos`);
+    string(d.text, `${label}.text`);
+    for (const key of ["fileName", "source"] as const) if (d[key] !== undefined) string(d[key], `${label}.${key}`);
+    for (const key of ["startPosition", "endPosition"] as const) if (d[key] !== undefined) {
+      const position = object(d[key], `${label}.${key}`);
+      count(position.line, `${label}.${key}.line`);
+      count(position.character, `${label}.${key}.character`);
+    }
+    for (const key of ["messageChain", "relatedInformation"] as const) if (d[key] !== undefined) parseRunnerDiagnostics(d[key], `${label}.${key}`, depth + 1);
+    return d as unknown as ApiDiagnosticResponse;
+  });
 }
 
 /** Validate a machine-readable inventory and reject duplicate or unstable IDs. */

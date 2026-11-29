@@ -77,4 +77,11 @@ describe("official inventory envelope", () => {
     expect(gated.entries[0]!.configuration!.executionGate).toBe("skip-unsupported-option");
     expect((gated.entries[0]!.reference.status as string)).not.toBe("official-run-zero");
   });
+
+  test("recognizes an executed nonzero reference without a published errors file", () => {
+    const diagnostic = { pos: 0, end: 0, code: 2322, category: 1, text: "example" };
+    const found = generateOfficialInventory("/nonexistent", raw([{ ...config("", "A.ts", 1), diagnostics: [diagnostic] }]));
+    expect(executableEntries(found)[0]?.reference).toMatchObject({ status: "official-run-diagnostics", runnerDiagnostics: [diagnostic] });
+    expect(() => generateOfficialInventory("/nonexistent", raw([{ ...config("", "A.ts", 2), diagnostics: [diagnostic] }]))).toThrow("count mismatch");
+  });
 });

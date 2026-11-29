@@ -13,7 +13,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
   OFFICIAL_REFERENCE_ROOT, OFFICIAL_RUNNER_COMMIT, OFFICIAL_TS_VERSION, OFFICIAL_INVENTORY_VERSION, OFFICIAL_SUITES,
   type OfficialConfiguration, type OfficialInventory, type OfficialInventoryEntry, type OfficialRunnerInput, type OfficialSuite, type ReferenceEvidence,
-  parseOfficialRunnerInput, verifyOfficialInventory,
+  parseOfficialRunnerInput, parseRunnerDiagnostics, verifyOfficialInventory,
 } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 
@@ -28,6 +28,7 @@ interface RawConfig {
   optionsCanonical: Record<string, string>;
   runnerInput?: OfficialRunnerInput;
   diagnosticCount: number;
+  diagnostics?: ReferenceEvidence["runnerDiagnostics"];
   skipStatic?: string;
   skipStaticCode?: string;
 }
@@ -90,6 +91,7 @@ export function rawProbe(value: unknown): RawProbe {
         optionsCanonical: Object.fromEntries(Object.entries(record(config.optionsCanonical, "configuration.optionsCanonical")).map(([k, v]) => [k, text(v, `configuration.optionsCanonical.${k}`)])),
         ...(config.runnerInput === undefined ? {} : { runnerInput: parseOfficialRunnerInput(config.runnerInput) }),
         diagnosticCount: config.diagnosticCount,
+        ...(config.diagnostics === undefined ? {} : { diagnostics: parseRunnerDiagnostics(config.diagnostics) }),
         ...(config.skipStatic === undefined ? {} : { skipStatic: text(config.skipStatic, "configuration.skipStatic") }),
         ...(config.skipStaticCode === undefined ? {} : { skipStaticCode: text(config.skipStaticCode, "configuration.skipStaticCode") }),
       };
@@ -113,11 +115,16 @@ function referenceFor(corpusRoot: string, entry: RawCase, config: RawConfig): Re
   const relative = `${entry.suite}/${errorsName}`;
   const full = join(referenceRoot, relative);
   const runnerDiagnosticCount = config.diagnosticCount;
+  const runnerDiagnostics = config.diagnostics;
   if (existsSync(full)) {
-    return { status: "baseline-file", path: relative, sha256: sha256(readFileSync(full)), reason: null, runnerDiagnosticCount };
+    return { status: "baseline-file", path: relative, sha256: sha256(readFileSync(full)), reason: null, runnerDiagnosticCount,
+      ...(runnerDiagnostics === undefined ? {} : { runnerDiagnostics }) };
   }
   if (config.diagnosticCount === 0 && config.skipStatic === undefined) {
     return { status: "official-run-zero", path: null, sha256: null, reason: "official runner executed this configuration and produced no diagnostics", runnerDiagnosticCount };
+  }
+  if (runnerDiagnostics?.length && config.skipStatic === undefined) {
+    return { status: "official-run-diagnostics", path: null, sha256: null, reason: "diagnostics captured from the official runner execution", runnerDiagnosticCount, runnerDiagnostics };
   }
   const artifact = [".types", ".symbols", ".js", ".d.ts"].some((suffix) => existsSync(join(referenceRoot, entry.suite, `${stem}${suffix}`)));
   if (artifact) return { status: "inferred-zero", path: null, sha256: null, reason: "same-config emitted artifact exists; zero diagnostics is not established", runnerDiagnosticCount };
