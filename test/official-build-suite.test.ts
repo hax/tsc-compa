@@ -89,7 +89,7 @@ test("using a workflow-relative executable keeps explicit crash and missing buil
     mkdirSync(join(root, "bin"));
     const checker = join(root, "bin", "tsc");
     const suite = join(dirname(import.meta.path), "../scripts/official-build-suite.ts");
-    for (const [body, signal, exit] of [["kill -SEGV $$", "SIGSEGV", null], ["exit 5", null, 5]] as const) {
+    for (const [body, signal, exit] of [["kill -SEGV $$", "SIGSEGV", null], ["exit 42", null, 42]] as const) {
       writeFileSync(checker, `#!/bin/sh\n${body}\n`);
       chmodSync(checker, 0o700);
       const result = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
@@ -98,5 +98,11 @@ test("using a workflow-relative executable keeps explicit crash and missing buil
         cases: [{ id: buildRecord.id, status: "crash", process: { signal, actualExit: exit } },
           { id: missing.id, status: "uncovered", reason: "edit replay not supported" }] });
     }
+    writeFileSync(checker, "#!/bin/sh\nexit 5\n");
+    const rejected = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
+    expect(rejected.status).toBe(0);
+    expect(JSON.parse(readFileSync(output, "utf8"))).toMatchObject({ crashed: 0, coherentScopedMatches: 0,
+      cases: [{ id: buildRecord.id, status: "partial", process: { officialExit: 0, actualExit: 5, sameExit: false } },
+        { id: missing.id, status: "uncovered" }] });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

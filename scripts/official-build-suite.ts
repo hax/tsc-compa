@@ -255,7 +255,10 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
       process.stderr.write(`[build-replay] cwd=${materialized.cwd} status=${result.status}\n`);
     }
     const errorCode = result.error === undefined ? undefined : (result.error as NodeJS.ErrnoException).code;
-    const failure = processFailure(result, 2);
+    // TS7 CLI documents 3 (invalid project), 4 (reference cycle) and
+    // 5 (not implemented) as returned outcomes, not process crashes.
+    const lastOfficialExit = 5;
+    const failure = processFailure(result, lastOfficialExit);
     const outcome = { officialExit: capture.status, actualExit: result.status, signal: result.signal,
       ...(errorCode === undefined ? {} : { error: errorCode }),
       sameExit: result.status === null || result.error !== undefined ? null : capture.status === result.status };
@@ -263,8 +266,11 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
       return { id, status: failure.kind === "deadline" ? "timeout" : "crash", reason: `构建进程未正常结束：${JSON.stringify(failure)}`,
         argv, process: outcome };
     }
-    if (result.error !== undefined || result.status === null || result.status > 2 || capture.status < 0 || capture.status > 2) {
+    if (result.error !== undefined || result.status === null || result.status > lastOfficialExit || capture.status < 0 || capture.status > lastOfficialExit) {
       return { id, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome };
+    }
+    if ((capture.status >= 3 || result.status >= 3) && capture.status !== result.status) {
+      return { id, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome };
     }
     const stdout = result.stdout ?? "";
     const stderr = result.stderr ?? "";
