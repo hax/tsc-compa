@@ -169,3 +169,16 @@ test("an executed official structured reference preserves spans, chains and rela
       code: 2322, messageChain: { children: [{ code: 6203 }] }, related: [{ code: 6203 }] }] } });
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
+
+test("uncovered project rows report the actual unsupported operation as well as directives", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-uncovered-project-reason-"));
+  try {
+    const source = "compiler/embedded.ts";
+    const text = '// @target: es2015\n// @filename: tsconfig.json\n{"files":["a.ts"]}\n// @filename: a.ts\nexport {};';
+    const file = join(checkout, "tsc/testdata/tests/cases", source);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    const result = await officialProjectCase(checkout, entry(source, { target: "es2015" }, text)).restore();
+    expect(result).toMatchObject({ status: "uncovered", reason: expect.stringContaining("嵌入 tsconfig 与官方 overlay 并存") });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});

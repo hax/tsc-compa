@@ -102,7 +102,8 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
         if (libDir === undefined && /\/\.lib\//.test(raw)) {
           return { status: "uncovered", reason: "固定检出的 tsc/testdata/tests/lib 缺失，未交付官方 /.lib 挂载" };
         }
-        return { status: "uncovered", reason: result.details.length > 0 ? result.details.join("；") : result.reason };
+        const details = result.details.filter((detail) => detail !== result.reason);
+        return { status: "uncovered", reason: details.length === 0 ? result.reason : `${result.reason}：${details.join("；")}` };
       }
       if (entry.configuration.runnerInput !== undefined) {
         const applied = applyOfficialRunnerReceipt(result.project, entry.configuration.runnerInput, result.runner);
