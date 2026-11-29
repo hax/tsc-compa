@@ -17,15 +17,58 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, readlinkSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { posix, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "../src/adapters/plain-diagnostics.ts";
 import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { materializeProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
 import { processFailure } from "../src/adapters/process-failure.ts";
+import { loadFixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { identifyTool } from "../src/provenance.ts";
-import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord } from "./official-cli-inventory.ts";
+import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
 
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
+const defaultLibPrefix = "/home/src/tslibs/TS/Lib/";
+const observerSources = ["tsctests/runner.go", "tsctests/testmain_test.go", "tsc.go", "build/buildtask.go"]
+  .map((file) => `tsc/internal/execute/${file}`);
+
+function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: string): void {
+  const git = (args: string[]) => {
+    const result = spawnSync("git", ["-C", corpus, ...args], { timeout: 10_000 });
+    if (result.status !== 0) throw new Error(`Cannot verify pinned official source: ${args.join(" ")}`);
+    return result.stdout;
+  };
+  if (git(["rev-parse", "HEAD"]).toString().trim() !== inventory.runnerCommit || !inventory.observedPasses?.includes("build")) {
+    throw new Error("The build inventory lacks its pinned runner/observer identity");
+  }
+  const sources = new Map(inventory.sources?.map(({ path, sha256 }) => [path, sha256]));
+  const probeKey = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
+  if (sources.get(probeKey) !== sha256(readFileSync(PROBE_SOURCE)) || sources.size !== observerSources.length + 1) {
+    throw new Error("Build inventory does not identify the exact capture probe");
+  }
+  for (const path of observerSources) {
+    const digest = sha256(readFileSync(join(corpus, path)));
+    if (sources.get(path) !== digest || sha256(git(["show", `HEAD:${path}`])) !== digest) {
+      throw new Error(`Build inventory source does not match the pinned runner: ${path}`);
+    }
+  }
+}
+
+type BuildLibraries = { libHashes: ReadonlyMap<string, string>; syntheticLibBytes: number };
+
+function environmentGap(receipts: readonly CliProgramReceipt[], fixture: BuildLibraries): string | undefined {
+  if (receipts.length === 0 || receipts.some(({ pass }) => pass !== "build")) {
+    return "未取得官方构建 Program 环境观察；不把未观察到 Program 当作没有 Program";
+  }
+  for (const receipt of receipts) {
+    if (receipt.testLibs.length > 0) return "候选未交付官方构建 Program 读取的 runner-only /.lib";
+    for (const lib of receipt.defaultLibs) {
+      if (!lib.path.startsWith(defaultLibPrefix) || fixture.libHashes.get(lib.path.slice(defaultLibPrefix.length)) !== lib.sha256 || lib.bytes !== fixture.syntheticLibBytes) {
+        return `候选声明库交付与官方构建 Program 不符：${lib.path}`;
+      }
+    }
+  }
+}
+
 
 function isAbsolute(value: string): boolean {
   return value.startsWith("/") || value.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(value);
@@ -96,13 +139,19 @@ function treeTape(root: string): Map<string, string> {
   return result;
 }
 
-function postTape(capture: CliCaptureCase): Map<string, string> | undefined {
+function postTape(capture: CliCaptureCase, receipts: readonly CliProgramReceipt[]): Map<string, string> | undefined {
   if (capture.postFiles === undefined) return undefined;
   const cwd = capture.cwd.replace(/\/+$/, "");
   const prefix = `${cwd}/`;
   const result = new Map<string, string>();
+  const generatedLibs = new Map(receipts.flatMap(({ defaultLibs }) => defaultLibs.map((lib) => [lib.path, lib.sha256] as const)));
   for (const file of capture.postFiles) {
-    if (!file.path.startsWith(prefix)) return undefined;
+    if (!file.path.startsWith(prefix)) {
+      // These lazy TestSys library files are not project output. Omit only
+      // bytes corroborated by the independent Program observation.
+      if (file.content !== undefined && generatedLibs.get(file.path) === sha256(file.content)) continue;
+      return undefined;
+    }
     const path = file.path.slice(prefix.length);
     const target = file.symlink;
     if (target?.startsWith("/") && !target.startsWith(prefix)) return undefined;
@@ -230,8 +279,9 @@ export interface BuildCaseResult {
   pre?: readonly { path: string; sha256: string }[];
 }
 
-function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildCaseResult {
+export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, proof?: { fixture: BuildLibraries; receipts: readonly CliProgramReceipt[] }): BuildCaseResult {
   const id = capture.id;
+  const executable = bin.includes("/") ? resolve(bin) : bin;
   if (capture.build !== true) return { id, status: "uncovered", reason: "capture is not a build invocation" };
   const files = filesForCapture(capture);
   if (files.status !== "ok") return { id, status: "uncovered", reason: files.reason };
@@ -247,7 +297,7 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
     const argv = files.prepared.input.invocation.kind === "cli" ? files.prepared.input.invocation.args : [];
     // The inherited PWD would name the harness checkout, not the materialized
     // root; a real shell/CLI sees a consistent cwd. Set it explicitly.
-    const result = spawnSync(bin, [...argv], { cwd: materialized.cwd, encoding: "utf8", timeout: timeoutMs,
+    const result = spawnSync(executable, [...argv], { cwd: materialized.cwd, encoding: "utf8", timeout: timeoutMs,
       killSignal: "SIGKILL", maxBuffer: 1 << 28,
       env: { ...process.env, PWD: materialized.cwd } });
     // The fake/real CLI must observe the materialized cwd. Assert it here so a
@@ -276,13 +326,14 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
     const stdout = result.stdout ?? "";
     const stderr = result.stderr ?? "";
     const actualTape = treeTape(tmp);
-    const expectedTape = postTape(capture);
+    const gap = proof === undefined ? "缺少官方构建环境证明" : environmentGap(proof.receipts, proof.fixture);
+    const expectedTape = postTape(capture, proof?.receipts ?? []);
     const text = {
       expectedBytes: Buffer.byteLength(capture.output), actualBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
       expectedSha256: sha256(capture.output), actualSha256: sha256(`${stdout}`),
       equal: capture.output === stdout && stderr.length === 0,
     };
-    const emit = expectedTape === undefined ? undefined : {
+    const emit = expectedTape === undefined || gap !== undefined ? undefined : {
       expectedFiles: expectedTape.size, actualFiles: actualTape.size, ...classifyEmit(expectedTape, actualTape, preTape),
     };
     const officialParsed = parseBuildOutput(capture.cwd, capture.cwd, capture.output);
@@ -290,7 +341,7 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
     const actor = { expectedLines: officialParsed.actorLines, actualLines: actualParsed.actorLines,
       expectedTrace: officialParsed.traceLines ?? 0, actualTrace: actualParsed.traceLines ?? 0 };
     const hasTrace = (officialParsed.traceLines ?? 0) > 0 || (actualParsed.traceLines ?? 0) > 0;
-    const diagnostics = hasTrace
+    const diagnostics = gap !== undefined ? { equal: null, reason: gap } : hasTrace
       ? { equal: null, reason: "输出含 --traceResolution / --explainFiles 文本；该轴未与单进程 CLI 比较" }
       : officialParsed.status !== "ok" || actualParsed.status !== "ok"
       ? { equal: null, reason: officialParsed.status !== "ok"
@@ -307,31 +358,40 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
           };
         })();
     const status = emit !== undefined && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
-    return { id, status, argv, process: outcome, pre: files.prepared.pre, diagnostics, emit, text, actor };
+    return { id, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.prepared.pre, diagnostics, emit, text, actor };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
 
 async function main(args: string[]): Promise<void> {
-  if (args.length !== 3) throw new Error("用法：bun scripts/official-build-suite.ts <inventory.json> <tsc-bin> <out.json>");
-  const [path, executable, out] = args as [string, string, string];
-  // The input tree gets its own cwd. Resolve the caller's binary path before
-  // entering that directory so a relative workflow path is not looked up there.
-  const bin = executable.includes("/") ? resolve(executable) : executable;
-  const inventory: CliInventoryEvidence = verifyCliInventory(JSON.parse(readFileSync(path, "utf8")));
-  const identity = identifyTool(bin);
+  if (args.length !== 4) throw new Error("用法：bun scripts/official-build-suite.ts <inventory.json> <fixture-libs.json> <pinned checkout> <out.json>");
+  const [path, manifest, corpus, out] = args as [string, string, string, string];
+  const inventoryBytes = readFileSync(path);
+  const inventory: CliInventoryEvidence = verifyCliInventory(JSON.parse(inventoryBytes.toString("utf8")));
+  verifyBuildAuthority(inventory, resolve(corpus));
+  const fixture = loadFixtureLibDelivery(manifest, corpus);
+  const identity = identifyTool(fixture.bin);
+  if (identity?.sha256 !== fixture.manifest.native.copiedSha256) throw new Error("Runtime binary identity disagrees with verified delivery");
   const captures = new Map(inventory.captured.filter(({ build }) => build === true).map((capture) => [capture.id, capture]));
+  const programs = new Map<string, CliProgramReceipt[]>();
+  for (const receipt of inventory.programs ?? []) {
+    const own = programs.get(receipt.id) ?? [];
+    own.push(receipt);
+    programs.set(receipt.id, own);
+  }
   const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record) => {
     const capture = captures.get(record.id);
     if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
-    return runOne(capture, bin, 120_000);
+    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, receipts: programs.get(record.id) ?? [] });
   });
   const summary = {
     schema: "tsc-compa-official-build-replay",
     version: 1,
     runnerCommit: inventory.runnerCommit,
     candidate: identity,
+    inventorySha256: sha256(inventoryBytes),
+    fixture: { manifestSha256: fixture.manifest.manifestSha256, syntheticLibSha256: fixture.syntheticLibSha256, wrapper: fixture.wrapper },
     total: results.length,
     diagnosticsAndEmit: results.filter((result) => result.status === "diagnostics-and-emit").length,
     partial: results.filter((result) => result.status === "partial").length,

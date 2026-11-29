@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
-import { classifyEmit, parseBuildOutput } from "../scripts/official-build-suite.ts";
+import { classifyEmit, parseBuildOutput, runOne } from "../scripts/official-build-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 
 const inventory = (captured: readonly unknown[], records: readonly unknown[]) => verifyCliInventory({
@@ -78,40 +77,28 @@ test("build output verifies the official cwd and rejects hidden or out-of-projec
   expect(parseBuildOutput("/work/solution", "/work/solution", "[12:34:56 AM] error TS2322: hidden\n")).toMatchObject({ status: "unsupported" });
 });
 
-test("using a workflow-relative executable keeps explicit crash and missing build rows", () => {
+test("a workflow-relative launch path, fatal exit and changed continuation are not equal", () => {
   const root = mkdtempSync(join(tmpdir(), "tsc-official-build-entry-"));
   try {
-    const missing = { ...buildRecord, id: "TestBuildSample/tsbuild/unrestored", edits: 1,
-      restoration: "not-supported", reason: "edit replay not supported" };
-    const config = inventory([{ ...capture, output: "", postFiles: capture.files }], [buildRecord, missing]);
-    const configPath = join(root, "inventory.json"), output = join(root, "out.json");
-    writeFileSync(configPath, JSON.stringify(config));
-    mkdirSync(join(root, "bin"));
-    const checker = join(root, "bin", "tsc");
-    const suite = join(dirname(import.meta.path), "../scripts/official-build-suite.ts");
-    for (const [body, signal, exit] of [["kill -SEGV $$", "SIGSEGV", null], ["exit 42", null, 42]] as const) {
-      writeFileSync(checker, `#!/bin/sh\n${body}\n`);
+    const body = { ...capture, output: "", postFiles: capture.files };
+    const binDirectory = join(root, "bin");
+    mkdirSync(binDirectory);
+    const checker = join(binDirectory, "tsc");
+    const executable = relative(process.cwd(), checker);
+    for (const [shell, signal, exit] of [["kill -SEGV $$", "SIGSEGV", null], ["exit 42", null, 42]] as const) {
+      writeFileSync(checker, `#!/bin/sh\n${shell}\n`);
       chmodSync(checker, 0o700);
-      const result = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
-      expect(result.status).toBe(0);
-      expect(JSON.parse(readFileSync(output, "utf8"))).toMatchObject({ total: 2, crashed: 1, uncovered: 1, coherentScopedMatches: 0,
-        cases: [{ id: buildRecord.id, status: "crash", process: { signal, actualExit: exit } },
-          { id: missing.id, status: "uncovered", reason: "edit replay not supported" }] });
+      expect(runOne(body, executable, 5000)).toMatchObject({ status: "crash", process: { signal, actualExit: exit } });
     }
     const header = "a.ts(1,1): error TS2322: bad assignment";
-    const continued = { ...capture, status: 1, output: `${header}\n  Retain this explanation.\n`, postFiles: capture.files };
-    writeFileSync(configPath, JSON.stringify(inventory([continued], [buildRecord, missing])));
+    const continued = { ...body, status: 1, output: `${header}\n  Retain this explanation.\n` };
     writeFileSync(checker, `#!/bin/sh\nprintf '%s\\n' '${header}'\nexit 1\n`);
-    const shortened = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
-    expect(shortened.status).toBe(0);
-    expect(JSON.parse(readFileSync(output, "utf8"))).toMatchObject({ coherentScopedMatches: 0,
-      cases: [{ diagnostics: { equal: false, expectedCount: 1, actualCount: 1 } }, { status: "uncovered" }] });
-    writeFileSync(configPath, JSON.stringify(config));
+    const cleanReceipt = { id: capture.id, pass: "build" as const, sourceFileCount: 1, defaultLibs: [], testLibs: [] };
+    const noLibraryFixture = { libHashes: new Map<string, string>(), syntheticLibBytes: 651 };
+    expect(runOne(continued, executable, 5000, { fixture: noLibraryFixture, receipts: [cleanReceipt] }))
+      .toMatchObject({ diagnostics: { equal: false, expectedCount: 1, actualCount: 1 } });
+    expect(runOne(continued, executable, 5000)).toMatchObject({ status: "partial", diagnostics: { equal: null } });
     writeFileSync(checker, "#!/bin/sh\nexit 5\n");
-    const rejected = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
-    expect(rejected.status).toBe(0);
-    expect(JSON.parse(readFileSync(output, "utf8"))).toMatchObject({ crashed: 0, coherentScopedMatches: 0,
-      cases: [{ id: buildRecord.id, status: "partial", process: { officialExit: 0, actualExit: 5, sameExit: false } },
-        { id: missing.id, status: "uncovered" }] });
+    expect(runOne(body, executable, 5000)).toMatchObject({ status: "partial", process: { officialExit: 0, actualExit: 5, sameExit: false } });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

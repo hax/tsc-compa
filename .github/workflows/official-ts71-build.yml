@@ -11,6 +11,9 @@ on:
       - '.github/workflows/official-ts71-build.yml'
       - 'scripts/official-build-*.ts'
       - 'scripts/official-cli-*.ts'
+      - 'scripts/fixture-lib-candidate.ts'
+      - 'test/official-build*.test.ts'
+      - 'test/official-cli-build*.test.ts'
       - 'scripts/fixtures/official-cli-*'
       - 'src/project-*.ts'
       - 'src/adapters/**'
@@ -53,7 +56,7 @@ jobs:
           set -euo pipefail
           bun scripts/official-cli-inventory.ts generate reference/corpus official-build/inventory.json
           bun scripts/official-build-suite.ts official-build/inventory.json \
-            official-build/fixture-libs/tsc official-build/replay.json
+            official-build/fixture-libs/fixture-libs.json reference/corpus official-build/replay.json
       - name: Reconcile every enumerated build and never claim unverified coverage
         if: always()
         run: |

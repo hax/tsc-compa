@@ -615,7 +615,10 @@ export async function runCliProbe(
     });
     if (result.code !== 0) throw new Error(`tsctests inventory probe failed: ${result.stderr || result.code}\n${result.stdout.slice(-4000)}`);
     if (!existsSync(outputPath)) throw new Error(`tsctests inventory probe produced no output: ${result.stdout}${result.stderr}`);
-    return verifyCliInventory(JSON.parse(readFileSync(outputPath, "utf8")));
+    const observed = verifyCliInventory(JSON.parse(readFileSync(outputPath, "utf8")));
+    return { ...observed, sources: [...(observed.sources ?? []), {
+      path: "scripts/fixtures/official-cli-inventory-probe_test.go.txt", sha256: sha256(readFileSync(PROBE_SOURCE)),
+    }] };
   } finally {
     if (process.env.TSC_CLI_KEEP_OVERLAY === undefined) {
       rmSync(overlayDir, { recursive: true, force: true });
