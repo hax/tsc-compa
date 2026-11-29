@@ -45,6 +45,7 @@ describe.skipIf(!haveCorpus)("official synthetic lib source", () => {
       expect(delivery.manifest.native.wrapper.path).toBe(realpathSync(WRAPPER_TSC));
       expect(delivery.manifest.schema).toBe(FIXTURE_LIB_SCHEMA);
       expect(delivery.manifest.delivered).toHaveLength(delivery.manifest.source.libNames.count);
+      expect(() => loadFixtureLibDelivery(delivery.manifestPath)).toThrow("requires TSC_PINNED_CORPUS");
       const loaded = loadFixtureLibDelivery(delivery.manifestPath, CORPUS);
       expect(loaded.syntheticLibSha256).toBe(delivery.syntheticLibSha256);
       expect(loaded.manifest.manifestSha256).toBe(delivery.manifest.manifestSha256);

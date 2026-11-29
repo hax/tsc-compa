@@ -258,12 +258,13 @@ function verifyManifest(value: unknown, manifestPath: string): FixtureLibManifes
 }
 
 /**
- * Verify a saved delivery against the bytes on disk and, when given, against
- * the pinned corpus sources. The returned hashes are recomputed from disk and
+ * Verify a saved delivery against both physical bytes and the pinned corpus. The returned hashes are recomputed from disk and
  * from the pinned source text; nothing is trusted from the manifest alone.
  */
 export function loadFixtureLibDelivery(manifestPath: string, corpusRoot?: string): FixtureLibDelivery {
+  if (typeof corpusRoot !== "string" || corpusRoot.length === 0) throw new Error("fixture verification requires TSC_PINNED_CORPUS");
   const path = resolve(manifestPath);
+  if (!lstatSync(path).isFile()) throw new Error("fixture manifest is not a regular file");
   const manifest = verifyManifest(JSON.parse(readFileSync(path, "utf8")), path);
   const directory = resolve(manifest.directory);
   if (resolve(manifest.native.copiedPath).slice(0, directory.length + 1) !== `${directory}/`) {
@@ -272,13 +273,19 @@ export function loadFixtureLibDelivery(manifestPath: string, corpusRoot?: string
   const bin = resolve(manifest.native.copiedPath);
   // The executable must be a regular file directly inside the delivery
   // directory, not a link to something else.
+  const realDirectory = realpathSync(directory);
+  if (dirname(realpathSync(path)) !== realDirectory) throw new Error("fixture manifest is outside the delivery directory");
+  const declared = new Set([basename(bin), basename(path), ...manifest.delivered.map(({ name }) => name)]);
+  if (declared.size !== manifest.delivered.length + 2 || readdirSync(realDirectory).some((entry) => !declared.has(entry))) {
+    throw new Error("fixture directory contains undeclared entries");
+  }
   const binStat = lstatSync(bin);
   if (!binStat.isFile()) throw new Error("fixture binary is not a regular file");
   if (dirname(bin) !== directory) throw new Error("fixture binary is not directly inside the delivery directory");
   const copiedSha256 = hashFile(bin);
-  if (copiedSha256 !== manifest.native.copiedSha256) throw new Error("copied native binary changed after delivery");
+  if (copiedSha256 !== manifest.native.copiedSha256 || copiedSha256 !== manifest.native.sourceSha256) throw new Error("copied native binary changed after delivery");
   const pinned = pinnedNpmNative();
-  if (manifest.native.wrapper.sha256 !== pinned.wrapper.sha256 || manifest.native.wrapper.version !== pinned.wrapper.version) {
+  if (manifest.native.wrapper.sha256 !== pinned.wrapper.sha256 || manifest.native.wrapper.version !== pinned.wrapper.version || manifest.native.wrapper.path !== pinned.wrapper.path) {
     throw new Error("fixture wrapper identity does not match the pinned npm tsc CLI");
   }
   if (manifest.native.sourceSha256 !== pinned.native.sha256 || manifest.native.sourcePath !== pinned.native.path) {
@@ -287,6 +294,7 @@ export function loadFixtureLibDelivery(manifestPath: string, corpusRoot?: string
   const libHashes = new Map<string, string>();
   for (const entry of manifest.delivered) {
     const libPath = join(directory, entry.name);
+    if (!lstatSync(libPath).isFile()) throw new Error(`delivered lib is not a regular file: ${entry.name}`);
     const bytes = readFileSync(libPath);
     if (bytes.byteLength !== entry.bytes) throw new Error(`delivered lib size mismatch: ${entry.name}`);
     const actual = sha256(bytes);
@@ -294,10 +302,10 @@ export function loadFixtureLibDelivery(manifestPath: string, corpusRoot?: string
     if (actual !== manifest.source.syntheticLibSha256) throw new Error(`delivered lib is not the pinned synthetic content: ${entry.name}`);
     libHashes.set(entry.name, actual);
   }
-  if (corpusRoot !== undefined) {
+  {
     const official = readOfficialSyntheticLib(resolve(corpusRoot));
-    if (official.sha256 !== manifest.source.syntheticLibSha256) throw new Error("pinned synthetic lib changed since delivery");
-    if (official.names.length !== manifest.delivered.length) throw new Error("pinned lib name count changed since delivery");
+    if (official.sha256 !== manifest.source.syntheticLibSha256 || official.bytes !== manifest.source.syntheticLibBytes) throw new Error("pinned synthetic lib changed since delivery");
+    if (official.names.length !== manifest.delivered.length || official.names.length !== manifest.source.libNames.count) throw new Error("pinned lib name count changed since delivery");
     for (const name of official.names) if (!libHashes.has(name)) throw new Error(`delivery is missing pinned lib: ${name}`);
     if (sha256(readFileSync(join(resolve(corpusRoot), SYS_SOURCE), "utf8")) !== manifest.source.sys.sha256) {
       throw new Error("pinned sys.go changed since delivery");
@@ -334,6 +342,7 @@ export function deliverFixtureLibs(options: {
   const official = readOfficialSyntheticLib(corpusRoot);
 
   mkdirSync(directory, { recursive: true });
+  if (!lstatSync(directory).isDirectory() || readdirSync(directory).length > 0) throw new Error("fixture delivery requires an empty regular directory");
   const copiedPath = join(directory, basename(sourcePath));
   copyFileSync(sourcePath, copiedPath);
   try { statSync(copiedPath); } catch { throw new Error(`fixture binary was not written: ${copiedPath}`); }

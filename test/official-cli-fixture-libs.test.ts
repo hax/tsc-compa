@@ -137,7 +137,7 @@ describe.skipIf(!hasFixtureSource)("fixture default-lib delivery unlocks the pin
   });
 });
 
-describe("adapter binding to the fixture binary", () => {
+describe.skipIf(!hasFixtureSource)("adapter binding to the fixture binary", () => {
   test("an unrelated bin is refused; the fixture bin is what runs and is reported", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fixture-lib-adapter-"));
     try {
