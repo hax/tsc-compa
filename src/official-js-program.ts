@@ -161,6 +161,19 @@ export interface OfficialJsProgramInput {
   rootTransform: readonly OfficialJsRootStep[];
   /** True when a parsed configFile made the harness absolutize every root. */
   configNormalized: boolean;
+  /**
+   * Harness case policy. The VFS keys are case-folded when the runner ran with
+   * `useCaseSensitiveFileNames: false`, so `A.ts` and `a.ts` are one file whose
+   * last write wins.
+   */
+  caseSensitive: boolean;
+  /**
+   * Independent observation of every case document at Program creation, keyed
+   * by the VFS address the harness used (case-folded when the harness folds
+   * case). The capture reads this back from the harness VFS; `tree` below is
+   * reconstructed from the write sequence and must agree with it.
+   */
+  observedTree: readonly { path: string; sha256: string }[];
   /** `otherFiles` partition; present in the tree but not roots. */
   otherFiles: readonly string[];
   /**
@@ -209,7 +222,11 @@ export interface RawOfficialJsProgramInput {
    * candidate module-resolution failure.
    */
   hostMounts?: readonly OfficialJsHostMount[];
+  /** Harness case policy; omitted means the harness default (case-sensitive). */
+  caseSensitive?: boolean;
   harnessSettings: Record<string, string>;
+  /** Independent VFS result at Program creation; compared, never trusted alone. */
+  observedTree?: readonly { path: string; sha256: string }[];
   rawCompilerOptions: Record<string, unknown> | null;
   rawConfigFile?: { fileName: string; sha256: string; length: number } | null;
   effectiveOptions: Record<string, unknown>;
@@ -257,9 +274,119 @@ export interface OfficialJsRootPlan {
   programRoots: readonly string[];
 }
 
+/**
+ * Official `ts.getNormalizedAbsolutePath(name, cwd)` semantics, ported from
+ * `src/compiler/path.ts` of the pinned runner (path roots, `.`/`..` reduction,
+ * separator collapse). Plain string concatenation would keep `/.src/./a.ts`
+ * or `/.src/sub/../a.ts` and then reject a legal capture.
+ */
+export function normalizedAbsolutePath(name: string, cwd: string | undefined): string {
+  let rootLength = pathRootLength(name);
+  let path = name;
+  if (rootLength === 0 && cwd) {
+    path = combinePath(cwd, path);
+    rootLength = pathRootLength(path);
+  } else {
+    path = normalizeSeparators(path);
+  }
+  const components = pathComponents(path);
+  const reduced = reducePathComponents(components);
+  const result = pathFromComponents(reduced);
+  return result.length > rootLength ? removeTrailingSeparator(result) : result;
+}
+
+const DIRECTORY_SEPARATOR = "/";
+
+/** `ts.normalizeSlashes`: only replaces backslashes; it never collapses `/`. */
+function normalizeSeparators(path: string): string {
+  return path.includes("\\") ? path.replace(/\\/g, DIRECTORY_SEPARATOR) : path;
+}
+
+/** `ts.getRootLength` for the path shapes the harness produces. */
+function pathRootLength(path: string): number {
+  if (path.length === 0) return 0;
+  const first = path.charCodeAt(0);
+  if (first === 47 /* / */ || first === 92 /* \ */) {
+    if (path.charCodeAt(1) !== first) return 1; // POSIX "/"
+    const next = path.indexOf(DIRECTORY_SEPARATOR, 2);
+    return next < 0 ? path.length : next + 1; // UNC "//server/" or "//server"
+  }
+  if (((first >= 65 && first <= 90) || (first >= 97 && first <= 122)) && path.charCodeAt(1) === 58 /* : */) {
+    const third = path.charCodeAt(2);
+    if (third === 47 || third === 92) return 3; // "c:/"
+    if (path.length === 2) return 2; // "c:"
+  }
+  return 0;
+}
+
+/** `ts.hasTrailingDirectorySeparator`. */
+function hasTrailingSeparator(path: string): boolean {
+  if (path.length === 0) return false;
+  const last = path.charCodeAt(path.length - 1);
+  return last === 47 || last === 92;
+}
+
+function removeTrailingSeparator(path: string): string {
+  return hasTrailingSeparator(path) ? path.slice(0, -1) : path;
+}
+
+function ensureTrailingSeparator(path: string): string {
+  return hasTrailingSeparator(path) ? path : `${path}${DIRECTORY_SEPARATOR}`;
+}
+
+/** `ts.combinePaths`: an absolute later component replaces the earlier path. */
+function combinePath(path: string, ...paths: (string | undefined)[]): string {
+  let result = path.length > 0 ? normalizeSeparators(path) : path;
+  for (const value of paths) {
+    if (!value) continue;
+    const relative = normalizeSeparators(value);
+    result = !result || pathRootLength(relative) !== 0
+      ? relative
+      : `${ensureTrailingSeparator(result)}${relative}`;
+  }
+  return result;
+}
+
+/** `ts.getPathComponents`: root component plus raw segments. */
+function pathComponents(path: string): string[] {
+  const rootLength = pathRootLength(path);
+  const root = path.slice(0, rootLength);
+  const rest = path.slice(rootLength).split(DIRECTORY_SEPARATOR);
+  if (rest.length > 0 && rest[rest.length - 1] === "") rest.pop();
+  return [root, ...rest];
+}
+
+/** `ts.reducePathComponents`: navigate `.` and `..` without changing a rooted path's root. */
+function reducePathComponents(components: readonly string[]): string[] {
+  if (!components.some((component) => component.length > 0)) return [];
+  const reduced = [components[0]!];
+  for (let index = 1; index < components.length; index++) {
+    const component = components[index]!;
+    if (component.length === 0 || component === ".") continue;
+    if (component === "..") {
+      if (reduced.length > 1) {
+        if (reduced[reduced.length - 1] !== "..") {
+          reduced.pop();
+          continue;
+        }
+      } else if (reduced[0]!.length > 0) {
+        continue;
+      }
+    }
+    reduced.push(component);
+  }
+  return reduced;
+}
+
+/** `ts.getPathFromPathComponents`. */
+function pathFromComponents(components: readonly string[]): string {
+  if (components.length === 0) return "";
+  const root = components[0]!.length > 0 ? ensureTrailingSeparator(components[0]!) : "";
+  return `${root}${components.slice(1).join(DIRECTORY_SEPARATOR)}`;
+}
+
 function joinRoot(cwd: string, name: string): string {
-  if (name.startsWith("/")) return name;
-  return `${cwd.replace(/\/$/, "")}/${name}`.replace(/\/{2,}/g, "/");
+  return normalizedAbsolutePath(name, cwd);
 }
 
 /**
@@ -274,6 +401,7 @@ export function officialRootPlan(options: {
   includeBuiltFile?: string | null;
   libFiles?: readonly string[] | null;
   mounts: readonly OfficialJsHostMount[];
+  caseSensitive?: boolean;
 }): OfficialJsRootPlan {
   const steps: OfficialJsRootStep[] = [];
   const programRoots: string[] = [];
@@ -327,20 +455,42 @@ export function verifyRootPlan(plan: OfficialJsRootPlan, programRoots: readonly 
   }
 }
 
+/**
+ * The harness hands the Program `inputFiles` verbatim unless a parsed config
+ * forces absolute roots; Program itself keeps the requested spelling in its
+ * root list. So `./a.ts` and `a.ts` are different request strings even though
+ * they name one VFS file, and this comparison must not collapse them.
+ */
+
 /** Build a validated record from a runner capture. Nothing is inferred. */
 export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): OfficialJsProgramInput {
   const corpus = raw.corpus === "5.9.3" || raw.corpus === "6.0.3" ? raw.corpus : fail(`unknown corpus ${raw.corpus}`);
   if (!/^[a-f0-9]{40}$/.test(raw.commit)) fail("commit must be a 40-character SHA");
   if (raw.documents.length === 0) fail("capture has no documents");
-  const seen = new Map<string, string>(); // final content per path
+  // Final VFS state is keyed the way the harness wrote it: relative names are
+  // resolved against the cwd, and the VFS folds case only when the options
+  // explicitly set `useCaseSensitiveFileNames: false`. Two raw names can then
+  // be one file whose later write wins.
+  const caseSensitive = raw.caseSensitive !== false;
+  const vfsPath = (unitName: string): string => normalizedAbsolutePath(unitName, raw.vfsCwd);
+  const vfsKey = (unitName: string): string => {
+    const absolute = vfsPath(unitName);
+    return caseSensitive ? absolute : absolute.toLowerCase();
+  };
+  // Keyed by canonical VFS address, but the entry keeps the spelling of the
+  // first write, which is the name the harness's case-insensitive directory
+  // listing keeps even when a later write supplies a different casing.
+  const seen = new Map<string, { path: string; content: string }>();
   const writes = new Map<string, number[]>();
   const documents: OfficialJsProgramDocument[] = [];
   for (const [order, document] of raw.documents.entries()) {
     if (document.unitName.length === 0) fail("document has an empty unitName");
-    seen.set(document.unitName, document.content);
-    const list = writes.get(document.unitName) ?? [];
+    const key = vfsKey(document.unitName);
+    const prior = seen.get(key);
+    seen.set(key, { path: prior?.path ?? vfsPath(document.unitName), content: document.content });
+    const list = writes.get(key) ?? [];
     list.push(order);
-    writes.set(document.unitName, list);
+    writes.set(key, list);
     documents.push({
       unitName: document.unitName,
       sha256: sha256(document.content),
@@ -350,15 +500,15 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
       partition: document.partition ?? "root",
     });
   }
-  const tree: OfficialJsProgramTreeEntry[] = [...seen.entries()].map(([unitName, content]) => ({
-    unitName,
-    sha256: sha256(content),
-    length: content.length,
-    content,
-    writes: [...(writes.get(unitName) ?? [])],
-  })).sort((a, b) => a.unitName < b.unitName ? -1 : a.unitName > b.unitName ? 1 : 0);
-  for (const root of raw.rootFiles) if (!seen.has(root)) fail(`root ${root} is not among the captured documents`);
-  for (const other of raw.otherFiles) if (!seen.has(other)) fail(`other file ${other} is not among the captured documents`);
+  const tree: OfficialJsProgramTreeEntry[] = [...seen.entries()].map(([key, entry]) => ({
+    unitName: entry.path,
+    sha256: sha256(entry.content),
+    length: entry.content.length,
+    content: entry.content,
+    writes: [...(writes.get(key) ?? [])],
+  })).sort((a, b) => vfsKey(a.unitName) < vfsKey(b.unitName) ? -1 : vfsKey(a.unitName) > vfsKey(b.unitName) ? 1 : 0);
+  for (const root of raw.rootFiles) if (!seen.has(vfsKey(root))) fail(`root ${root} is not among the captured documents`);
+  for (const other of raw.otherFiles) if (!seen.has(vfsKey(other))) fail(`other file ${other} is not among the captured documents`);
   // The official runner passes roots verbatim; a source that repeats an
   // @filename legitimately appears more than once in this list.
   const roots = new Set(raw.rootFiles);
@@ -386,11 +536,26 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     ...diagnostic,
     related: diagnostic.related.map((related) => ({ ...related })),
   }));
+  const observedTree = [...(raw.observedTree ?? [])].map((entry) => {
+    if (entry.path.length === 0) fail("observed VFS entry has an empty path");
+    return { path: vfsPath(entry.path), sha256: hash(entry.sha256, `observedTree ${entry.path}`) };
+  }).sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0);
+  for (let index = 1; index < observedTree.length; index++) {
+    if (vfsKey(observedTree[index - 1]!.path) >= vfsKey(observedTree[index]!.path)) fail("observedTree contains a duplicate path");
+  }
+  if (observedTree.length > 0) {
+    const reconstructed = [...tree].map(({ unitName, sha256: value }) => ({ path: unitName, sha256: value }))
+      .sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0);
+    if (canonicalJson(observedTree) !== canonicalJson(reconstructed)) {
+      fail("reconstructed final tree disagrees with the observed VFS");
+    }
+  }
   const normalizedMounts = [...(raw.hostMounts ?? [])].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const plan = officialRootPlan({
     compileRoots: raw.rootFiles,
     cwd: raw.vfsCwd,
     configNormalized: raw.configNormalized,
+    caseSensitive,
     includeBuiltFile: typeof raw.effectiveOptions.includeBuiltFile === "string" ? raw.effectiveOptions.includeBuiltFile : null,
     libFiles: typeof raw.effectiveOptions.libFiles === "string"
       ? raw.effectiveOptions.libFiles.split(",").map((value) => value.trim()).filter((value) => value.length > 0)
@@ -418,6 +583,8 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     programRoots: [...raw.programRoots],
     rootTransform: raw.rootTransform.map((entry) => ({ ...entry })),
     configNormalized: raw.configNormalized,
+    caseSensitive,
+    observedTree,
     otherFiles: [...raw.otherFiles],
     documents,
     tree,
@@ -513,6 +680,25 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   const source = text(root.source, "source");
   const label = text(root.label, "label");
   if (id !== `${source}#${label || "default"}`) fail(`id ${id} does not match ${source} with label ${label}`);
+  if (typeof root.caseSensitive !== "boolean") fail("caseSensitive must be a boolean");
+  const caseSensitive = root.caseSensitive as boolean;
+  const vfsCwd = text(root.vfsCwd, "vfsCwd");
+  const vfsKey = (unitName: string): string => {
+    const absolute = normalizedAbsolutePath(unitName, vfsCwd);
+    return caseSensitive ? absolute : absolute.toLowerCase();
+  };
+
+  const rawObserved = root.observedTree;
+  if (!Array.isArray(rawObserved)) fail("observedTree must be an array");
+  const observedTree = (rawObserved as unknown[]).map((entry, index) => {
+    const item = object(entry, `observedTree[${index}]`);
+    const path = text(item.path, `observedTree[${index}].path`);
+    if (path.length === 0) fail(`observedTree[${index}].path is empty`);
+    return { path: normalizedAbsolutePath(path, vfsCwd), sha256: hash(item.sha256, `observedTree[${index}].sha256`) };
+  }).sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0);
+  for (let index = 1; index < observedTree.length; index++) {
+    if (vfsKey(observedTree[index - 1]!.path) >= vfsKey(observedTree[index]!.path)) fail("observedTree contains a duplicate path");
+  }
 
   const rawDocuments = root.documents;
   if (!Array.isArray(rawDocuments) || rawDocuments.length === 0) fail("documents must be a non-empty array");
@@ -548,22 +734,27 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
       writes: [...(writes as number[])],
     };
   });
-  if (new Set(tree.map((item) => item.unitName)).size !== tree.length) fail("tree contains a duplicate path");
+  if (new Set(tree.map((item) => vfsKey(item.unitName))).size !== tree.length) fail("tree contains a duplicate path");
   for (let index = 1; index < tree.length; index++) {
-    if (tree[index - 1]!.unitName >= tree[index]!.unitName) fail("tree is not sorted by path");
+    if (vfsKey(tree[index - 1]!.unitName) >= vfsKey(tree[index]!.unitName)) fail("tree is not sorted by path");
   }
-  // The final VFS state must be exactly the last write for that path.
+  // The final VFS state must be exactly the last write for that VFS address.
   for (const item of tree) {
     const last = item.writes[item.writes.length - 1]!;
     const writer = documents[last];
-    if (writer === undefined || writer.unitName !== item.unitName) fail(`tree entry ${item.unitName} does not end with a write to itself`);
+    if (writer === undefined || vfsKey(writer.unitName) !== item.unitName) fail(`tree entry ${item.unitName} does not end with a write to itself`);
     if (writer.sha256 !== item.sha256 || writer.length !== item.length) fail(`tree entry ${item.unitName} does not match its last write`);
     if (sha256(item.content) !== item.sha256) fail(`tree entry ${item.unitName} content hash does not match`);
     if (item.content.length !== item.length) fail(`tree entry ${item.unitName} content length does not match`);
   }
-  const expectedPaths = new Set(documents.map((document) => document.unitName));
+  const expectedPaths = new Set(documents.map((document) => vfsKey(document.unitName)));
   if (tree.length !== expectedPaths.size) fail("tree does not cover every final document path");
   const known = new Set(tree.map((item) => item.unitName));
+  if (observedTree.length > 0 &&
+      canonicalJson(observedTree) !== canonicalJson([...tree].map(({ unitName, sha256: value }) => ({ path: unitName, sha256: value }))
+        .sort((a, b) => vfsKey(a.path) < vfsKey(b.path) ? -1 : vfsKey(a.path) > vfsKey(b.path) ? 1 : 0))) {
+    fail("observedTree disagrees with the reconstructed final tree");
+  }
 
   const stringArray = (value: unknown, field: string): string[] => {
     if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) fail(`${field} must be a string array`);
@@ -583,8 +774,9 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   });
   if (rootFiles.length === 0) fail("rootFiles is empty");
 
-  for (const file of rootFiles) if (!known.has(file)) fail(`root ${file} is not among the captured documents`);
-  for (const file of otherFiles) if (!known.has(file)) fail(`other file ${file} is not among the captured documents`);
+  // Roots are raw names; the final VFS addresses them by cwd/case policy.
+  for (const file of rootFiles) if (!known.has(vfsKey(file))) fail(`root ${file} is not among the captured documents`);
+  for (const file of otherFiles) if (!known.has(vfsKey(file))) fail(`other file ${file} is not among the captured documents`);
   const rootSet = new Set(rootFiles);
   for (const file of otherFiles) if (rootSet.has(file)) fail(`${file} is both a root and an other file`);
 
@@ -711,6 +903,8 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     programRoots,
     rootTransform,
     configNormalized,
+    caseSensitive,
+    observedTree,
     otherFiles,
     documents,
     tree,

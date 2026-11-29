@@ -46,8 +46,10 @@ export interface ProgramCompileCall {
   runnerSymlinks: { path: string; target: string }[];
   documentSymlinks: { path: string; target: string }[];
   documents: { unitName: string; content: string; fileOptions?: Record<string, string> }[];
+  observedTree?: { path: string; sha256: string }[];
   rawConfigFile?: { fileName: string; sha256: string; length: number } | null;
   effectiveConfigFile?: { fileName: string; sha256: string; length: number } | null;
+  caseSensitive?: boolean;
   hostMounts?: { path: string; source: string; files: string[]; treeSha256: string | null }[];
   effectiveOptions: Record<string, unknown> | null;
   programRootFiles: string[] | null;
@@ -163,6 +165,9 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
       throw new Error(`${record.fullTitle} document ${document.unitName} hash differs from the compileFiles unit`);
     }
   }
+  if (record.observedTree === undefined || record.observedTree.length === 0) {
+    throw new Error(`${record.fullTitle} has no observed final VFS tree`);
+  }
   const roots = new Set(record.inputFiles.map((file) => file.unitName));
   // Per-write fileOptions: the harness attaches `symlink` metadata to a specific
   // document, not to the unit name globally. Keep it positional.
@@ -192,6 +197,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
       fileOptions: unitOptions[index] ?? { ...(document.fileOptions ?? {}) },
       partition: roots.has(document.unitName) ? "root" as const : "other" as const,
     })),
+    observedTree: record.observedTree ?? [],
     runnerSymlinks: record.runnerSymlinks,
     documentSymlinks: record.documentSymlinks.map((link) => ({ path: link.path, target: link.target })),
     hostMounts: record.hostMounts ?? [],
@@ -200,6 +206,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
     effectiveOptions: record.effectiveOptions ?? {},
     rawConfigFile: record.rawConfigFile ?? null,
     effectiveConfigFile: record.effectiveConfigFile ?? null,
+    ...(record.caseSensitive === undefined ? {} : { caseSensitive: record.caseSensitive }),
     reference: {
       path: reference.path,
       sha256: reference.sha256,

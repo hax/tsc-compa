@@ -141,6 +141,42 @@ function documentsOf(inputFiles, otherFiles) {
 }
 
 /**
+ * The harness VFS is the authority for the final case tree: writes to `a.ts`
+ * and `/.src/a.ts`, or to `A.ts`/`a.ts` when the harness folds case, land on
+ * one physical file whose later write wins. Ask the VFS itself after Program
+ * creation instead of reconstructing a map from the raw unit names.
+ */
+function observedTreeOf(inputFiles, otherFiles, vfs, cwd) {
+  const observed = new Map();
+  for (const file of [...inputFiles, ...otherFiles]) {
+    try {
+      // Keep the requested spelling, not `realpathSync`: after a case-folding
+      // write the VFS returns the first directory entry (`A.ts`), while the
+      // Program's source identity is the request (`a.ts`). Only regular
+      // documents are read; links are captured separately.
+      const path = posix.resolve(cwd, String(file.unitName));
+      const stats = vfs.statSync(path);
+      if (!stats.isFile()) continue;
+      const content = String(vfs.readFileSync(path, "utf8"));
+      // The VFS address is the requested spelling after the harness case
+      // policy, so `A.ts` and `a.ts` can be the same entry.
+      const address = path;
+      let existingKey;
+      for (const key of observed.keys()) {
+        if (vfs.stringComparer(key, address) === 0) { existingKey = key; break; }
+      }
+      if (existingKey === undefined) observed.set(address, { path: address, sha256: sha256(content) });
+      else observed.set(existingKey, { path: existingKey, sha256: sha256(content) });
+    } catch {
+      // A write can be shadowed or the path can traverse a link; the capture
+      // reports the omission and conversion fails closed rather than inventing
+      // a final tree.
+    }
+  }
+  return [...observed.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/**
  * The harness `createFromFileSystem` creates, for each document, one symlink
  * per comma-separated `symlink` file option: link path as written, target the
  * document resolved against the VFS cwd. Reconstruct that exactly.
@@ -233,6 +269,12 @@ if (loadError === null) {
           fileOptions: { ...(file.fileOptions ?? {}) },
         })),
         harnessSettings: { ...(harnessSettings ?? {}) },
+        // The harness keys the VFS with `!useCaseSensitiveFileNames` from the
+        // *options*; absent means the VFS stays case-insensitive. Read the host
+        // policy from `result.options`, or fall back to the VFS itself.
+        caseSensitive: typeof result.options?.useCaseSensitiveFileNames === "boolean"
+          ? result.options.useCaseSensitiveFileNames
+          : result.host?.sys?.useCaseSensitiveFileNames ?? !vfs.ignoreCase,
         rawCompilerOptions: plainOptions(compilerOptions),
         rawConfigFile: configFileIdentity(compilerOptions),
         currentDirectory: currentDirectory ?? null,
@@ -241,6 +283,7 @@ if (loadError === null) {
           ? Object.entries(symlinks).map(([path, value]) => ({ path, target: String(value?.symlink ?? value) }))
           : [],
         documents: documentsOf(inputFiles, otherFiles),
+        observedTree: observedTreeOf(inputFiles, otherFiles, vfs, vfs.cwd()),
         documentSymlinks: documentSymlinksOf(inputFiles, otherFiles, vfs.cwd()),
         hostMounts: hostMountsOf(runnerRoot),
         effectiveOptions: plainOptions(result.options),
@@ -250,6 +293,16 @@ if (loadError === null) {
       });
     }
     return result;
+  };
+  /**
+   * Official diagnostics carry nested message chains. Flattening with the
+   * harness's own helper keeps every child line in the recorded reference;
+   * storing only the top-level text silently drops lines the baseline compares.
+   */
+  const flatten = (message) => {
+    if (typeof message === "string") return message;
+    if (message === undefined || message === null) return "";
+    return globalThis.ts.flattenDiagnosticMessageText(message, "\n");
   };
   const originalBaseline = Harness.Compiler.doErrorBaseline;
   Harness.Compiler.doErrorBaseline = function (configuredName, inputFiles, diagnostics) {
@@ -264,14 +317,14 @@ if (loadError === null) {
           file: diagnostic.file ? String(diagnostic.file.fileName) : null,
           start: diagnostic.start ?? null,
           length: diagnostic.length ?? null,
-          message: String(typeof diagnostic.messageText === "string" ? diagnostic.messageText : diagnostic.messageText?.messageText ?? ""),
+          message: flatten(diagnostic.messageText),
           related: (diagnostic.relatedInformation ?? []).map((related) => ({
             code: Number(related.code),
             category: Number(related.category),
             file: related.file ? String(related.file.fileName) : null,
             start: related.start ?? null,
             length: related.length ?? null,
-            message: String(typeof related.messageText === "string" ? related.messageText : related.messageText?.messageText ?? ""),
+            message: flatten(related.messageText),
           })),
         })),
       });

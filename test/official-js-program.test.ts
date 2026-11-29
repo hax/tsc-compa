@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { sha256 as sha256Of } from "../src/provenance.ts";
 import {
-  assessOfficialJsProgramGaps, buildOfficialJsProgramInput, canonicalJson, programOptionsSha256,
-  verifyOfficialJsProgramInput, type RawOfficialJsProgramInput,
+  assessOfficialJsProgramGaps, buildOfficialJsProgramInput, canonicalJson, normalizedAbsolutePath, officialRootPlan,
+  programOptionsSha256, verifyOfficialJsProgramInput, type RawOfficialJsProgramInput,
 } from "../src/official-js-program.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +26,7 @@ const raw = (overrides: Partial<RawOfficialJsProgramInput> = {}): RawOfficialJsP
   programRoots: ["a.ts"],
   rootTransform: [{ path: "a.ts", kind: "verbatim" }],
   configNormalized: false,
+  caseSensitive: true,
   otherFiles: [],
   documents: [{ unitName: "a.ts", content: "export {};\n" }],
   runnerSymlinks: [],
@@ -77,7 +78,7 @@ describe("official JS Program input evidence", () => {
     ]);
     expect(input.otherFiles).toEqual(["other.ts"]);
     expect(input.documents.map((document) => document.unitName)).toEqual(["a.ts", "types/lib.d.ts", "other.ts"]);
-    expect(input.tree.map((entry) => entry.unitName)).toEqual(["a.ts", "other.ts", "types/lib.d.ts"]);
+    expect(input.tree.map((entry) => entry.unitName)).toEqual(["/.src/a.ts", "/.src/other.ts", "/.src/types/lib.d.ts"]);
     expect(input.documents.find((document) => document.unitName === "a.ts")!.fileOptions).toEqual({ foo: "bar" });
     expect(input.links).toEqual([{ path: "/.src/monorepo/node_modules/pkg", target: "/.src/monorepo/pkg", source: "runner-symlink" }]);
     expect(input.options.harness).toEqual({ target: "es2015", module: "commonjs" });
@@ -106,7 +107,7 @@ describe("official JS Program input evidence", () => {
     expect(overwritten.documents.map((document) => document.order)).toEqual([0, 1]);
     expect(overwritten.tree).toHaveLength(1);
     expect(overwritten.tree[0]).toMatchObject({
-      unitName: "a.ts",
+      unitName: "/.src/a.ts",
       sha256: overwritten.documents[1]!.sha256,
       length: "second".length,
       content: "second",
@@ -197,6 +198,10 @@ describe("capture conversion fail-closed per instance", () => {
         { unitName: "file3.ts", content: second },
         { unitName: "file3.ts", content: last },
       ],
+      observedTree: [
+        { path: "/.src/file1.ts", sha256: sha256Of(first) },
+        { path: "/.src/file3.ts", sha256: sha256Of(last) },
+      ],
       effectiveOptions: {},
       programRootFiles: ["file1.ts", "file3.ts", "file3.ts"],
       programSourceNames: ["file1.ts", "file3.ts"],
@@ -220,6 +225,7 @@ describe("capture conversion fail-closed per instance", () => {
     runnerSymlinks: [],
     documentSymlinks: [],
     documents: [{ unitName: "a.ts", content: "export {};\n" }],
+    observedTree: [{ path: "/.src/a.ts", sha256: sha256Of("export {};\n") }],
     effectiveOptions: { target: 2 },
     programRootFiles: ["a.ts"],
     programSourceNames: ["a.ts"],
@@ -252,8 +258,8 @@ describe("capture conversion fail-closed per instance", () => {
     expect(built.documents.map((document) => document.order)).toEqual([0, 1, 2]);
     expect(built.documents.map((document) => document.unitName)).toEqual(["file1.ts", "file3.ts", "file3.ts"]);
     expect(built.tree).toHaveLength(2);
-    expect(built.tree[0]).toMatchObject({ unitName: "file1.ts", sha256: sha256Of("file1"), length: 5, content: "file1", writes: [0] });
-    expect(built.tree[1]).toMatchObject({ unitName: "file3.ts", sha256: sha256Of("file3-second"), length: 12, content: "file3-second", writes: [1, 2] });
+    expect(built.tree[0]).toMatchObject({ unitName: "/.src/file1.ts", sha256: sha256Of("file1"), length: 5, content: "file1", writes: [0] });
+    expect(built.tree[1]).toMatchObject({ unitName: "/.src/file3.ts", sha256: sha256Of("file3-second"), length: 12, content: "file3-second", writes: [1, 2] });
   });
 
   test("a failed baseline comparison is a gap, not evidence", () => {
@@ -262,6 +268,15 @@ describe("capture conversion fail-closed per instance", () => {
     const { inputs, gaps } = convertRecords(capture([failed]), "/runner", "/runner/tests/baselines/reference", "6.0.3", COMMIT, HASH);
     expect(inputs).toHaveLength(0);
     expect(gaps[0]!.reason).toContain("did not pass");
+  });
+
+  test("a capture without an observed final VFS tree is a gap", () => {
+    const missing = record();
+    missing.inputFiles[0]!.sha256 = sha256Of(missing.documents[0]!.content);
+    delete missing.observedTree;
+    const { inputs, gaps } = convertRecords(capture([missing]), "/runner", "/runner/tests/baselines/reference", "6.0.3", COMMIT, HASH);
+    expect(inputs).toHaveLength(0);
+    expect(gaps[0]!.reason).toContain("no observed final VFS tree");
   });
 });
 
@@ -397,5 +412,112 @@ describe("runner commit authentication", () => {
       writeFileSync(join(dir, ".tsc-compa-runner-commit"), "c63de15a992d37f0d6cec03ac7631872838602cb");
       expect(() => checkoutCommit(dir)).toThrow("not authenticated");
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("PR #48 capture fidelity blockers", () => {
+  test("relative and cwd-absolute names are one VFS file and the later write wins", () => {
+    // Real harness behaviour: `a.ts` and `/.src/a.ts` are the same address.
+    const input = buildOfficialJsProgramInput(raw({
+      rootFiles: ["a.ts"],
+      programRoots: ["a.ts"],
+      rootTransform: [{ path: "a.ts", kind: "verbatim" }],
+      documents: [
+        { unitName: "a.ts", content: 'const n: number = "bad";' },
+        { unitName: "/.src/a.ts", content: "const n: number = 1;", partition: "other" },
+      ],
+    }));
+    // Actual final VFS and Program source text from the pinned 5.9.3 harness:
+    // the later numeric assignment wins and the diagnostic set is empty.
+    expect(input.tree).toHaveLength(1);
+    expect(input.tree[0]).toMatchObject({
+      unitName: "/.src/a.ts",
+      sha256: sha256Of("const n: number = 1;"),
+      content: "const n: number = 1;",
+      writes: [0, 1],
+    });
+    expect(verifyOfficialJsProgramInput(JSON.parse(JSON.stringify(input))).tree).toEqual(input.tree);
+
+    // A harness-observed final tree is an independent check, not a second
+    // spelling of the raw write list. If it disagrees, conversion fails closed.
+    const observed = buildOfficialJsProgramInput(raw({
+      rootFiles: ["a.ts"],
+      programRoots: ["a.ts"],
+      rootTransform: [{ path: "a.ts", kind: "verbatim" }],
+      documents: [{ unitName: "a.ts", content: "final\n" }],
+      observedTree: [{ path: "/.src/a.ts", sha256: sha256Of("final\n") }],
+    }));
+    expect(observed.observedTree).toEqual([{ path: "/.src/a.ts", sha256: sha256Of("final\n") }]);
+    expect(() => buildOfficialJsProgramInput(raw({
+      rootFiles: ["a.ts"],
+      programRoots: ["a.ts"],
+      rootTransform: [{ path: "a.ts", kind: "verbatim" }],
+      documents: [{ unitName: "a.ts", content: "final\n" }],
+      observedTree: [{ path: "/.src/a.ts", sha256: sha256Of("stale\n") }],
+    }))).toThrow("reconstructed final tree disagrees with the observed VFS");
+    const forgedObservation = JSON.parse(JSON.stringify(observed));
+    forgedObservation.observedTree[0].sha256 = sha256Of("forged\n");
+    expect(() => verifyOfficialJsProgramInput(forgedObservation)).toThrow("observedTree disagrees with the reconstructed final tree");
+  });
+
+  test("case-insensitive harness folds A.ts and a.ts into one file", () => {
+    const input = buildOfficialJsProgramInput(raw({
+      caseSensitive: false,
+      rootFiles: ["A.ts"],
+      programRoots: ["A.ts"],
+      rootTransform: [{ path: "A.ts", kind: "verbatim" }],
+      otherFiles: [],
+      documents: [
+        { unitName: "A.ts", content: "first\n" },
+        { unitName: "a.ts", content: "second\n", partition: "root" },
+      ],
+    }));
+    expect(input.tree).toHaveLength(1);
+    // The VFS keeps the first directory-entry spelling; the later write wins.
+    expect(input.tree[0]).toMatchObject({ unitName: "/.src/A.ts", content: "second\n", writes: [0, 1] });
+  });
+
+  test("omitted case policy is the harness default, explicit false folds", () => {
+    // `Harness.Compiler.compileFiles` defaults `useCaseSensitiveFileNames` to
+    // true; only an explicit false creates an ignore-case VFS.
+    const documents = [
+      { unitName: "A.ts", content: "first\n" },
+      { unitName: "a.ts", content: "second\n", partition: "root" as const },
+    ];
+    const defaults = buildOfficialJsProgramInput(raw({
+      caseSensitive: undefined,
+      rootFiles: ["A.ts"],
+      programRoots: ["A.ts"],
+      rootTransform: [{ path: "A.ts", kind: "verbatim" }],
+      documents,
+    }));
+    expect(defaults.caseSensitive).toBe(true);
+    expect(defaults.tree).toHaveLength(2);
+    const folded = buildOfficialJsProgramInput(raw({
+      caseSensitive: false,
+      rootFiles: ["A.ts"],
+      programRoots: ["A.ts"],
+      rootTransform: [{ path: "A.ts", kind: "verbatim" }],
+      documents,
+    }));
+    expect(folded.tree).toHaveLength(1);
+  });
+
+  test("root normalization matches the official path routine", () => {
+    for (const name of ["./a.ts", "sub/../a.ts"]) {
+      expect(officialRootPlan({
+        compileRoots: [name], cwd: "/.src", configNormalized: true, mounts: [],
+      }).programRoots).toEqual(["/.src/a.ts"]);
+    }
+    // Without a config the harness passes the name through unchanged.
+    expect(officialRootPlan({
+      compileRoots: ["./a.ts"], cwd: "/.src", configNormalized: false, mounts: [],
+    }).programRoots).toEqual(["./a.ts"]);
+    // Ported `ts.getNormalizedAbsolutePath` quirks, verified against 5.9.3:
+    // a redundant `//` root and a DOS drive path are rooted and not prefixed.
+    expect(normalizedAbsolutePath("//", "/.src")).toBe("//");
+    expect(normalizedAbsolutePath("///a.ts", "/.src")).toBe("///a.ts");
+    expect(normalizedAbsolutePath("C:/x", "/.src")).toBe("C:/x");
+    expect(normalizedAbsolutePath("a/../../b", "/.src")).toBe("/b");
   });
 });
