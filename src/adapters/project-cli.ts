@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializeProjectInput, type MaterializedProjectInput, type ProjectInput } from "../project-input.ts";
@@ -78,7 +78,12 @@ function partialResult(
  * is delegated to src/project-input.ts; this function owns lifecycle and evidence.
  */
 export function runProjectCli(id: string, input: ProjectInput, options: ProjectCliOptions): CaseOutcome {
-  const tmp = mkdtempSync(join(tmpdir(), "tsc-compa-project-"));
+  // `mkdtempSync` may return a symlinked spelling of the temporary root (on
+  // macOS /var/... resolves to /private/var/...). A real CLI prints its
+  // physical cwd in diagnostics, so a lexically different parser root would
+  // classify genuine project paths as outside the tree and leave absolute
+  // paths inside messages. Canonicalize once, before materialization.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "tsc-compa-project-")));
   try {
     let materialized: MaterializedProjectInput;
     try {

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -160,6 +160,24 @@ describe("shared output parsing", () => {
 });
 
 describe("runProjectCli evidence and lifecycle", () => {
+  test("materialized root matches the physical cwd a real CLI prints (macOS /var alias)", async () => {
+    let observedRoot: string | undefined;
+    let observedCwd: string | undefined;
+    const outcome = await runProjectCli("alias", input([{ path: "a.ts", text: "export {};" }]), {
+      invocation: () => ({ args: [process.execPath, "-e", "console.log(process.cwd())"], timeoutMs: 5_000, lastNormalExit: 0 }),
+      parse: (root, cwd, stdout) => {
+        observedRoot = root;
+        observedCwd = cwd;
+        expect(realpathSync(root)).toBe(root);
+        expect(stdout.trim()).toBe(root);
+        return { status: "ok", diagnostics: [], fullText: "" };
+      },
+    });
+    expect(outcome.status).toBe("ok");
+    expect(observedRoot).toBeDefined();
+    expect(observedCwd).toBe(observedRoot);
+  });
+
   test("materialization failure skips without executing; parser throw is an executed harness gap", async () => {
     let parsed = false;
     const bad = await runProjectCli("bad", input([{ path: "../escape.ts", text: "" }]), {
