@@ -1,0 +1,14 @@
+# Record the fixed JS runner's Program input boundary, not candidate results.
+name: official-js-program
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    uses: ./.github/workflows/official-js-reference.yml
+    with:
+      capture-program-inputs: true
