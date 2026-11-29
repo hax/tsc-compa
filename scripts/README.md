@@ -7,6 +7,7 @@
 - [`curate-compatibility.ts`](curate-compatibility.ts) 从固定 Actions 产物生成[差异样本草案](../config/curated-difference-v1/README.md)，不派发评测。
 - [`curated-comparison.ts`](curated-comparison.ts) 将已审阅的 v1 证据生成[只读比较产物](../docs/CI.md#精选差异样本-v1单候选重跑与六方对照)，不改公开报告索引。
 - [`official-ts71-watch.ts`](official-ts71-watch.ts) 从固定 TS 7.1 官方 CLI 运行器采集 watch／build-watch 的文件快照、变更和输出并核对基线，不运行候选。
+- [`official-ts71-fourslash.ts`](official-ts71-fourslash.ts) 核对固定 TS 7.1 的 FourSlash 测试登记和终态，采集实际文档诊断请求；不运行候选。
 - [`project-compatibility.ts`](project-compatibility.ts) 执行已还原的项目计划，按实例记录执行结果及参考证据。
 - [`detect-changes.ts`](detect-changes.ts) 和 [`merge-reports.ts`](merge-reports.ts) 分别负责门禁的变化检测、报告合并。
 - [`public-evaluation.ts`](public-evaluation.ts) 组织公开评测，[`persist-public-evaluation.sh`](persist-public-evaluation.sh) 保存结果，[`stage-public-reports.ts`](stage-public-reports.ts) 校验并暂存发布数据。[`native-suite.ts`](native-suite.ts) 服务独立的自有检查器入口。

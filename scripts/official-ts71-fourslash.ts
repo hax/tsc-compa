@@ -1,0 +1,164 @@
+// Run the pinned Go FourSlash package and record actual document-diagnostic
+// requests. A passing FourSlash test is not an external candidate result.
+import { execFileSync, spawn } from "node:child_process";
+import { createReadStream, createWriteStream, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
+import { sha256 } from "../src/provenance.ts";
+
+const suite = "./internal/fourslash/tests";
+const clientFile = "tsc/internal/testutil/lsptestutil/lspclient.go";
+const baselineFile = "tsc/internal/testutil/baseline/baseline.go";
+const method = "textDocument/diagnostic";
+const fail = (reason: string): never => { throw new Error(`Invalid official FourSlash evidence: ${reason}`); };
+const replace = (text: string, anchor: string, value: string) => {
+  if (!text.includes(anchor) || text.indexOf(anchor) !== text.lastIndexOf(anchor)) return fail(`pinned source anchor changed: ${anchor}`);
+  return text.replace(anchor, value);
+};
+
+export function instrumentFourSlashClient(source: string) {
+  return replace(replace(source, "import (", 'import (\n\t"os"'),
+    "resp, ok := c.SendRequestWorker(t, req, reqID)", `resp, ok := c.SendRequestWorker(t, req, reqID)
+    if req.Method == lsproto.MethodTextDocumentDiagnostic {
+        path := os.Getenv("TSC_FOURSLASH_REQUESTS")
+        row, err := json.Marshal(map[string]any{"test": t.Name(), "method": req.Method, "request": req, "response": resp, "answered": ok})
+        if err != nil { t.Fatalf("capture diagnostic request: %v", err) }
+        f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+        if err != nil { t.Fatalf("open diagnostic evidence: %v", err) }
+        if _, err := f.Write(append(row, '\\n')); err != nil { t.Fatalf("write diagnostic evidence: %v", err) }
+        if err := f.Close(); err != nil { t.Fatalf("close diagnostic evidence: %v", err) }
+    }`);
+}
+
+function object(x: unknown): Record<string, unknown> {
+  if (typeof x !== "object" || x === null || Array.isArray(x)) return fail("expected an object");
+  return x as Record<string, unknown>;
+}
+function lines(text: string): unknown[] {
+  return text.split("\n").filter(Boolean).map((s) => JSON.parse(s));
+}
+
+export function reconcileFourSlash(list: string, execution: string, captured: string, goExit: number) {
+  const top = list.split(/\r?\n/).filter((line) => /^Test\S+$/.test(line));
+  const registeredNames = new Set(top);
+  if (top.length === 0 || registeredNames.size !== top.length) return fail("empty or duplicate Go registration");
+  type Terminal = "pass" | "skip" | "fail";
+  const started = new Set<string>();
+  const results = new Map<string, Terminal>();
+  const output = new Map<string, string[]>();
+  for (const value of lines(execution)) {
+    const row = object(value);
+    const { Test: id, Action: action } = row;
+    if (id === undefined) continue;
+    if (typeof id !== "string" || !registeredNames.has(id.split("/", 1)[0]!)) return fail(`unregistered Go test ${String(id)}`);
+    if (action === "run") {
+      if (started.has(id)) return fail(`duplicate start for ${id}`);
+      started.add(id);
+    }
+    if (action === "pass" || action === "skip" || action === "fail") {
+      if (results.has(id) || !started.has(id)) return fail(`duplicate terminal event or no start for ${id}`);
+      results.set(id, action);
+    }
+    if (action === "output" && typeof row.Output === "string" && /^\s+\S.*\.go:\d+:/.test(row.Output)) {
+      const list = output.get(id) ?? [];
+      list.push(row.Output.trim());
+      output.set(id, list);
+    }
+  }
+  const requests = new Map<string, Record<string, unknown>[]>();
+  for (const value of lines(captured)) {
+    const row = object(value);
+    const request = object(row.request);
+    const { test } = row;
+    if (typeof test !== "string" || !started.has(test) || row.method !== method || request.method !== method ||
+        typeof object(object(request.params).textDocument).uri !== "string" || typeof row.answered !== "boolean") {
+      return fail(`unexpected diagnostic call for ${String(test)}`);
+    }
+    const response = row.answered ? object(row.response) : null;
+    if (response !== null && request.id !== response.id) return fail(`diagnostic response ID mismatch for ${test}`);
+    const list = requests.get(test) ?? [];
+    list.push(row);
+    requests.set(test, list);
+  }
+  const ids = [...new Set([...top, ...started])].sort();
+  const records = ids.map((id) => {
+    const checks = requests.get(id) ?? [];
+    const status = results.get(id) ?? "not-observed";
+    const details = status === "pass" ? undefined : output.get(id);
+    const candidateGap = checks.length > 0 ? "未还原语言服务会话、文件编辑与诊断请求，未运行候选。"
+      : status === "pass" ? "未观察到 textDocument/diagnostic；其他语言服务操作的类型检查范围尚未核实。"
+      : "官方执行未提供可确认的诊断请求；不能据此排除测试。";
+    return { id, registration: registeredNames.has(id) ? "top-level" : "runtime-subtest", status,
+      ...(status === "pass" ? {} : { reason: details?.join("\n") || (status === "skip" ? "官方运行器跳过，未给出具体原因。" : "未能核实官方测试完成。") }),
+      checks, candidateGap };
+  });
+  const totals = {
+    registered: top.length, subtests: ids.length - top.length,
+    passed: records.filter((row) => row.status === "pass").length,
+    skipped: records.filter((row) => row.status === "skip").length,
+    failed: records.filter((row) => row.status === "fail").length,
+    notObserved: records.filter((row) => row.status === "not-observed").length,
+    diagnosticCases: requests.size,
+    diagnosticRequests: [...requests.values()].reduce((count, rows) => count + rows.length, 0),
+    candidateExecuted: 0, compared: 0,
+  };
+  return { schema: "tsc-compa-official-ts71-fourslash", version: 1,
+    runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, scope: "internal/fourslash/tests and its textDocument/diagnostic calls",
+    coverageComplete: false, success: goExit === 0 && totals.failed === 0 && totals.notObserved === 0 && totals.diagnosticRequests > 0,
+    totals, records };
+}
+
+async function main(args: string[]) {
+  if (args.length !== 2) throw new Error("Usage: official-ts71-fourslash.ts <pinned-checkout> <report.json>");
+  const [checkout, out] = args.map((arg) => resolve(arg)) as [string, string];
+  const git = (...args: string[]) => execFileSync("git", ["-C", checkout, ...args], { maxBuffer: 8 * 1024 * 1024 });
+  if (git("rev-parse", "HEAD").toString().trim() !== OFFICIAL_CLI_RUNNER_COMMIT) return fail("wrong checkout");
+  if (git("status", "--porcelain", "--untracked-files=normal", "--", "tsc").length !== 0) return fail("upstream checkout has changes");
+  const tmp = mkdtempSync(join(tmpdir(), "tsc-fourslash-reference-"));
+  try {
+    const source = (file: string) => git("show", `${OFFICIAL_CLI_RUNNER_COMMIT}:${file}`).toString("utf8");
+    const client = source(clientFile);
+    const baseline = source(baselineFile);
+    const probe = instrumentFourSlashClient(client);
+    const map = [[clientFile, probe], [baselineFile, replace(baseline,
+      'localRoot     = filepath.Join(repo.TestDataPath(), "baselines", "local")', 'localRoot = os.Getenv("TSC_FOURSLASH_LOCAL_BASELINES")')]];
+    const overlay = join(tmp, "overlay.json");
+    writeFileSync(overlay, JSON.stringify({ Replace: Object.fromEntries(map.map(([file, data]) => {
+      const path = join(tmp, file!.split("/").at(-1)!);
+      writeFileSync(path, data!);
+      return [join(checkout, file!), path];
+    })) }));
+    const capture = join(tmp, "requests.jsonl");
+    writeFileSync(capture, "", { mode: 0o600 });
+    const env: NodeJS.ProcessEnv = { ...process.env, GOWORK: "off", GOTOOLCHAIN: "local", GOPROXY: "off",
+      TSC_FOURSLASH_REQUESTS: capture, TSC_FOURSLASH_LOCAL_BASELINES: join(tmp, "local") };
+    delete env.GOFLAGS;
+    delete env.TSGO_BASELINE_TRACKING_DIR;
+    const executable = process.env.GO_BIN ?? "go";
+    const cwd = join(checkout, "tsc");
+    const toolVersion = execFileSync(executable, ["version"], { env, cwd, encoding: "utf8" }).trim();
+    const list = execFileSync(executable, ["test", suite, "-list", "^Test"], { env, cwd, encoding: "utf8", timeout: 120_000 });
+    const log = join(tmp, "execution.jsonl");
+    const proc = spawn(executable, ["test", "-json", `-overlay=${overlay}`, suite, "-count=1", "-parallel=6", "-timeout=10m"],
+      { env, cwd, stdio: ["ignore", "pipe", "inherit"] });
+    const [exit] = await Promise.all([
+      new Promise<number>((ok, reject) => { proc.once("error", reject); proc.once("exit", (code) => ok(code ?? 1)); }),
+      pipeline(proc.stdout, createWriteStream(log)),
+    ]);
+    const execution = readFileSync(log, "utf8"), captured = readFileSync(capture, "utf8");
+    const report = reconcileFourSlash(list, execution, captured, exit);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, JSON.stringify({ ...report, authority: { toolVersion, clientSha256: sha256(client), baselineSha256: sha256(baseline),
+      probeSha256: sha256(probe), registeredIdsListSha256: sha256(list), executionSha256: sha256(execution), requestsSha256: sha256(captured) } }));
+    // Preserve the original Go events and captured messages alongside the report.
+    await pipeline(createReadStream(log), createWriteStream(`${out}.go.jsonl`));
+    writeFileSync(`${out}.requests.jsonl`, captured);
+    writeFileSync(`${out}.registered.txt`, list);
+    console.log(JSON.stringify(report.totals));
+    if (!report.success) process.exitCode = 1;
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+if (import.meta.main) await main(process.argv.slice(2));

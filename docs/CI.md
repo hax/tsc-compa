@@ -27,6 +27,19 @@ bun scripts/official-ts71-watch.ts /path/to/pinned-TypeScript \
 
 探针在官方 runner 正常执行时记录初始命令和后续 watch 周期，不把编辑后的周期当作新命令。文件快照保存精确内容和链接目标，不记录修改时间或写入标记；输出是官方基线规范化文本，注册记录是模拟宿主的活动目录摘要。报告以固定清单中的 107 个 `tscInput.run` watch／build-watch ID 为分母（不含走其他入口的 Watch 单测），并校验完整官方基线。可附加 Go `-run` 过滤表达式试跑；报告仍保留全分母并列出未观察项。过滤未命中或观测结果与清单、基线不一致时命令失败。此命令不会触发 Actions，也不代表候选已执行或可比较。
 
+### 本地核对 TS 7.1 FourSlash 的文档诊断请求
+
+先为固定 TypeScript checkout 准备 Go 1.27.4 和 `tsc/go.mod` 所需依赖，再运行：
+
+```sh
+bun scripts/official-ts71-fourslash.ts /path/to/pinned-TypeScript .cache/official-ts71-fourslash.json
+```
+
+脚本用官方 Go 测试运行器登记 `internal/fourslash/tests` 的顶层测试，再核对执行期间产生的子测试和终态。
+它在原有客户端发送 `textDocument/diagnostic` 时记录请求和响应，保留跳过理由及原始 Go 事件。
+这不是语言服务类型检查的完整分母：未发出该请求的用例可能仍测试依赖类型信息的行为；跳过的用例也不能据此排除。
+报告不会把官方测试通过当作候选结果，也不会启动 Actions。候选仍需还原并重放项目与文件编辑序列。
+
 ### 公开官方覆盖证据
 
 从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program 和真实 CLI 校准。CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
