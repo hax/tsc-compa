@@ -159,10 +159,26 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
     captureIds.add(capture.id);
     const record = records.find(({ id }) => id === capture.id);
     if (record === undefined || record.restoration !== "one-shot-check-candidate") {
-      fail(`captured ID ${capture.id} is not a one-shot check candidate`);
+      return fail(`captured ID ${capture.id} is not a one-shot check candidate`);
+    }
+    // A capture must belong to exactly the record with the same invocation ID.
+    // Do not permit splicing another case's baseline relation or argv into it.
+    if (capture.baselineId !== record.baselineId) {
+      fail(`capture ${capture.id} baselineId ${capture.baselineId} does not match record ${record.baselineId}`);
+    }
+    if (!sameArgs(capture.args, record.args)) {
+      fail(`capture ${capture.id} args do not exactly match the record`);
+    }
+    if (record.cwd !== "" && capture.cwd !== record.cwd) {
+      fail(`capture ${capture.id} cwd ${capture.cwd} does not match record ${record.cwd}`);
     }
   }
   return { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured };
+}
+
+function sameArgs(a: readonly string[] | null, b: readonly string[] | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.length === b.length && a.every((arg, index) => arg === b[index]);
 }
 
 function captureFileOf(value: unknown, index: number): CliCaptureFile {

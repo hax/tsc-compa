@@ -17,6 +17,35 @@ const record = (overrides: Record<string, unknown> = {}) => ({
 const evidence = (...records: Record<string, unknown>[]): CliInventoryEvidence =>
   verifyCliInventory({ runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", records });
 
+const withCaptured = (recordValue: Record<string, unknown>, captured: Record<string, unknown>): CliInventoryEvidence =>
+  verifyCliInventory({ runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", records: [recordValue], captured: [captured] });
+
+const capture = (recordValue: Record<string, unknown>, overrides: Record<string, unknown> = {}) => ({
+  test: "captured-official-cli", id: recordValue.id, baselineId: recordValue.baselineId,
+  files: [{ path: "/p/a.ts", content: "export {}" }], cwd: "/p", args: recordValue.args,
+  output: "", status: 0, diagnostics: 0, ...overrides,
+});
+
+test("capture evidence must carry the same baselineId, args and effective cwd as its record", () => {
+  const base = record({ id: "TestTsc/tsc/captured", baselineId: "tsc/captured", cwd: "/p" });
+  expect(withCaptured(base, capture(base)).captured).toHaveLength(1);
+  expect(() => withCaptured(base, capture(base, { baselineId: "tsc/other" }))).toThrow("baselineId");
+  expect(() => withCaptured(base, capture(base, { args: ["--noEmit"] }))).toThrow("args do not exactly match");
+  expect(() => withCaptured(base, capture(base, { cwd: "/q" }))).toThrow("cwd");
+  const defaultCwd = record({ id: "TestTsc/tsc/default", baselineId: "tsc/default", cwd: "" });
+  expect(withCaptured(defaultCwd, capture(defaultCwd, { cwd: "/home/src/workspaces/project" })).captured).toHaveLength(1);
+  const nilArgs = record({ id: "TestTsc/tsc/nil", baselineId: "tsc/nil", cwd: "/p", args: null, argsPresent: false });
+  expect(withCaptured(nilArgs, capture(nilArgs, { args: null })).captured).toHaveLength(1);
+  expect(() => withCaptured(nilArgs, capture(nilArgs, { args: [] }))).toThrow("args do not exactly match");
+});
+
+test("capture evidence cannot splice another invocation's input", () => {
+  const first = record({ id: "TestA/tsc/same", baselineId: "tsc/same", cwd: "/p" });
+  const second = record({ id: "TestB/tsc/same", baselineId: "tsc/same", cwd: "/q" });
+  expect(() => verifyCliInventory({ runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+    records: [first, second], captured: [capture(first, { id: second.id })] })).toThrow("cwd");
+});
+
 test("a plain one-shot check is the only restoration candidate", () => {
   const verified = evidence(record());
   expect(verified.records[0]).toMatchObject({ kind: "check", restoration: "one-shot-check-candidate", args: ["--composite", "false"] });
