@@ -63,10 +63,27 @@ test("aggregation accounts for missing and invalid shards instead of shrinking t
     const summary = aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2);
     expect(summary.matchedIds).toBe(2);
     expect(summary.coverage).toMatchObject({ official: null, records: 3, compared: 2, uncovered: 1 });
-    expect(summary.records[1]).toMatchObject({ id: "b", coverage: { result: "uncovered", stage: "invocation" } });
+    expect(summary.records[1]).toMatchObject({ id: "b", coverage: { result: "uncovered", stage: "invocation" }, verdict: null });
     expect(summary.errors).toHaveLength(1);
     write(1, metaFor(["a", "c"]), [compared("a"), compared("a")]);
     expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).coverage.uncovered).toBe(3);
+  });
+});
+
+test("instance verdicts distinguish comparison differences, candidate failures and harness gaps", () => {
+  fixture((root, write) => {
+    const actual = [{ code: 2322, severity: "error" as const }];
+    const actualOutput = "error TS2322: mismatch";
+    const difference = { ...compared("a"), actual, actualOutput,
+      comparison: compareDiagnostics([], actual, { expectedOutput: "", actualOutput }) };
+    const crash = { ...compared("b"), coverage: { result: "crash", restored: true, executed: true }, comparison: null };
+    write(1, metaFor(["a", "b", "c"]), [difference, crash, uncovered("c", "input")]);
+    const summary = aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1);
+    expect(summary.errors).toEqual([]);
+    expect(summary.verdicts).toEqual({ pass: 0, fail: 2 });
+    expect(summary.records.map(({ id, coverage, verdict }) => [id, coverage.result, verdict])).toEqual([
+      ["a", "compared", "fail"], ["b", "crash", "fail"], ["c", "uncovered", null],
+    ]);
   });
 });
 

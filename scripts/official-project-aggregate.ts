@@ -179,7 +179,7 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   if (!inventory.authority.verified) throw new Error("Official runner inventory was not verified");
   const cases = executableEntries(inventory);
   if (!Number.isInteger(shards) || shards < 1 || shards > Math.min(64, cases.length)) throw new Error("Invalid shard count");
-  const rows = new Map<string, CaseCoverage>();
+  const rows = new Map<string, { coverage: CaseCoverage; verdict: "pass" | "fail" | null }>();
   const errors: string[] = [];
   let candidate: string | undefined;
   let native: string | null | undefined;
@@ -230,17 +230,18 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
       native = candidateIdentity.native;
       parsedInputs = inputs.parsedInputsSha256;
       officialInputs = inputs.officialInputsSha256;
-      for (const [id, row, verdict] of shardRows) {
-        rows.set(id, row);
+      for (const [id, coverage, verdict] of shardRows) {
+        rows.set(id, { coverage, verdict });
         if (verdict !== null) verdicts[verdict]++;
       }
     } catch (error) {
       errors.push(`分片 ${index}：${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  const records = cases.map(({ id }, index) => ({ id, coverage: rows.get(id) ?? {
-    result: "uncovered", stage: "invocation", reason: `分片 ${index % shards + 1} 缺少可核实记录`, restored: false, executed: false,
-  } as const }));
+  const records = cases.map(({ id }, index) => ({ id, ...(rows.get(id) ?? {
+    coverage: { result: "uncovered", stage: "invocation", reason: `分片 ${index % shards + 1} 缺少可核实记录`, restored: false, executed: false },
+    verdict: null,
+  } as const) }));
   // Even a flawless compiler/conformance run is not the complete TS type-check suite.
   const coverage = countCoverage(records.map((row) => row.coverage), null);
   coverage.enumeratedCategories = inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances }));
@@ -258,6 +259,7 @@ function main(args: string[]) {
     `按官方清单核对 ${summary.matchedIds}/${coverage.records} 个可执行实例；官方预先排除 ${summary.summary.runnerSkippedSources} 个源用例，另有 ${summary.summary.executionGatedInstances} 个配置由运行器选项限制排除。`, "",
     `兼容通过 ${summary.verdicts.pass}，失败 ${summary.verdicts.fail}（含候选崩溃、超时和配置拒绝）。`, "",
     ...Object.entries(coverage.byStage).map(([stage, n]) => `- ${uncoveredStageLabels[stage as keyof typeof uncoveredStageLabels]}：${n}`),
+    "", "逐案覆盖状态和兼容结论见 `summary.json`；原始诊断见对应的分片工件。",
     ...(errors.length ? ["", "## 分片问题", ...errors.map((e) => `- ${e.replaceAll("\n", " ")}`)] : []), ""];
   const markdown = lines.join("\n");
   mkdirSync(out, { recursive: true });
