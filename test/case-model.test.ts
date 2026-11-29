@@ -280,3 +280,14 @@ test("does not rewrite a reference-like string next to a real triple-slash direc
     expect(result.details.join("；")).toContain("输入仍有无法重基的官方虚拟根路径 /.lib");
   } finally { rmSync(libDir, { recursive: true, force: true }); }
 });
+
+test("preserves the official triple-slash preserve attribute when rebasing its path", () => {
+  const libDir = fixtureLibDir();
+  try {
+    const result = restoreOfficialCompilerCase({ sourceId: "compiler/preserve.tsx", libDir, text:
+      '/// <reference path="/.lib/react16.d.ts" preserve="true" />\r\nexport const value = 1;\r\n' });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.project.files[0]).toMatchObject({ text: expect.stringContaining('path="../.lib/react16.d.ts" preserve="true"') });
+  } finally { rmSync(libDir, { recursive: true, force: true }); }
+});
