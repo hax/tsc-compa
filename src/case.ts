@@ -241,9 +241,9 @@ export function parseCase(raw: string, id: string): ParsedCase {
   return result;
 }
 
-const OFFICIAL_FILENAME = /^\/\/\s*@(filename)\s*:\s*([^\r\n]*)$/i;
-const OFFICIAL_OPTION = /^\/\/\s*@(\w+)\s*:\s*([^\r\n]*)$/;
-const OFFICIAL_LINK = /^\/\/\s*@link\s*:\s*([^\r\n]*?)\s*->\s*([^\r\n]*)$/;
+const OFFICIAL_FILENAME = /^\/\/\s*@(filename)\s*:\s*([^\r\n]*)/i;
+const OFFICIAL_OPTION = /^\/\/\s*@(\w+)\s*:\s*([^\r\n]*)/;
+const OFFICIAL_LINK = /^\/\/\s*@link\s*:\s*([^\r\n]*?)\s*->\s*([^\r\n]*)/;
 const OFFICIAL_CONFIG_NAME = /^(tsconfig|jsconfig)\.json$/i;
 const OFFICIAL_DEFAULT_CWD = ".src";
 
@@ -344,7 +344,9 @@ function relativeSymlinkTarget(fromPath: string, toPath: string): string {
 }
 
 function officialScan(raw: string): OfficialScan {
-  const lines = raw.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
+  // Go test_case_parser.go uses \r?\n: lone CR belongs to the unit text.
+  // Its directive regex matches a prefix up to CR, not an entire logical line.
+  const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/);
   const units: OfficialUnit[] = [];
   const options = new Map<string, { rawName: string; value: string }>();
   const linkDirectives: { path: string; target: string }[] = [];
