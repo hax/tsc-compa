@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
 import { parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
+import { parsePrettyDiagnostics } from "./official-cli-pretty.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_TS_VERSION } from "../src/official-inventory.ts";
 import { validateProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
@@ -244,13 +245,41 @@ function withoutRaw(diagnostic: Diagnostic): Diagnostic {
   };
 }
 
+function prettyReferenceFor(capture: CliCaptureCase): ReferenceEvidence {
+  const parsed = parsePrettyDiagnostics(capture.output);
+  if (parsed.status !== "ok") return { status: "uncovered", reason: `captured pretty output is not faithfully parseable: ${parsed.reason}` };
+  // Every header and related entry carries a path already relative to the
+  // captured cwd. Absolute virtual paths are rejected instead of rewritten,
+  // because the pretty stream can mention SDK/trace paths that are not case
+  // inputs.
+  for (const diagnostic of parsed.diagnostics) {
+    if (diagnostic.file !== undefined && isAbsolutePath(diagnostic.file)) {
+      return { status: "uncovered", reason: `captured pretty diagnostic path is absolute: ${diagnostic.file}` };
+    }
+    for (const related of diagnostic.related ?? []) {
+      if (related.file !== undefined && isAbsolutePath(related.file)) {
+        return { status: "uncovered", reason: `captured pretty related path is absolute: ${related.file}` };
+      }
+    }
+  }
+  return {
+    status: "ok",
+    outcome: {
+      diagnostics: parsed.diagnostics.map(withoutRaw),
+      fullText: parsed.rendered,
+      exitCode: capture.status,
+      rawOutput: { stdout: capture.output, stderr: "" },
+    },
+  };
+}
+
 function referenceFor(capture: CliCaptureCase): ReferenceEvidence {
   if (capture.output.length === 0) {
     return capture.status === 0 && capture.diagnostics === 0
       ? { status: "ok", outcome: { diagnostics: [], fullText: "", exitCode: 0, rawOutput: { stdout: "", stderr: "" } } }
       : { status: "uncovered", reason: "official runner did not supply direct zero-diagnostic evidence for this invocation" };
   }
-  if (capture.output.includes("\x1b[")) return { status: "uncovered", reason: "captured output is ANSI/pretty; strict plaintext parsing is not available" };
+  if (capture.output.includes("\x1b[")) return prettyReferenceFor(capture);
   if (capture.output.includes("\r")) return { status: "uncovered", reason: "captured output contains carriage returns; exact line semantics are not established" };
   // Rebase only paths anchored in the captured cwd. A token that merely shares
   // a common suffix (for example `/index.ts`) is not evidence of the same file.
