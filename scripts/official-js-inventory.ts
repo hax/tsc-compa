@@ -240,11 +240,21 @@ export function checkoutCommit(runnerRoot: string): string {
 
 function main(): void {
   const [command, versionArg, pathArg, outputArg] = process.argv.slice(2);
-  const usage = "Usage: official-js-inventory.ts generate <5.9.3|6.0.3> <runner-root> [output] | verify <5.9.3|6.0.3> <inventory.json>";
-  if ((command !== "generate" && command !== "verify") || pathArg === undefined) throw new Error(usage);
+  const usage = "Usage: official-js-inventory.ts generate <version> <runner-root> [output] | verify <version> <inventory.json> | from-execution <version> <raw-execution.json> <inventory.json>";
+  if ((command !== "generate" && command !== "verify" && command !== "from-execution") || pathArg === undefined) throw new Error(usage);
   const version = versionArg as OfficialJsVersion;
   if (!Object.hasOwn(OFFICIAL_JS_CORPORA, version)) throw new Error(`unknown version ${String(versionArg)}`);
   const pin = OFFICIAL_JS_CORPORA[version];
+  if (command === "from-execution") {
+    if (outputArg === undefined) throw new Error(usage);
+    const raw = JSON.parse(readFileSync(resolve(pathArg), "utf8")) as RawOfficialJsRunner;
+    if (raw.corpus !== version || raw.commit !== pin.commit) throw new Error(`execution does not use pinned version ${version}`);
+    const inventory = generateOfficialJsInventory(raw);
+    const output = resolve(outputArg);
+    mkdirSync(dirname(output), { recursive: true });
+    writeFileSync(output, `${JSON.stringify(inventory, null, 2)}\n`);
+    return;
+  }
   if (command === "verify") {
     if (outputArg !== undefined) throw new Error(usage);
     const inventory = verifyOfficialJsInventory(JSON.parse(readFileSync(resolve(pathArg), "utf8")));

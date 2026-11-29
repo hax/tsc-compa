@@ -33,8 +33,9 @@ bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibra
 build 和 watch 等无法还原的调用逐条保留原因。
 
 `js-inventory` 用锁定的 TS 5.9.3、6.0.3 源码构建并加载各自的官方 JS 运行器，记录它实际注册的
-`compiler` / `conformance` 实例，分别上传 `official-js-inventory-5.9.3` 和 `official-js-inventory-6.0.3`。
-这个任务只统计注册，不执行候选；没有 `.errors.txt` 的案不据此算零诊断。
+`compiler` / `conformance` 实例，再运行这些实例的官方诊断基线检查，分别上传
+`official-js-inventory-5.9.3` 和 `official-js-inventory-6.0.3`。这里核验的是**参考结果**，
+不执行外部候选；没有 `.errors.txt` 时，只有官方实际执行确认零诊断才计作零诊断。
 
 评测检出必须包含 `tsc/testdata/tests/lib`。固定官方运行器在直接入口文件内容出现 `/.lib/` 时，
 会把该目录整体挂到虚拟根 `/.lib`。Program 路径保留这个绝对虚拟根，不改写源码。固定库缺失时，
