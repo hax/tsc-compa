@@ -1,0 +1,992 @@
+// Stage durable, fixed-version official coverage evidence for Pages.
+//
+// This module does not run the official harness and never downloads a workflow
+// artifact. The public data branch may contain:
+//
+//   official-coverage/index.json
+//   official-coverage/evidence/<snapshot-id>.jsonl.gz
+//
+// The index is a small, validated publication manifest. Per-case evidence is
+// compact JSONL (gzip) so reviewers can download and inspect every instance
+// without the temporary, expiring Actions shard artifacts. A missing
+// official-coverage directory is a valid "not published yet" state; a present
+// but invalid directory fails the publication instead of silently dropping
+// evidence.
+//
+// Producer contract (all fields are exact; unknown fields are rejected):
+// - JS 5.9/6.0 reference-only snapshots contain official-runner results and no
+//   candidate comparison. `js-projects-reference` may be omitted; when present,
+//   its `referenceChecks` are official checks and are never merged into a
+//   candidate column. A passed reference check does not imply zero diagnostics.
+// - TS7 Program/CLI snapshots contain harness coverage and, when the producer
+//   records them, per-case self-calibration verdicts. They are not external
+//   candidate compatibility results.
+// - No entry may carry a candidate name, compatibility rate, ranking, workflow
+//   run URL, or artifact URL. GitHub commit/tag provenance is retained.
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
+export const OFFICIAL_COVERAGE_FORMAT = "jsonl+gzip" as const;
+const MAX_SNAPSHOTS = 16;
+const MAX_RECORDS = 200_000;
+const MAX_COMPRESSED_BYTES = 32 * 1024 * 1024;
+const MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+const HASH = /^[a-f0-9]{64}$/;
+const ID = /^[a-z0-9][a-z0-9.-]{0,63}$/;
+const ROW_ID = /^[^\u0000-\u001f]{1,300}$/;
+const AGGREGATOR_WORKFLOW = ".github/workflows/official-coverage-evidence.yml";
+const WORKFLOW_PATTERN = /^(?:\.github\/workflows\/)?[a-z0-9][a-z0-9-]{0,63}(?:\.yml)?$/;
+const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
+
+const PINS = {
+  "5.9.3": { commit: "c63de15a992d37f0d6cec03ac7631872838602cb", tag: "v5.9.3" },
+  "6.0.3": { commit: "050880ce59e30b356b686bd3144efe24f875ebc8", tag: "v6.0.3" },
+  "7.1.0-beta": { commit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", tag: null },
+} as const;
+
+export type OfficialCoverageVersion = keyof typeof PINS;
+export type OfficialCoverageKind = "js-reference" | "js-projects-reference" | "ts7-program" | "ts7-cli" | "ts7-cli-fixture";
+export type UncoveredStageCounts = Record<(typeof STAGES)[number], number>;
+
+export interface OfficialCoverageSource {
+  repository: "microsoft/TypeScript";
+  commit: string;
+  tag: string | null;
+  runnerSha256: string | null;
+  /** Worker workflow name/path. Never assume one legacy integrated workflow. */
+  workflow: string;
+}
+
+export interface OfficialProducerIdentity {
+  runId: number;
+  runAttempt: number;
+  /** The producer run's own created_at, not publication time. */
+  createdAt: string;
+  workflow: string;
+  headSha: string;
+}
+
+export interface OfficialFixtureIdentity {
+  kind: "fixture-libs";
+  /** Raw delivered fixture-libs.json bytes. */
+  rawManifestSha256: string;
+  /** Declared fixture manifest hash from inside that file. */
+  manifestSha256: string;
+  syntheticLibSha256: string;
+  delivered: number;
+  scope: string;
+}
+
+export interface OfficialCoverageCategory {
+  name: string;
+  instances: number;
+}
+
+export interface OfficialCoverageCounts {
+  [key: string]: number | UncoveredStageCounts;
+}
+
+export interface OfficialReferenceChecks {
+  executed: number;
+  passed: number;
+  failed: number;
+  notRun: number;
+}
+
+export interface OfficialCandidateIdentity {
+  adapter: string;
+  version: string;
+  wrapperSha256: string;
+  /** Program API identities require an SDK digest; the CLI path has no SDK code path. */
+  sdkSha256: string | null;
+  nativeSha256: string;
+}
+
+export interface OfficialOtherFailure {
+  id: string;
+  result: "timeout" | "crash" | "configuration-rejected";
+}
+
+export interface OfficialSelfCalibration {
+  status: "verified" | "unverifiable";
+  pass: number;
+  fail: number;
+  otherFailures: OfficialOtherFailure[];
+  differences: { id: string }[];
+}
+
+export interface OfficialCoverageEvidence {
+  file: string;
+  format: typeof OFFICIAL_COVERAGE_FORMAT;
+  bytes: number;
+  records: number;
+  sha256: string;
+}
+
+export interface OfficialCoverageSnapshot {
+  id: string;
+  kind: OfficialCoverageKind;
+  label: string;
+  version: OfficialCoverageVersion;
+  generatedAt: string;
+  source: OfficialCoverageSource;
+  producer: OfficialProducerIdentity | null;
+  fixture: OfficialFixtureIdentity | null;
+  categories: OfficialCoverageCategory[];
+  counts: OfficialCoverageCounts;
+  candidate: OfficialCandidateIdentity | null;
+  referenceChecks: OfficialReferenceChecks | null;
+  selfCalibration: OfficialSelfCalibration | null;
+  evidence: OfficialCoverageEvidence;
+}
+
+export interface OfficialCoverageIndex {
+  schemaVersion: typeof OFFICIAL_COVERAGE_SCHEMA_VERSION;
+  snapshots: OfficialCoverageSnapshot[];
+}
+
+export interface OfficialCoverageRead {
+  index: OfficialCoverageIndex;
+  evidence: { file: string; bytes: Buffer }[];
+}
+
+export interface StageOfficialCoverageResult {
+  snapshots: number;
+  records: number;
+}
+
+const fail = (message: string): never => { throw new Error(`Invalid public official coverage: ${message}`); };
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const object = (value: unknown, field: string): Record<string, unknown> =>
+  isRecord(value) ? value : fail(`${field} must be an object`);
+const text = (value: unknown, field: string): string => typeof value === "string" ? value : fail(`${field} must be a string`);
+const count = (value: unknown, field: string, max = MAX_RECORDS): number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max
+    ? value as number : fail(`${field} must be an integer from 0 through ${max}`);
+const positiveInteger = (value: unknown, field: string, max = Number.MAX_SAFE_INTEGER): number =>
+  Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= max
+    ? value as number : fail(`${field} must be a positive integer`);
+const hash = (value: unknown, field: string, nullable = false): string | null => {
+  if (value === null && nullable) return null;
+  const result = text(value, field);
+  return HASH.test(result) ? result : fail(`${field} must be a lowercase SHA-256`);
+};
+const exactKeys = (value: Record<string, unknown>, keys: string): boolean => {
+  const expected = new Set(keys.split(" "));
+  return Object.keys(value).length === expected.size && Object.keys(value).every((key) => expected.has(key));
+};
+const sha256 = (value: Uint8Array): string => createHash("sha256").update(value).digest("hex");
+const timestamp = (value: unknown, field: string): string => {
+  const result = text(value, field);
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(result) || !Number.isFinite(Date.parse(result))) {
+    fail(`${field} must be an exact UTC timestamp`);
+  }
+  return result;
+};
+const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+const sumCategories = (categories: readonly OfficialCoverageCategory[]): number =>
+  categories.reduce((total, category) => total + category.instances, 0);
+
+function parseCategories(value: unknown): OfficialCoverageCategory[] {
+  if (!Array.isArray(value) || value.length === 0) return fail("categories must be a non-empty array");
+  const seen = new Set<string>();
+  return value.map((entry, index) => {
+    const category = object(entry, `categories[${index}]`);
+    if (!exactKeys(category, "name instances")) fail(`categories[${index}] has unexpected fields`);
+    const name = text(category.name, `categories[${index}].name`);
+    if (!/^[a-z][a-z0-9_/-]{0,95}$/.test(name) || name.includes("..") || name.includes("//") || seen.has(name)) fail(`categories[${index}] has a duplicate or unsafe name`);
+    seen.add(name);
+    return { name, instances: count(category.instances, `categories[${index}].instances`) };
+  });
+}
+
+function parseSource(value: unknown, version: OfficialCoverageVersion, kind: OfficialCoverageKind): OfficialCoverageSource {
+  const source = object(value, "source");
+  if (!exactKeys(source, "repository commit tag runnerSha256 workflow")) fail("source has unexpected fields");
+  if (source.repository !== "microsoft/TypeScript") fail("source.repository must be microsoft/TypeScript");
+  const pin = PINS[version];
+  if (source.commit !== pin.commit) fail(`source.commit is not pinned ${pin.commit}`);
+  if (source.tag !== pin.tag) fail(`source.tag must be ${pin.tag === null ? "null" : pin.tag}`);
+  const runnerSha256 = hash(source.runnerSha256, "source.runnerSha256", true);
+  if ((kind === "js-reference" || kind === "js-projects-reference") && runnerSha256 === null) {
+    fail("JS snapshots require the built official runner SHA-256");
+  }
+  const workflow = text(source.workflow, "source.workflow");
+  if (!WORKFLOW_PATTERN.test(workflow)) fail("source.workflow must be a safe workflow name or path");
+  return { repository: "microsoft/TypeScript", commit: pin.commit, tag: pin.tag, runnerSha256, workflow };
+}
+
+function parseReferenceChecks(value: unknown, kind: OfficialCoverageKind): OfficialReferenceChecks | null {
+  if (value === null) return null;
+  if (kind !== "js-projects-reference") fail("referenceChecks are only valid on js-projects-reference snapshots");
+  const checks = object(value, "referenceChecks");
+  if (!exactKeys(checks, "executed passed failed notRun")) fail("referenceChecks has unexpected fields");
+  const parsed = {
+    executed: count(checks.executed, "referenceChecks.executed"),
+    passed: count(checks.passed, "referenceChecks.passed"),
+    failed: count(checks.failed, "referenceChecks.failed"),
+    notRun: count(checks.notRun, "referenceChecks.notRun"),
+  };
+  if (parsed.passed + parsed.failed !== parsed.executed) fail("referenceChecks.executed must equal passed + failed");
+  return parsed;
+}
+
+function parseCandidate(value: unknown, kind: OfficialCoverageKind): OfficialCandidateIdentity | null {
+  if (value === null) return null;
+  if (kind !== "ts7-program" && kind !== "ts7-cli" && kind !== "ts7-cli-fixture") fail("candidate identity is only valid on TS7 snapshots");
+  const candidate = object(value, "candidate");
+  if (!exactKeys(candidate, "adapter version wrapperSha256 sdkSha256 nativeSha256")) fail("candidate has unexpected or missing fields");
+  const adapter = text(candidate.adapter, "candidate.adapter");
+  const version = text(candidate.version, "candidate.version");
+  const wrapper = hash(candidate.wrapperSha256, "candidate.wrapperSha256")!;
+  const sdk = candidate.sdkSha256 === null ? null : hash(candidate.sdkSha256, "candidate.sdkSha256")!;
+  const native = hash(candidate.nativeSha256, "candidate.nativeSha256")!;
+  const expected = {
+    adapter: "ts7-api", version: "7.1.0-beta",
+    wrapperSha256: "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+    sdkSha256: "d28f34c05665541d61360752231611263d60097fbc2039d383d85b352b03fc4f",
+    nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70",
+  } as const;
+  const cli = { adapter: "tsc-cli", version: "7.1.0-beta" } as const;
+  const valid = (kind === "ts7-cli" || kind === "ts7-cli-fixture")
+    ? adapter === cli.adapter && version === cli.version && sdk === null
+    : adapter === expected.adapter && version === expected.version && sdk === expected.sdkSha256;
+  if (!valid || wrapper !== expected.wrapperSha256 || native !== expected.nativeSha256) {
+    fail(kind === "ts7-cli" || kind === "ts7-cli-fixture"
+      ? "CLI candidate is not the pinned TS7 npm Linux/x64 reference wrapper/native"
+      : "candidate is not the pinned TS7 npm Linux/x64 reference");
+  }
+  return { adapter, version, wrapperSha256: wrapper, sdkSha256: sdk, nativeSha256: native };
+}
+
+function parseSelfCalibration(value: unknown, kind: OfficialCoverageKind): OfficialSelfCalibration | null {
+  if (value === null) return null;
+  if (kind !== "ts7-program" && kind !== "ts7-cli" && kind !== "ts7-cli-fixture") fail("selfCalibration is only valid on TS7 snapshots");
+  const calibration = object(value, "selfCalibration");
+  if (!exactKeys(calibration, "status pass fail otherFailures differences")) fail("selfCalibration has unexpected fields");
+  const status = text(calibration.status, "selfCalibration.status");
+  if (status !== "verified" && status !== "unverifiable") fail("selfCalibration.status is unknown");
+  const pass = count(calibration.pass, "selfCalibration.pass");
+  const failCount = count(calibration.fail, "selfCalibration.fail");
+  const rawFailures: unknown = calibration.otherFailures;
+  if (!Array.isArray(rawFailures)) return fail("selfCalibration.otherFailures must be an array");
+  const seenFailures = new Set<string>();
+  const otherFailures = (rawFailures as unknown[]).map((entry: unknown, index: number) => {
+    const failure = object(entry, `selfCalibration.otherFailures[${index}]`);
+    if (!exactKeys(failure, "id result")) fail(`selfCalibration.otherFailures[${index}] has unexpected fields`);
+    const id = text(failure.id, `selfCalibration.otherFailures[${index}].id`);
+    const result = text(failure.result, `selfCalibration.otherFailures[${index}].result`);
+    if (result !== "timeout" && result !== "crash" && result !== "configuration-rejected") fail(`selfCalibration.otherFailures[${index}] has an unknown result`);
+    if (!ROW_ID.test(id) || seenFailures.has(id)) fail(`selfCalibration.otherFailures[${index}] has an unsafe or duplicate ID`);
+    seenFailures.add(id);
+    return { id, result: result as OfficialOtherFailure["result"] };
+  });
+  const rawDifferences: unknown = calibration.differences;
+  if (!Array.isArray(rawDifferences)) return fail("selfCalibration.differences must be an array");
+  const seen = new Set<string>();
+  const differences = (rawDifferences as unknown[]).map((entry: unknown, index: number) => {
+    const difference = object(entry, `selfCalibration.differences[${index}]`);
+    if (!exactKeys(difference, "id")) fail(`selfCalibration.differences[${index}] has unexpected fields`);
+    const id = text(difference.id, `selfCalibration.differences[${index}].id`);
+    if (!ROW_ID.test(id) || seen.has(id)) fail(`selfCalibration.differences[${index}] has an unsafe or duplicate ID`);
+    seen.add(id);
+    return { id };
+  });
+  if (differences.length !== failCount) fail("selfCalibration.differences must list every failed self-calibration case once");
+  return { status: status as "verified" | "unverifiable", pass, fail: failCount, otherFailures, differences };
+}
+
+function parseEvidence(value: unknown, snapshotId: string): OfficialCoverageEvidence {
+  const evidence = object(value, "evidence");
+  if (!exactKeys(evidence, "file format bytes records sha256")) fail("evidence has unexpected fields");
+  const expectedFile = `evidence/${snapshotId}.jsonl.gz`;
+  if (evidence.file !== expectedFile) fail(`evidence.file must be ${expectedFile}`);
+  if (evidence.format !== OFFICIAL_COVERAGE_FORMAT) fail(`evidence.format must be ${OFFICIAL_COVERAGE_FORMAT}`);
+  return {
+    file: expectedFile,
+    format: OFFICIAL_COVERAGE_FORMAT,
+    bytes: count(evidence.bytes, "evidence.bytes", MAX_COMPRESSED_BYTES),
+    records: count(evidence.records, "evidence.records", MAX_RECORDS),
+    sha256: hash(evidence.sha256, "evidence.sha256")!,
+  };
+}
+
+function parseCounts(value: unknown, kind: OfficialCoverageKind): OfficialCoverageCounts {
+  const counts = object(value, "counts");
+  if (kind === "js-reference") {
+    if (!exactKeys(counts, "enumeratedInstances executedInstances referenceZero referenceNonzero")) fail("js-reference counts have unexpected fields");
+    return {
+      enumeratedInstances: count(counts.enumeratedInstances, "counts.enumeratedInstances"),
+      executedInstances: count(counts.executedInstances, "counts.executedInstances"),
+      referenceZero: count(counts.referenceZero, "counts.referenceZero"),
+      referenceNonzero: count(counts.referenceNonzero, "counts.referenceNonzero"),
+    };
+  }
+  if (kind === "js-projects-reference") {
+    if (!exactKeys(counts, "enumeratedInstances")) fail("js-projects-reference counts have unexpected fields");
+    return { enumeratedInstances: count(counts.enumeratedInstances, "counts.enumeratedInstances") };
+  }
+  if (!exactKeys(counts, `enumeratedInstances executionGatedInstances plannedInstances restoredInstances executedInstances comparedInstances configurationRejectedInstances crashedInstances timedOutInstances uncoveredInstances uncoveredByStage`)) {
+    fail(`${kind} counts have unexpected fields`);
+  }
+  const stages = object(counts.uncoveredByStage, "counts.uncoveredByStage");
+  if (!exactKeys(stages, "input invocation reference diagnostics")) fail("counts.uncoveredByStage has unexpected fields");
+  const uncoveredByStage = Object.fromEntries(STAGES.map((stage) => [stage, count(stages[stage], `counts.uncoveredByStage.${stage}`)])) as UncoveredStageCounts;
+  return {
+    enumeratedInstances: count(counts.enumeratedInstances, "counts.enumeratedInstances"),
+    executionGatedInstances: count(counts.executionGatedInstances, "counts.executionGatedInstances"),
+    plannedInstances: count(counts.plannedInstances, "counts.plannedInstances"),
+    restoredInstances: count(counts.restoredInstances, "counts.restoredInstances"),
+    executedInstances: count(counts.executedInstances, "counts.executedInstances"),
+    comparedInstances: count(counts.comparedInstances, "counts.comparedInstances"),
+    configurationRejectedInstances: count(counts.configurationRejectedInstances, "counts.configurationRejectedInstances"),
+    crashedInstances: count(counts.crashedInstances, "counts.crashedInstances"),
+    timedOutInstances: count(counts.timedOutInstances, "counts.timedOutInstances"),
+    uncoveredInstances: count(counts.uncoveredInstances, "counts.uncoveredInstances"),
+    uncoveredByStage,
+  };
+}
+
+function checkCategories(categories: readonly OfficialCoverageCategory[], expectedSum: number): void {
+  if (sumCategories(categories) !== expectedSum) fail("categories.instances must sum to counts.enumeratedInstances");
+}
+
+function parseProducer(value: unknown): OfficialProducerIdentity | null {
+  if (value === null || value === undefined) return null;
+  const producer = object(value, "producer");
+  if (!exactKeys(producer, "runId runAttempt createdAt workflow headSha")) fail("producer has unexpected or missing fields");
+  const workflow = text(producer.workflow, "producer.workflow");
+  if (workflow !== AGGREGATOR_WORKFLOW) {
+    fail(`producer.workflow must be exactly ${AGGREGATOR_WORKFLOW}`);
+  }
+  const headSha = text(producer.headSha, "producer.headSha");
+  if (!/^[a-f0-9]{40}$/.test(headSha)) fail("producer.headSha must be a full commit SHA");
+  return {
+    runId: positiveInteger(producer.runId, "producer.runId"),
+    runAttempt: positiveInteger(producer.runAttempt, "producer.runAttempt", 100),
+    createdAt: timestamp(producer.createdAt, "producer.createdAt"),
+    workflow, headSha,
+  };
+}
+
+function parseFixture(value: unknown, kind: OfficialCoverageKind): OfficialFixtureIdentity | null {
+  if (value === null || value === undefined) {
+    if (kind === "ts7-cli-fixture") fail("ts7-cli-fixture requires a fixture identity");
+    return null;
+  }
+  if (kind !== "ts7-cli-fixture") fail("fixture identity is only valid on ts7-cli-fixture snapshots");
+  const fixture = object(value, "fixture");
+  if (!exactKeys(fixture, "kind rawManifestSha256 manifestSha256 syntheticLibSha256 delivered scope") || fixture.kind !== "fixture-libs") fail("fixture has unexpected or missing fields");
+  const scope = text(fixture.scope, "fixture.scope");
+  if (scope.length === 0 || scope.length > 240) fail("fixture.scope must contain 1 through 240 characters");
+  return {
+    kind: "fixture-libs" as const,
+    rawManifestSha256: hash(fixture.rawManifestSha256, "fixture.rawManifestSha256")!,
+    manifestSha256: hash(fixture.manifestSha256, "fixture.manifestSha256")!,
+    syntheticLibSha256: hash(fixture.syntheticLibSha256, "fixture.syntheticLibSha256")!,
+    delivered: positiveInteger(fixture.delivered, "fixture.delivered", 10_000),
+    scope,
+  };
+}
+
+function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot {
+  const snapshot = object(value, `snapshots[${index}]`);
+  const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}`;
+  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}`)) {
+    fail(`snapshots[${index}] has unexpected or missing fields`);
+  }
+  const id = text(snapshot.id, `snapshots[${index}].id`);
+  if (!ID.test(id) || id.includes("..")) fail(`snapshots[${index}].id is not a safe lowercase slug`);
+  const kind = text(snapshot.kind, `snapshots[${index}].kind`) as OfficialCoverageKind;
+  if (!["js-reference", "js-projects-reference", "ts7-program", "ts7-cli", "ts7-cli-fixture"].includes(kind)) fail(`snapshots[${index}].kind is unknown`);
+  const version = text(snapshot.version, `snapshots[${index}].version`) as OfficialCoverageVersion;
+  if (!Object.hasOwn(PINS, version)) fail(`snapshots[${index}].version is unknown`);
+  const isTs7 = kind === "ts7-program" || kind === "ts7-cli" || kind === "ts7-cli-fixture";
+  if (isTs7 !== (version === "7.1.0-beta")) fail(`snapshots[${index}] has an incompatible kind and version`);
+  const label = text(snapshot.label, `snapshots[${index}].label`);
+  if (label.length === 0 || label.length > 160) fail(`snapshots[${index}].label must contain 1 through 160 characters`);
+  const generatedAt = text(snapshot.generatedAt, `snapshots[${index}].generatedAt`);
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(generatedAt) || !Number.isFinite(Date.parse(generatedAt))) {
+    fail(`snapshots[${index}].generatedAt must be an exact UTC timestamp`);
+  }
+  return {
+    id, kind, label, version, generatedAt,
+    source: parseSource(snapshot.source, version, kind),
+    producer: parseProducer(snapshot.producer),
+    fixture: parseFixture(snapshot.fixture, kind),
+    candidate: parseCandidate(snapshot.candidate, kind),
+    categories: parseCategories(snapshot.categories),
+    counts: parseCounts(snapshot.counts, kind),
+    referenceChecks: parseReferenceChecks(snapshot.referenceChecks, kind),
+    selfCalibration: parseSelfCalibration(snapshot.selfCalibration, kind),
+    evidence: parseEvidence(snapshot.evidence, id),
+  };
+}
+
+function readRows(snapshot: OfficialCoverageSnapshot, sourceDir: string): { bytes: Buffer; rows: unknown[] } {
+  const path = join(sourceDir, snapshot.evidence.file);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) fail(`${snapshot.id} evidence must be a regular file`);
+  const bytes = readFileSync(path);
+  if (bytes.byteLength !== snapshot.evidence.bytes) fail(`${snapshot.id} evidence byte length does not match the index`);
+  if (sha256(bytes) !== snapshot.evidence.sha256) fail(`${snapshot.id} evidence SHA-256 does not match the index`);
+  let expanded: Buffer;
+  try {
+    expanded = gunzipSync(bytes, { maxOutputLength: MAX_UNCOMPRESSED_BYTES });
+  } catch (error) {
+    return fail(`${snapshot.id} evidence is not readable gzip: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (expanded.byteLength > MAX_UNCOMPRESSED_BYTES) fail(`${snapshot.id} evidence expands beyond the size limit`);
+  const content = expanded.toString("utf8");
+  if (content.includes("\u0000")) fail(`${snapshot.id} evidence contains NUL bytes`);
+  const lines = content.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length === 0) fail(`${snapshot.id} evidence contains no records`);
+  if (lines.length !== snapshot.evidence.records) fail(`${snapshot.id} evidence record count does not match the index`);
+  const rows = lines.map((line, index) => {
+    if (line.trim().length === 0) fail(`${snapshot.id} evidence has a blank line at ${index + 1}`);
+    try { return JSON.parse(line) as unknown; }
+    catch { return fail(`${snapshot.id} evidence line ${index + 1} is not JSON`); }
+  });
+  return { bytes, rows };
+}
+
+function deriveCounts(rows: readonly unknown[], kind: OfficialCoverageKind): OfficialCoverageCounts {
+  const seen = new Set<string>();
+  let referenceZero = 0, referenceNonzero = 0;
+  let restored = 0, executed = 0, compared = 0, rejected = 0, crashed = 0, timedOut = 0, uncovered = 0;
+  let referencePassed = 0, referenceFailed = 0, referenceNotRun = 0;
+  const byStage: UncoveredStageCounts = { input: 0, invocation: 0, reference: 0, diagnostics: 0 };
+  const verdicts = new Map<string, "pass" | "fail">();
+  void verdicts;
+  const suites = new Map<string, number>();
+  const ids: string[] = [];
+  for (const [index, entry] of rows.entries()) {
+    const row = object(entry, `evidence[${index}]`);
+    const id = text(row.id, `evidence[${index}].id`);
+    if (!ROW_ID.test(id)) fail(`evidence[${index}] has an unsafe ID`);
+    if (seen.has(id)) fail(`evidence has duplicate ID ${id}`);
+    seen.add(id);
+    ids.push(id);
+    if (kind === "js-reference") {
+      if (!exactKeys(row, "id source suite label diagnosticCount referenceStatus")) fail(`${id} has unexpected fields`);
+      const source = text(row.source, `${id}.source`);
+      const suite = text(row.suite, `${id}.suite`);
+      const label = text(row.label, `${id}.label`);
+      if (suite !== "compiler" && suite !== "conformance") fail(`${id} has an unknown suite`);
+      if (!source.startsWith(`${suite}/`) || source.length > 240) fail(`${id} source does not belong to its suite`);
+      if (!/^[A-Za-z0-9_.@+/-]+\.(?:ts|tsx)$/.test(source)) fail(`${id} source is not a TypeScript case path`);
+      if (label.length > 200 || /[\u0000-\u001f]/.test(label)) fail(`${id} has an unsafe configuration label`);
+      if (id !== `${source}#${label || "default"}`) fail(`${id} does not match its source and label`);
+      const diagnosticCount = count(row.diagnosticCount, `${id}.diagnosticCount`, 1_000_000);
+      const status = text(row.referenceStatus, `${id}.referenceStatus`);
+      if (status !== "verified-zero" && status !== "verified-nonzero") fail(`${id} is not a verified reference execution`);
+      if ((status === "verified-zero") !== (diagnosticCount === 0)) fail(`${id} reference status contradicts its diagnostic count`);
+      if (status === "verified-zero") referenceZero++; else referenceNonzero++;
+      suites.set(suite, (suites.get(suite) ?? 0) + 1);
+      continue;
+    }
+    if (kind === "js-projects-reference") {
+      if (!exactKeys(row, "id referenceCheck")) fail(`${id} has unexpected fields`);
+      const check = text(row.referenceCheck, `${id}.referenceCheck`);
+      if (!["passed", "failed", "not-run"].includes(check)) fail(`${id} has an unknown reference check state`);
+      if (check === "passed") referencePassed++;
+      else if (check === "failed") referenceFailed++;
+      else referenceNotRun++;
+      continue;
+    }
+    if (!exactKeys(row, "id coverage") && !exactKeys(row, "id coverage verdict")) fail(`${id} has unexpected fields`);
+    const coverage = object(row.coverage, `${id}.coverage`);
+    const result = text(coverage.result, `${id}.coverage.result`);
+    if (!["compared", "configuration-rejected", "crash", "timeout", "uncovered"].includes(result)) fail(`${id} has an unknown coverage result`);
+    const isUncovered = result === "uncovered";
+    if (isUncovered ? !exactKeys(coverage, "result restored executed stage reason") : !exactKeys(coverage, "result restored executed")) {
+      fail(`${id} coverage has unexpected or missing fields`);
+    }
+    if (typeof coverage.restored !== "boolean" || typeof coverage.executed !== "boolean") fail(`${id} coverage booleans are invalid`);
+    const isRestored = coverage.restored as boolean;
+    const isExecuted = coverage.executed as boolean;
+    if (!isUncovered && (!isRestored || !isExecuted)) fail(`${id} non-uncovered result must be restored and executed`);
+    restored += Number(isRestored);
+    executed += Number(isExecuted);
+    let stage: keyof UncoveredStageCounts | undefined;
+    if (isUncovered) {
+      const value = text(coverage.stage, `${id}.coverage.stage`) as keyof UncoveredStageCounts;
+      if (!STAGES.includes(value)) fail(`${id} has an unknown uncovered stage`);
+      if (text(coverage.reason, `${id}.coverage.reason`).length === 0) fail(`${id} uncovered row has no reason`);
+      stage = value;
+      byStage[value]++;
+      uncovered++;
+    } else if (result === "compared") compared++;
+    else if (result === "configuration-rejected") rejected++;
+    else if (result === "crash") crashed++;
+    else timedOut++;
+    if (Object.hasOwn(row, "verdict")) {
+      const verdict = row.verdict;
+      if (verdict !== null && verdict !== "pass" && verdict !== "fail") fail(`${id} has an unknown self-calibration verdict`);
+      if (verdict !== null && result === "uncovered") fail(`${id} cannot carry a verdict without an execution result`);
+    }
+  }
+  if (kind === "js-reference") {
+    return {
+      enumeratedInstances: rows.length,
+      executedInstances: rows.length,
+      referenceZero,
+      referenceNonzero,
+    };
+  }
+  if (kind === "js-projects-reference") {
+    return { enumeratedInstances: rows.length };
+  }
+  return {
+    enumeratedInstances: 0,
+    executionGatedInstances: 0,
+    plannedInstances: rows.length,
+    restoredInstances: restored,
+    executedInstances: executed,
+    comparedInstances: compared,
+    configurationRejectedInstances: rejected,
+    crashedInstances: crashed,
+    timedOutInstances: timedOut,
+    uncoveredInstances: uncovered,
+    uncoveredByStage: byStage,
+  };
+}
+
+function compareCounts(actual: OfficialCoverageCounts, expected: OfficialCoverageCounts, path: string): void {
+  for (const [key, value] of Object.entries(expected)) {
+    if (typeof value === "number") {
+      if (actual[key] !== value) fail(`${path}.${key} must be ${value}`);
+      continue;
+    }
+    const actualStages: Record<string, unknown> = actual[key] as Record<string, unknown>;
+    if (!isRecord(actualStages)) fail(`${path}.${key} must be an object`);
+    const expectedStages = value as UncoveredStageCounts;
+    for (const stage of STAGES) {
+      if (actualStages[stage] !== expectedStages[stage]) fail(`${path}.${key}.${stage} must be ${expectedStages[stage]}`);
+    }
+  }
+}
+
+function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string): Buffer {
+  const { bytes, rows } = readRows(snapshot, sourceDir);
+  const derived = deriveCounts(rows, snapshot.kind);
+  if (snapshot.kind === "js-reference") {
+    compareCounts(snapshot.counts, derived, "counts");
+    if (snapshot.counts.executedInstances !== snapshot.counts.enumeratedInstances) fail(`${snapshot.id} must execute every enumerated reference instance`);
+    const bySuite = new Map<string, number>();
+    for (const entry of rows) {
+      const row = object(entry, "evidence row");
+      bySuite.set(String(row.suite), (bySuite.get(String(row.suite)) ?? 0) + 1);
+    }
+    for (const category of snapshot.categories) {
+      if (bySuite.get(category.name) !== category.instances) fail(`${snapshot.id} category ${category.name} contradicts its evidence`);
+    }
+    if (snapshot.categories.length !== bySuite.size) fail(`${snapshot.id} categories do not match their evidence`);
+    checkCategories(snapshot.categories, (snapshot.counts.enumeratedInstances as number));
+    return bytes;
+  }
+  if (snapshot.kind === "js-projects-reference") {
+    if (snapshot.counts.enumeratedInstances !== rows.length) fail(`${snapshot.id} counts.enumeratedInstances does not match evidence`);
+    const checks = snapshot.referenceChecks;
+    if (checks === null) fail(`${snapshot.id} requires referenceChecks`);
+    let passed = 0, failed = 0, notRun = 0;
+    for (const entry of rows) {
+      const row = object(entry, "evidence row");
+      const state = String(row.referenceCheck);
+      if (state === "passed") passed++;
+      else if (state === "failed") failed++;
+      else if (state === "not-run") notRun++;
+    }
+    if (checks!.passed !== passed || checks!.failed !== failed ||
+        checks!.notRun !== notRun || checks!.executed !== passed + failed) {
+      fail(`${snapshot.id} referenceChecks do not match its per-case evidence`);
+    }
+    checkCategories(snapshot.categories, (snapshot.counts.enumeratedInstances as number));
+    return bytes;
+  }
+  const enumerated = (snapshot.counts.enumeratedInstances as number);
+  const gated = (snapshot.counts.executionGatedInstances as number);
+  const planned = (snapshot.counts.plannedInstances as number);
+  if (planned !== rows.length) fail(`${snapshot.id} plannedInstances does not match evidence`);
+  if (enumerated - gated !== planned) fail(`${snapshot.id} enumerated - gated must equal planned instances`);
+  compareCounts(snapshot.counts, { ...derived, enumeratedInstances: enumerated, executionGatedInstances: gated }, "counts");
+  checkCategories(snapshot.categories, enumerated);
+  const allRows = rows.map((entry) => object(entry, "evidence row"));
+  const compared = allRows.filter((row) => (row.coverage as Record<string, unknown>).result === "compared")
+    .map((row) => ({ id: String(row.id), verdict: row.verdict as unknown }));
+  const withVerdict = compared.filter(({ verdict }) => verdict !== null && verdict !== undefined);
+  const calibration = snapshot.selfCalibration;
+  if (withVerdict.length === 0) {
+    if (calibration !== null) {
+      if (calibration.status !== "unverifiable") fail(`${snapshot.id} selfCalibration requires compared verdicts`);
+      if (calibration.pass !== 0 || calibration.fail !== 0 || calibration.differences.length !== 0) {
+        fail(`${snapshot.id} unverifiable selfCalibration must not claim compared verdicts`);
+      }
+      if (snapshot.candidate !== null) fail(`${snapshot.id} unverifiable selfCalibration requires no candidate identity`);
+      const failures = allRows.filter((row) => {
+        const result = (row.coverage as Record<string, unknown>).result;
+        return result === "timeout" || result === "crash" || result === "configuration-rejected";
+      }).map((row) => ({ id: String(row.id), result: String((row.coverage as Record<string, unknown>).result) }));
+      if (JSON.stringify(failures) !== JSON.stringify(calibration.otherFailures.map(({ id, result }) => ({ id, result })))) {
+        fail(`${snapshot.id} selfCalibration.otherFailures must list every non-diagnostic result`);
+      }
+    }
+    if (snapshot.candidate !== null) fail(`${snapshot.id} candidate identity requires compared verdicts`);
+    return bytes;
+  }
+  if (withVerdict.length !== compared.length) fail(`${snapshot.id} has an incomplete set of self-calibration verdicts`);
+  if (calibration === null || snapshot.candidate === null) fail(`${snapshot.id} requires candidate identity and a selfCalibration summary`);
+  const currentCalibration = calibration!;
+  if (currentCalibration.status !== "verified") fail(`${snapshot.id} verdict-bearing selfCalibration must be verified`);
+  const pass = compared.filter(({ verdict }) => verdict === "pass").length;
+  const failedIds = compared.filter(({ verdict }) => verdict === "fail").map(({ id }) => id).sort();
+  if (currentCalibration.pass !== pass || currentCalibration.fail !== failedIds.length) {
+    fail(`${snapshot.id} selfCalibration counts do not match its per-case verdicts`);
+  }
+  if (JSON.stringify(currentCalibration.differences.map(({ id }) => id).sort()) !== JSON.stringify(failedIds)) {
+    fail(`${snapshot.id} selfCalibration.differences must list every failed verdict`);
+  }
+  const failures = allRows.filter((row) => {
+    const result = (row.coverage as Record<string, unknown>).result;
+    return result === "timeout" || result === "crash" || result === "configuration-rejected";
+  }).map((row) => ({ id: String(row.id), result: String((row.coverage as Record<string, unknown>).result) }));
+  if (JSON.stringify(failures) !== JSON.stringify(currentCalibration.otherFailures.map(({ id, result }) => ({ id, result })))) {
+    fail(`${snapshot.id} selfCalibration.otherFailures must list every non-diagnostic result`);
+  }
+  return bytes;
+}
+
+export function readOfficialCoverage(sourceDir: string): OfficialCoverageRead {
+  const indexPath = join(sourceDir, "index.json");
+  const indexStat = lstatSync(indexPath, { throwIfNoEntry: false });
+  if (!indexStat || indexStat.isSymbolicLink() || !indexStat.isFile()) fail("official-coverage/index.json must be a regular file");
+  let raw: unknown;
+  try { raw = JSON.parse(readFileSync(indexPath, "utf8")); }
+  catch { return fail("official-coverage/index.json is not JSON"); }
+  const root = object(raw, "index");
+  if (!exactKeys(root, "schemaVersion snapshots")) return fail("index has unexpected or missing fields");
+  if (root.schemaVersion !== OFFICIAL_COVERAGE_SCHEMA_VERSION) return fail("index.schemaVersion must be 1");
+  const rawSnapshots: unknown = root.snapshots;
+  if (!Array.isArray(rawSnapshots)) return fail("index.snapshots must be an array");
+  if (rawSnapshots.length > MAX_SNAPSHOTS) return fail(`index contains more than ${MAX_SNAPSHOTS} snapshots`);
+  const snapshots = (rawSnapshots as unknown[]).map(parseSnapshot);
+  const ids = new Set<string>();
+  const combinations = new Set<string>();
+  for (const snapshot of snapshots) {
+    if (ids.has(snapshot.id)) fail(`duplicate snapshot ID ${snapshot.id}`);
+    ids.add(snapshot.id);
+    const combination = `${snapshot.kind}:${snapshot.version}`;
+    if (combinations.has(combination)) fail(`duplicate snapshot kind and version ${combination}`);
+    combinations.add(combination);
+  }
+  const evidence = snapshots.map((snapshot) => ({
+    file: snapshot.evidence.file,
+    bytes: validateEvidence(snapshot, sourceDir),
+  }));
+  const expectedEvidence = new Set<string>(snapshots.map((snapshot) => snapshot.evidence.file.split("/").at(-1)!));
+  const evidenceDir = join(sourceDir, "evidence");
+  if (snapshots.length === 0) {
+    if (existsSync(evidenceDir)) {
+      const stat = lstatSync(evidenceDir);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) fail("evidence path must be a directory");
+      if (readdirSync(evidenceDir).length !== 0) fail("empty index has unexpected evidence files");
+    }
+  } else {
+    const stat = lstatSync(evidenceDir, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) fail("evidence path must be a regular directory");
+    for (const name of readdirSync(evidenceDir)) if (!expectedEvidence.has(name)) fail(`unexpected evidence file ${name}`);
+  }
+  for (const name of readdirSync(sourceDir)) {
+    if (name !== "index.json" && name !== "evidence") fail(`unexpected file in official-coverage: ${name}`);
+  }
+  return { index: { schemaVersion: OFFICIAL_COVERAGE_SCHEMA_VERSION, snapshots }, evidence };
+}
+
+const SNAPSHOT_ORDER: Record<OfficialCoverageKind, number> = {
+  "js-reference": 0,
+  "js-projects-reference": 1,
+  "ts7-program": 2,
+  "ts7-cli": 3,
+  "ts7-cli-fixture": 4,
+};
+const KIND_LABEL: Record<OfficialCoverageKind, string> = {
+  "js-reference": "官方 JS 参考执行",
+  "js-projects-reference": "官方 ProjectRunner 参考检查",
+  "ts7-program": "Program 自校准与测试器覆盖",
+  "ts7-cli": "真实 CLI 自校准与测试器覆盖",
+  "ts7-cli-fixture": "真实 CLI：官方测试宿主的默认声明库",
+};
+const STAGE_LABEL: Record<keyof UncoveredStageCounts, string> = {
+  input: "输入未还原",
+  invocation: "调用未执行",
+  reference: "缺少可核实参考结果",
+  diagnostics: "诊断未能比较",
+};
+
+const numericCount = (snapshot: OfficialCoverageSnapshot, key: string): number => {
+  const value = snapshot.counts[key];
+  return typeof value === "number" ? value : fail(`${snapshot.id}.counts.${key} is not a number`);
+};
+const stageCounts = (snapshot: OfficialCoverageSnapshot): UncoveredStageCounts => {
+  const value = snapshot.counts.uncoveredByStage;
+  if (!isRecord(value)) return fail(`${snapshot.id}.counts.uncoveredByStage is not an object`);
+  return Object.fromEntries(STAGES.map((stage) => [stage, Number(value[stage])])) as UncoveredStageCounts;
+};
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
+const formatBytes = (bytes: number): string => bytes < 1024 ? `${bytes} B`
+  : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+
+function snapshotCountsHtml(snapshot: OfficialCoverageSnapshot): string {
+  if (snapshot.kind === "js-reference") {
+    return `<ul>
+<li>官方枚举并执行：${numericCount(snapshot, "enumeratedInstances")} / ${numericCount(snapshot, "executedInstances")} 个配置。</li>
+<li>官方参考结果：verified zero ${numericCount(snapshot, "referenceZero")}，verified nonzero ${numericCount(snapshot, "referenceNonzero")}。</li>
+<li><strong>外部候选比较：无。</strong> 此快照只有官方参考执行，没有候选兼容性结果、成功率或排名。</li>
+</ul>`;
+  }
+  if (snapshot.kind === "js-projects-reference") {
+    const checks = snapshot.referenceChecks!;
+    return `<ul>
+<li>官方枚举 ProjectRunner 配置：${numericCount(snapshot, "enumeratedInstances")}。</li>
+<li>官方参考检查：执行 ${checks.executed}，通过 ${checks.passed}，失败 ${checks.failed}，未运行 ${checks.notRun}。</li>
+<li><strong>外部候选比较：无。</strong> 这里的参考检查是单独口径；通过一项检查不表示该配置为零诊断。</li>
+</ul>`;
+  }
+  const stages = stageCounts(snapshot);
+  const uncovered = numericCount(snapshot, "uncoveredInstances");
+  return `${uncovered > 0 ? "<p><strong>覆盖不完整。</strong> 下面分别列出已还原、已执行、已比较和未覆盖的数量。</p>" : ""}<ul>
+<li>官方枚举 ${numericCount(snapshot, "enumeratedInstances")} 个配置，其中 ${numericCount(snapshot, "executionGatedInstances")} 个由官方运行器选项限制排除；计划 ${numericCount(snapshot, "plannedInstances")} 个。</li>
+<li>已还原 ${numericCount(snapshot, "restoredInstances")}，已执行 ${numericCount(snapshot, "executedInstances")}，已比较 ${numericCount(snapshot, "comparedInstances")}（官方自校准）。</li>
+<li>配置拒绝 ${numericCount(snapshot, "configurationRejectedInstances")}，崩溃 ${numericCount(snapshot, "crashedInstances")}，超时 ${numericCount(snapshot, "timedOutInstances")}，测试器未覆盖 ${numericCount(snapshot, "uncoveredInstances")}。</li>
+<li>未覆盖阶段：${STAGES.map((stage) => `${STAGE_LABEL[stage]} ${stages[stage]}`).join("、")}。</li>
+<li><strong>外部候选比较：无。</strong> 自校准和测试器覆盖不是第三方候选的兼容性结论。</li>
+</ul>`;
+}
+
+function snapshotEvidenceHtml(snapshot: OfficialCoverageSnapshot): string {
+  const evidence = snapshot.evidence;
+  const download = `./${escapeHtml(evidence.file)}`;
+  return `<p><a class="report-main" href="${download}" download>下载逐案证据（JSONL，gzip，${formatBytes(evidence.bytes)}，${evidence.records} 条）</a></p>
+<p class="note">证据 SHA-256：<code>${escapeHtml(evidence.sha256)}</code> · <a href="./index.json">索引 JSON</a></p>`;
+}
+
+function snapshotCalibrationHtml(snapshot: OfficialCoverageSnapshot): string {
+  if (snapshot.kind !== "ts7-program" && snapshot.kind !== "ts7-cli" && snapshot.kind !== "ts7-cli-fixture") return "";
+  let fixtureNotice = "";
+  if (snapshot.kind === "ts7-cli-fixture") {
+    const fixture = snapshot.fixture!;
+    fixtureNotice = `<h3>默认声明库</h3><p><strong>不是原装 npm 编译环境。</strong> 使用同一 npm 原生 CLI，交付官方测试宿主的合成默认库。下方的结果只适用于实际完成比较的调用。</p>
+<p>范围：${escapeHtml(fixture.scope)}</p>
+<p>fixture-libs.json 原始 SHA-256：<code>${escapeHtml(fixture.rawManifestSha256)}</code> · 声明的 manifest SHA-256：<code>${escapeHtml(fixture.manifestSha256)}</code></p>
+<p>synthetic lib SHA-256：<code>${escapeHtml(fixture.syntheticLibSha256)}</code> · 交付 ${fixture.delivered} 个库文件</p>`;
+  }
+  if (snapshot.selfCalibration === null) {
+    return `<h3>自校准口径</h3><p>本快照未携带逐案自校准 verdict。不能从覆盖数字推导候选通过或失败。</p>`;
+  }
+  if (snapshot.selfCalibration.status === "unverifiable") {
+    return `<h3>自校准口径</h3><p><strong>自校准无法核验。</strong> 这份旧证据没有可检查的 <code>evidence.candidate</code> 身份；其中的 verdict 不作为自校准证据，也不并入候选兼容性。超时、崩溃和未覆盖仍按覆盖结果单列。</p>`;
+  }
+  const differences = snapshot.selfCalibration.differences;
+  const shown = differences.slice(0, 100);
+  const otherFailures = snapshot.selfCalibration.otherFailures;
+  return `${fixtureNotice}<h3>自校准结果</h3>
+<p>官方自校准（不是外部候选）：比较 verdict 通过 ${snapshot.selfCalibration.pass}，失败 ${snapshot.selfCalibration.fail}。失败项应作为测试器或官方自比差异继续核查，不解释为第三方检查器缺陷。</p>
+${otherFailures.length ? `<p>非诊断比较结果单列，不与失败 verdict 合并：${otherFailures.map(({ id, result }) => `<code>${escapeHtml(id)}</code>（${result === "timeout" ? "超时" : result === "crash" ? "崩溃" : "配置拒绝"}）`).join("、")}。</p>` : ""}
+${shown.length ? `<ul>${shown.map(({ id }) => `<li><code>${escapeHtml(id)}</code></li>`).join("")}</ul>` : ""}
+${differences.length > shown.length ? `<p class="note">页面只列前 ${shown.length} 项；完整名单和逐案状态见上方下载证据。</p>` : ""}`;
+}
+
+function snapshotHtml(snapshot: OfficialCoverageSnapshot): string {
+  const source = snapshot.source;
+  const commitUrl = `https://github.com/${source.repository}/commit/${source.commit}`;
+  const tag = source.tag === null ? "固定提交（无标签）"
+    : `<a href="https://github.com/${source.repository}/tree/${encodeURIComponent(source.tag)}">${escapeHtml(source.tag)}</a>`;
+  return `<article class="candidate-family" id="snapshot-${snapshot.id}">
+<h2>${escapeHtml(snapshot.label)}</h2>
+<p class="note">${escapeHtml(KIND_LABEL[snapshot.kind])} · TypeScript ${escapeHtml(snapshot.version)} · 生成时间 ${escapeHtml(snapshot.generatedAt)}</p>
+<dl class="provenance">
+<dt>官方提交</dt><dd><a href="${commitUrl}"><code>${escapeHtml(source.commit)}</code></a></dd>
+<dt>标签</dt><dd>${tag}</dd>
+<dt>官方类别</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
+${source.runnerSha256 === null ? "" : `<dt>官方运行器 SHA-256</dt><dd><code>${escapeHtml(source.runnerSha256)}</code></dd>`}
+${snapshot.producer === null ? "<dt>生产来源</dt><dd>未记录（无法判断新旧）</dd>" : `<dt>生产来源</dt><dd>run ${snapshot.producer.runId} 第 ${snapshot.producer.runAttempt} 次尝试 · <code>${escapeHtml(snapshot.producer.createdAt)}</code></dd>`}
+</dl>
+${snapshotCountsHtml(snapshot)}
+${snapshotCalibrationHtml(snapshot)}
+<h3>逐案证据</h3>
+${snapshotEvidenceHtml(snapshot)}
+</article>`;
+}
+
+export function renderOfficialCoveragePage(index: OfficialCoverageIndex): string {
+  const snapshots = [...index.snapshots].sort((a, b) =>
+    SNAPSHOT_ORDER[a.kind] - SNAPSHOT_ORDER[b.kind] || a.version.localeCompare(b.version) || a.id.localeCompare(b.id));
+  const cards = snapshots.map(snapshotHtml).join("\n");
+  return `<!doctype html>
+<html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="固定版本 TypeScript 官方覆盖证据、缺口和逐案下载；不是候选评测。">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>固定版本官方覆盖证据 · tsc-compa</title><link rel="stylesheet" href="../styles.css"></head>
+<body><header class="shell masthead"><a class="brand" href="../">tsc-compa</a><a href="https://github.com/hax/tsc-compa/issues/37">覆盖缺口 #37</a></header>
+<main class="shell">
+<header class="intro"><h1>固定版本官方覆盖证据</h1>
+<p><strong>覆盖不完整。</strong> 本页只发布官方参考执行、测试器覆盖和官方自校准证据；不包含外部候选的兼容性结果、成功率或排名。</p></header>
+<section class="panel" aria-labelledby="scope-heading"><h2 id="scope-heading">发布口径</h2>
+<ul>
+<li>TS 5.9.3／6.0.3 的 compiler/conformance 快照是官方参考执行，不是候选运行；ProjectRunner 若未出现在快照中，表示尚未发布，不能按 0 计。</li>
+<li>TS 7.1.0-beta 的 Program 和真实 CLI 分开记录。它们是官方自校准和测试器覆盖，不是第三方候选兼容性结论。</li>
+<li>参考检查通过、候选配置拒绝、自校准失败和测试器未覆盖是不同口径，不能合并成候选通过率或诊断命中率。</li>
+<li>零诊断只接受快照内明确记录的官方 verified-zero 结果；单项参考检查通过不等于零诊断。</li>
+<li>逐案证据已复制到 Pages；这里不依赖会过期的 Actions artifact 或运行 URL。</li>
+</ul></section>
+${snapshots.length ? `<section aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2>${cards}</section>`
+    : `<section class="panel" aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2><p>尚未发布固定版本官方覆盖快照。发布工作流已接入 staging；数据分支出现有效的 <code>official-coverage/index.json</code> 后，本页会列出快照和逐案下载。</p></section>`}
+<p class="note"><a href="./index.json">索引 JSON</a> · <a href="../">返回公开报告目录</a></p>
+</main></body></html>
+`;
+}
+
+function normalizeIndex(index: OfficialCoverageIndex): OfficialCoverageIndex {
+  return {
+    schemaVersion: OFFICIAL_COVERAGE_SCHEMA_VERSION,
+    snapshots: [...index.snapshots].sort((a, b) =>
+      SNAPSHOT_ORDER[a.kind] - SNAPSHOT_ORDER[b.kind] || a.version.localeCompare(b.version) || a.id.localeCompare(b.id)),
+  };
+}
+
+/** Newer means a higher producer order; missing producers are never treated as newer. */
+export function producerOrder(snapshot: OfficialCoverageSnapshot): { runId: number; runAttempt: number; createdAt: string; headSha: string } | null {
+  if (snapshot.producer === null) return null;
+  return { runId: snapshot.producer.runId, runAttempt: snapshot.producer.runAttempt,
+    createdAt: snapshot.producer.createdAt, headSha: snapshot.producer.headSha };
+}
+
+function compareProducer(a: OfficialCoverageSnapshot, b: OfficialCoverageSnapshot): number {
+  const left = producerOrder(a);
+  const right = producerOrder(b);
+  if (left === null || right === null) return 0;
+  return left.runId - right.runId || left.runAttempt - right.runAttempt || left.createdAt.localeCompare(right.createdAt);
+}
+
+/**
+ * Merge a newly built snapshot set into existing public data.
+ *
+ * - A kind+version can never be replaced by an older producer run.
+ * - Snapshots omitted from the new set are preserved (no accidental deletion
+ *   when one independent worker is temporarily absent).
+ * - Snapshots without producer identity cannot prove order; they are kept but
+ *   may not overwrite a producer-identified snapshot of the same kind+version.
+ */
+export function mergeOfficialCoverage(existing: OfficialCoverageIndex, incoming: OfficialCoverageIndex): OfficialCoverageIndex {
+  const merged = new Map<string, OfficialCoverageSnapshot>();
+  for (const snapshot of existing.snapshots) merged.set(`${snapshot.kind}:${snapshot.version}`, snapshot);
+  for (const snapshot of incoming.snapshots) {
+    const key = `${snapshot.kind}:${snapshot.version}`;
+    const current = merged.get(key);
+    if (current === undefined) { merged.set(key, snapshot); continue; }
+    const order = compareProducer(snapshot, current);
+    if (order < 0) fail(`${key} cannot be replaced by an older producer run`);
+    if (order === 0 && snapshot.producer === null && current.producer !== null) fail(`${key} cannot be replaced by producer-less evidence`);
+    merged.set(key, snapshot);
+  }
+  return { schemaVersion: OFFICIAL_COVERAGE_SCHEMA_VERSION, snapshots: [...merged.values()] };
+}
+
+function writeSnapshotEvidence(targetDir: string, index: OfficialCoverageIndex,
+  incoming: { index: OfficialCoverageIndex; evidence: { file: string; bytes: Buffer }[] },
+  existing: OfficialCoverageRead | null): void {
+  mkdirSync(join(targetDir, "evidence"), { recursive: true });
+  const incomingBytes = new Map(incoming.evidence.map((item) => [item.file, item.bytes]));
+  for (const snapshot of index.snapshots) {
+    let bytes = incomingBytes.get(snapshot.evidence.file);
+    if (bytes === undefined) {
+      if (existing === null) fail(`${snapshot.id} has no evidence for the preserved snapshot`);
+      const old = existing!.evidence.find((item) => item.file === snapshot.evidence.file);
+      if (old === undefined) fail(`${snapshot.id} evidence is absent from both incoming and existing data`);
+      bytes = old!.bytes;
+    }
+    if (bytes.byteLength !== snapshot.evidence.bytes || sha256(bytes) !== snapshot.evidence.sha256) {
+      fail(`${snapshot.id} evidence does not match the merged index`);
+    }
+    writeFileSync(join(targetDir, snapshot.evidence.file), bytes);
+  }
+  writeFileSync(join(targetDir, "index.json"), json(index));
+}
+
+/**
+ * Write a merged snapshot set while preserving evidence of snapshots omitted
+ * from the incoming producer run. The output must not already exist.
+ */
+export function writeMergedOfficialCoverage(output: string, incoming: { index: OfficialCoverageIndex;
+  evidence: { file: string; bytes: Buffer }[] }, existingDir: string | null): OfficialCoverageIndex {
+  if (output === existingDir) fail("merged output must be a fresh directory");
+  if (existingDir !== null) {
+    const directory = lstatSync(existingDir);
+    if (!directory.isDirectory()) fail("previous official coverage must be a regular directory");
+  }
+  const existing = existingDir === null ? null : readOfficialCoverage(existingDir);
+  const index = normalizeIndex(mergeOfficialCoverage(existing?.index ?? { schemaVersion: 1, snapshots: [] }, incoming.index));
+  const destination = resolve(output);
+  const current = lstatSync(destination, { throwIfNoEntry: false });
+  if (current !== undefined && (current.isSymbolicLink() || !current.isDirectory())) fail("merged output must be a directory");
+  if (current !== undefined && readdirSync(destination).length !== 0) fail("merged output must be empty");
+  writeSnapshotEvidence(destination, index, incoming, existing);
+  return index;
+}
+
+export function stagePublicOfficialCoverage(data: string, output: string): StageOfficialCoverageResult {
+  const sourceDir = join(data, "official-coverage");
+  let verified: { index: OfficialCoverageIndex; evidence: { file: string; bytes: Buffer }[] } = {
+    index: { schemaVersion: OFFICIAL_COVERAGE_SCHEMA_VERSION, snapshots: [] }, evidence: [],
+  };
+  if (existsSync(sourceDir)) {
+    const stat = lstatSync(sourceDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) fail("official-coverage must be a regular directory");
+    verified = readOfficialCoverage(sourceDir);
+  }
+  const index = normalizeIndex(verified.index);
+  const destination = join(output, "official-coverage");
+  rmSync(destination, { recursive: true, force: true });
+  mkdirSync(join(destination, "evidence"), { recursive: true });
+  writeFileSync(join(destination, "index.json"), json(index));
+  writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index));
+  for (const item of verified.evidence) writeFileSync(join(destination, item.file), item.bytes);
+  return {
+    snapshots: index.snapshots.length,
+    records: index.snapshots.reduce((total, snapshot) => total + snapshot.evidence.records, 0),
+  };
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  if (args[0] === "merge" && args.length === 4) {
+    const [, incoming, current, output] = args as [string, string, string, string];
+    const currentDir = join(current, "official-coverage");
+    const incomingData = readOfficialCoverage(join(incoming, "official-coverage"));
+    const merged = writeMergedOfficialCoverage(output, incomingData,
+      lstatSync(currentDir, { throwIfNoEntry: false }) === undefined ? null : currentDir);
+    console.log(`已核对 ${merged.snapshots.length} 个公开覆盖快照`);
+    process.exit(0);
+  }
+  const [data, output] = args;
+  if (!data || !output || process.argv.length !== 4) {
+    throw new Error("Expected stage-public-reports-official <data-checkout> <site-root>");
+  }
+  const result = stagePublicOfficialCoverage(data, output);
+  const summary = [
+    "### 固定版本官方覆盖证据 staging",
+    "",
+    result.snapshots === 0
+      ? "数据分支尚无 `official-coverage/index.json`；已发布可验证的空白索引，未引用 Actions artifact。"
+      : `已暂存 ${result.snapshots} 个快照、${result.records} 条逐案证据；未执行 producer、候选或 Go 构建。`,
+    "",
+  ].join("\n");
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+  console.log(summary);
+}
