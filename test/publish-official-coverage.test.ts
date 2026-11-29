@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   buildOfficialCoverage, writeOfficialCoverage, type OfficialCoverageBuildOptions,
 } from "../scripts/publish-official-coverage.ts";
@@ -422,10 +422,12 @@ test("builds an explicit optional-input gap without synthetic zero-case rows", (
   expect(built.index.gaps).toEqual([{ kind: "transpile-reference", version: "7.1.0-beta",
     artifact: "official-ts71-transpile", reason: "optional official transpile artifact absent from this trusted run" }]);
   expect(built.index.snapshots.some((snapshot) => snapshot.version === "7.1.0-beta" && snapshot.kind === "transpile-reference")).toBe(false);
+  const cached = join(root, "cached-ts71-transpile.json");
+  writeFileSync(cached, gunzipSync(readFileSync(new URL("../config/evidence/ts71/transpile.json.gz", import.meta.url))));
   expect(() => buildOfficialCoverage({
-    transpile: [{ version: "7.1.0-beta", inventory: transpileFixtures["7.1.0-beta"] }],
+    transpile: [{ version: "7.1.0-beta", inventory: cached }],
     gaps: [{ kind: "transpile-reference", version: "7.1.0-beta", artifact: "official-ts71-transpile", reason: "absent" }],
-  })).toThrow(existsSync(transpileFixtures["7.1.0-beta"]) ? "also has evidence in this build" : "not readable JSON");
+  })).toThrow("also has evidence in this build");
   expect(() => buildOfficialCoverage({ transpile: [{ version: "5.9.3", inventory: transpileInventory(root) }],
     gaps: [{ kind: "transpile-reference", version: "7.1.0-beta", artifact: "../artifact", reason: "absent" }] }))
     .toThrow("artifact name is unsafe");
