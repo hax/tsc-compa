@@ -183,6 +183,17 @@ export interface ToolIdentity {
   native?: { path: string; sha256: string | null };
   embeddedTypeScript?: string;
   sdk?: { module: string; path: string; version: string; sha256: string };
+  /**
+   * Present when the candidate ran with an explicit default-lib delivery beside
+   * a copied native binary. The manifest is hash-bound to the pinned runner's
+   * synthetic library text; this never claims the npm package ships those files.
+   */
+  fixtureLibs?: {
+    manifestSha256: string;
+    syntheticLibSha256: string;
+    delivered: number;
+    sourceNativeSha256: string;
+  };
 }
 
 /**

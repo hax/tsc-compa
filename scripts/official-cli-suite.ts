@@ -27,6 +27,7 @@ import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
 import type { CaseOutcome, Diagnostic } from "../src/types.ts";
+import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 
 const HELP_OR_NON_CHECK = new Set([
@@ -298,9 +299,28 @@ function referenceFor(capture: CliCaptureCase): ReferenceEvidence {
  * type environment and their diagnostics are not comparable. The decision uses
  * only the read-only Program receipt, never a diagnostic or argv heuristic.
  */
-function comparabilityGap(receipts: readonly CliProgramReceipt[]): string | undefined {
+function comparabilityGap(receipts: readonly CliProgramReceipt[], fixture?: FixtureLibDelivery,
+  capture?: CliCaptureCase): string | undefined {
   if (receipts.length === 0) {
-    return "官方运行器没有记录 Program/default-lib receipt，无法核实参考与真实 CLI 的默认库环境相同";
+    if (fixture === undefined) {
+      return "官方运行器没有记录 Program/default-lib receipt，无法核实参考与真实 CLI 的默认库环境相同";
+    }
+    // CLI-only workflow: no Program enumeration is required. The pinned TestSys
+    // installs the synthetic text for every bundled lib name, so a delivery
+    // covering the complete pinned name list reproduces the whole space of
+    // default libs the official Program could have loaded, whatever it loaded.
+    if (fixture.manifest.delivered.length !== fixture.manifest.source.libNames.count) {
+      return "fixture 默认库交付不完整，不能替代缺失的 Program receipt";
+    }
+    // Without a receipt we cannot see which Program files were loaded, so the
+    // capture's own pre-execution VFS is the remaining evidence for
+    // runner-only `/.lib` test libraries. Those are never delivered by the
+    // fixture and would otherwise turn a missing input into a candidate diff.
+    const testLibs = (capture?.files ?? []).filter((file) => file.path.startsWith("/.lib/"));
+    if (testLibs.length > 0) {
+      return `捕获的输入含 ${testLibs.length} 个 runner-only 测试库 (/.lib)，且没有 Program receipt 可核实其实际加载情况`;
+    }
+    return undefined;
   }
   if (receipts.some(({ pass }) => pass === "not-created") && receipts.some(({ pass }) => pass !== "not-created")) {
     return "官方 Program receipt 同时声称未创建与已创建，证据矛盾";
@@ -315,9 +335,20 @@ function comparabilityGap(receipts: readonly CliProgramReceipt[]): string | unde
   }
   const defaultLibs = receipt!.defaultLibs;
   if (defaultLibs.length > 0) {
-    return `官方运行器 Program 加载了 ${defaultLibs.length} 个 synthetic reduced 默认库 ` +
-      `(${defaultLibs.slice(0, 4).map(({ path }) => path).join("、")}${defaultLibs.length > 4 ? " 等" : ""})；` +
-      "真实 CLI 只能读取自身 bundled lib，不能按同一输入比较";
+    if (fixture === undefined) {
+      return `官方运行器 Program 加载了 ${defaultLibs.length} 个 synthetic reduced 默认库 ` +
+        `(${defaultLibs.slice(0, 4).map(({ path }) => path).join("、")}${defaultLibs.length > 4 ? " 等" : ""})；` +
+        "真实 CLI 只能读取自身 bundled lib，不能按同一输入比较";
+    }
+    // Allow comparison only when every lib the official Program actually loaded
+    // is one of the delivered, hash-matching fixtures.
+    const missing = defaultLibs.filter(({ path, sha256: libHash }) => {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      return fixture.libHashes.get(name) !== libHash;
+    });
+    if (missing.length > 0) {
+      return `fixture 默认库交付未覆盖官方 Program 实际加载的 ${missing.length} 个库（例如 ${missing[0]!.path}）`;
+    }
   }
   if (receipt!.testLibs.length > 0) {
     return `官方运行器 Program 加载了 ${receipt!.testLibs.length} 个 runner-only 测试库 (/.lib)；当前真实 CLI 输入没有交付这些文件`;
@@ -368,7 +399,12 @@ export function notComparableEvidence(inventory: CliInventoryEvidence, details: 
   });
 }
 
-export function plannedOfficialCliCases(inventory: CliInventoryEvidence): PlannedProjectCase[] {
+export interface OfficialCliPlanOptions {
+  /** Verified synthetic-lib delivery; enables comparison against the pinned runner environment. */
+  fixture?: FixtureLibDelivery;
+}
+
+export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options: OfficialCliPlanOptions = {}): PlannedProjectCase[] {
   const captures = new Map(inventory.captured.map((capture) => [capture.id, capture]));
   const programs = new Map<string, CliProgramReceipt[]>();
   for (const receipt of inventory.programs ?? []) programs.set(receipt.id, [...(programs.get(receipt.id) ?? []), receipt]);
@@ -379,7 +415,7 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence): Planne
           reference: () => ({ status: "uncovered" as const, reason: record.reason ?? "官方运行器未记录可核实的调用前文件树和结果" }) }
       : (() => {
           const value = planCapture(record, capture);
-          const gap = comparabilityGap(programs.get(record.id) ?? []);
+          const gap = comparabilityGap(programs.get(record.id) ?? [], options.fixture, capture);
           return {
             restore: () => value.restore,
             reference: () => gap === undefined ? value.reference : { status: "uncovered" as const, reason: gap },
@@ -468,22 +504,35 @@ export function normalizeCandidateOutcome(outcome: CaseOutcome, input: ProjectIn
 }
 
 async function main(args: string[]): Promise<void> {
-  if (args.length !== 3) throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out>");
+  if (args.length !== 3 && args.length !== 5) {
+    throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out> [--fixture-libs <manifest.json>]");
+  }
   const [path, adapterName, out] = args as [string, string, string];
+  const fixtureFlag = args[3];
+  const fixturePath = args[4];
+  if (args.length === 5 && fixtureFlag !== "--fixture-libs") throw new Error(`unknown option: ${fixtureFlag}`);
   const raw = readFileSync(path, "utf8");
   const inventory = verifyCliInventory(JSON.parse(raw));
   if (inventory.records.length === 0) throw new Error("官方 CLI 清单为空");
-  const cases = plannedOfficialCliCases(inventory);
+  const fixture = fixturePath === undefined ? undefined : loadFixtureLibDelivery(fixturePath);
+  const cases = plannedOfficialCliCases(inventory, fixture === undefined ? {} : { fixture });
   const baselineCount = new Set(inventory.records.map((record) => record.baselineId)).size;
   const adapter = await createAdapter(adapterName);
   const reference = { path: `official-tsctests:${inventory.runnerCommit}`, version: OFFICIAL_CLI_TS_VERSION, sha256: sha256(raw) };
   try {
     const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
-    const meta: RunMeta = { suite: `官方 TS7 真实 CLI（${cases.length} 次独立调用，${baselineCount} 个结果文件 ID）`, corpus: `microsoft/TypeScript@${inventory.runnerCommit}`,
+    const fixtureEvidence = fixture === undefined ? "" : ` · fixture-libs ${fixture.manifest.manifestSha256.slice(0, 12)}`;
+    const meta: RunMeta = { suite: `官方 TS7 真实 CLI（${cases.length} 次独立调用，${baselineCount} 个结果文件 ID${fixtureEvidence}）`,
+      corpus: `microsoft/TypeScript@${inventory.runnerCommit}`,
       adapter: adapter.name, mode: "official", verdictEligible: adapter.checkProject !== undefined,
       tscVersion: OFFICIAL_CLI_TS_VERSION, tscBin: reference.path, generatedAt: new Date().toISOString(), selectedCases: cases.length,
       manifest: { path: resolve(path), sha256: sha256(raw), selectedIdsSha256: sha256(JSON.stringify(cases.map(({ id }) => id))), parsedInputsSha256: sha256(raw) },
-      tools: { runner: `Bun ${Bun.version} (${Bun.revision})`, platform: `${process.platform}/${process.arch}`, reference, candidate },
+      tools: { runner: `Bun ${Bun.version} (${Bun.revision})`, platform: `${process.platform}/${process.arch}`, reference,
+        candidate: candidate === null || fixture === undefined ? candidate : {
+          ...candidate,
+          fixtureLibs: { manifestSha256: fixture.manifest.manifestSha256, syntheticLibSha256: fixture.syntheticLibSha256,
+            delivered: fixture.manifest.delivered.length, sourceNativeSha256: fixture.manifest.native.sourceSha256 },
+        } },
     };
     const categories = (["check", "build", "watch"] as const).map((kind) => ({ name: `tsctests/${kind}`,
       instances: inventory.records.filter((record) => record.kind === kind).length }));
@@ -491,6 +540,25 @@ async function main(args: string[]): Promise<void> {
     const result = await runProjectSuite({ cases, enumeratedCategories: categories },
       check === undefined ? undefined : async (id, input) => normalizeCandidateOutcome(await check(id, input), input, adapter instanceof TscCliAdapter),
       meta, { dir: out, report: true });
+    // The pinned runner's TestSys defaults to a TTY, so captured output is
+    // pretty; our subprocess pipes are not a TTY, so the same untouched argv
+    // yields plain text. Record this per case instead of hiding it.
+    const capturesById = new Map(inventory.captured.map((entry) => [entry.id, entry]));
+    const environment = result.details.flatMap((detail) => {
+      if (detail.coverage?.result !== "compared") return [];
+      const capture = capturesById.get(detail.id);
+      if (capture === undefined) return [];
+      const officialPretty = capture.output.includes("\x1b[");
+      const candidatePretty = (detail.actualRawOutput?.stdout ?? "").includes("\x1b[");
+      if (officialPretty === candidatePretty) return [];
+      return [{ id: detail.id,
+        official: { outputIsTTY: officialPretty, format: officialPretty ? "pretty" : "plain" },
+        candidate: { outputIsTTY: candidatePretty, format: candidatePretty ? "pretty" : "plain" },
+        detail: "官方捕获在 TTY 下为 pretty；真实 CLI 子进程 stdout 非 TTY 时为 plain。argv 未改动，诊断语义仍按兼容档比较；严格档 output 文本字段不能据此判候选回归。",
+        compatibility: detail.comparison?.compatibility ?? null, strict: detail.comparison?.strict ?? null }];
+    });
+    writeFileSync(resolve(out, "fixture-environment.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-environment",
+      version: 1, runnerCommit: inventory.runnerCommit, count: environment.length, cases: environment }, null, 2)}\n`);
     const notComparable = notComparableEvidence(inventory, result.details as readonly Record<string, unknown>[], inventory.programs ?? []);
     writeFileSync(resolve(out, "not-comparable.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-not-comparable", version: 1,
       runnerCommit: inventory.runnerCommit, count: notComparable.length, cases: notComparable }, null, 2)}\n`);
