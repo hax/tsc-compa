@@ -13,6 +13,7 @@ import {
 } from "../src/adapters/ts7-api.ts";
 import { createAdapter } from "../src/adapters/index.ts";
 import type { CaseFile, CaseInput } from "../src/types.ts";
+import type { ProjectInput } from "../src/project-input.ts";
 
 const input = (files: CaseFile[], args: string[] = ["--noEmit"]): CaseInput => ({
   id: "case",
@@ -829,4 +830,120 @@ describe("official Program adapter opt-in", () => {
       expect(adapter.supportsProgramInput).toBe(true);
     } finally { await adapter.close?.(); }
   });
+});
+
+describe("official Program session reuse", () => {
+  test("one session per exact cwd and case sensitivity; distinct sessions never share snapshots", async () => {
+    const requests: { cwd: string; caseSensitive: boolean }[] = [];
+    const programs = Array.from({ length: 8 }, () => ({
+      async getProgramDiagnostics() { return []; },
+      async getGlobalDiagnostics() { return []; },
+      async getConfigFileParsingDiagnostics() { return []; },
+      async getSyntacticDiagnostics() { return []; },
+      async getSemanticDiagnostics() { return []; },
+      async getDeclarationDiagnostics() { return []; },
+      async emitToString() { return {}; },
+      async dispose() {},
+    }));
+    let nextProgram = 0;
+    const adapter = new Ts7ApiAdapter({
+      programRoot: "/",
+      programApiFactory: async (request) => {
+        requests.push(request);
+        return {
+          async parseCommandLine() { return { fileNames: [], raw: {}, errors: [] }; },
+          async createProgram() { throw new Error("unused"); },
+          async createSnapshot() {
+            const program = programs[nextProgram++];
+            if (program === undefined) throw new Error("unexpected snapshot");
+            return { operation: { createdPrograms: [program] }, getProjects() { return []; }, async dispose() {} };
+          },
+          async close() {},
+        } as ApiClientLike;
+      },
+    });
+    const programInput = (cwd: string, files: string[], caseSensitive?: boolean): ProjectInput => ({
+      files: files.map((path) => ({ path, text: "export {};" })), cwd,
+      invocation: { kind: "files", files, args: [] },
+      program: {
+        diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+        compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false },
+        ...(caseSensitive === undefined ? {} : { caseSensitive }),
+      },
+    });
+    try {
+      expect((await adapter.checkProject("a", programInput(".src", ["a.ts"]))).status).toBe("ok");
+      // Same session as b: no new API factory call.
+      expect((await adapter.checkProject("b", programInput(".src", ["b.ts"]))).status).toBe("ok");
+      expect(requests).toHaveLength(1);
+      expect((await adapter.checkProject("c", programInput("src", ["c.ts"]))).status).toBe("ok");
+      expect(requests).toHaveLength(2);
+      expect((await adapter.checkProject("d", programInput(".src", ["d.ts"], false))).status).toBe("ok");
+      expect(requests).toHaveLength(3);
+      expect(requests.map(({ cwd }) => cwd)).toEqual(["/.src", "/src", "/.src"]);
+      expect(requests.map(({ caseSensitive }) => caseSensitive)).toEqual([true, true, false]);
+    } finally { await adapter.close(); }
+  }, 30_000);
+
+  test("a session creation failure is not cached; the next case can create a new session", async () => {
+    let calls = 0;
+    const adapter = new Ts7ApiAdapter({
+      programRoot: "/",
+      programApiFactory: async () => {
+        calls++;
+        if (calls === 1) throw new Error("factory failed");
+        return {
+          async parseCommandLine() { return { fileNames: [], raw: {}, errors: [] }; },
+          async createProgram() { throw new Error("unused"); },
+          async createSnapshot() {
+            const program = { async getProgramDiagnostics() { return []; }, async getGlobalDiagnostics() { return []; },
+              async getConfigFileParsingDiagnostics() { return []; }, async getSyntacticDiagnostics() { return []; },
+              async getSemanticDiagnostics() { return []; }, async getDeclarationDiagnostics() { return []; },
+              async emitToString() { return {}; }, async dispose() {} };
+            return { operation: { createdPrograms: [program] }, getProjects() { return []; }, async dispose() {} };
+          },
+          async close() {},
+        } as ApiClientLike;
+      },
+    });
+    const input = (id: string): { id: string; input: ProjectInput } => ({ id, input: {
+      files: [{ path: "a.ts", text: "export {};" }], cwd: " ",
+      invocation: { kind: "files", files: ["a.ts"], args: [] },
+      program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+        compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false } },
+    } });
+    try {
+      expect((await adapter.checkProject("first", input("first").input)).status).toBe("skip");
+      expect((await adapter.checkProject("second", input("second").input)).status).toBe("ok");
+      expect(calls).toBe(2);
+    } finally { await adapter.close(); }
+  }, 30_000);
+
+  test("bounded close retires all cached sessions", async () => {
+    let closes = 0;
+    const failing = new Promise<never>(() => {});
+    const adapter = new Ts7ApiAdapter({
+      programRoot: "/", programTimeoutMs: 200,
+      programApiFactory: async () => ({
+        async parseCommandLine() { return { fileNames: [], raw: {}, errors: [] }; },
+        async createProgram() { throw new Error("unused"); },
+        async createSnapshot() { return await failing; },
+        async close() { closes++; },
+      } as ApiClientLike),
+    });
+    try {
+      const running = adapter.checkProject("hang", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: " ",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false } },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const started = Date.now();
+      await adapter.close();
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(closes).toBe(1);
+      expect((await running).status).toBe("timeout");
+    } finally { await adapter.close(); }
+  }, 30_000);
 });

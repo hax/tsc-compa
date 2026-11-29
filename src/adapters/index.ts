@@ -68,12 +68,12 @@ export async function createAdapter(name: string, options: CreateAdapterOptions 
     return new TscCliAdapter({ name: embedded.length > 0 ? name : "tsc-cli", bin, extraArgs });
   }
   if (name === "ts7-api") return new Ts7ApiAdapter(options.officialProgram === true ? {
-    // The fixed official compiler runner's dominant cwd is `/.src`; keeping
-    // one session there lets per-case full VFS trees use two synthetic
-    // Programs without pretending compilerOptions.cwd exists. Only the
-    // official Program entry opts into this; legacy callers keep their cwd.
-    programRoot: process.cwd(),
+    // Synthetic Programs share the canonical virtual root, while one reusable
+    // API session is opened for every exact (cwd, case sensitivity) pair.
+    // Legacy callers retain their historical session unchanged.
+    programRoot: "/",
     useCaseSensitiveFileNames: true,
+    programTimeoutMs: 30_000,
   } : {});
   if (name === "tsrs-async") return createTsrsAsyncAdapter();
   if (name === "bun-check" || name.startsWith("bun-check:")) {

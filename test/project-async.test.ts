@@ -535,6 +535,73 @@ describe("ProjectAsyncAdapter (real TS7 async API)", () => {
     }
   }, 30_000);
 
+  test("official Program at the canonical virtual root preserves absolute module specifiers", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-root-"));
+    const adapter = new ProjectAsyncAdapter({ apiCwd: "/", programRoot: "/" });
+    try {
+      const input: ProjectInput = {
+        files: [
+          { path: "foo.jsx", text: "const Foo = () => (\n    <div>foo</div>\n);\nexport default Foo;\n" },
+          { path: "bar.jsx", text: "import Foo from '/foo';\nconst a = <Foo />;\n" },
+        ],
+        cwd: ".src",
+        invocation: { kind: "files", files: ["foo.jsx", "bar.jsx"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { allowJs: true, checkJs: true, module: 1, newLine: 1, noErrorTruncation: true,
+            strict: false, skipDefaultLibCheck: true, target: 2 },
+          preCompilerOptions: { allowJs: true, checkJs: true, module: 1, newLine: 1, noErrorTruncation: true,
+            strict: false, skipDefaultLibCheck: true, target: 2, traceResolution: false },
+        },
+      };
+      const outcome = await adapter.checkProject("official/absolute", input);
+      expect(outcome.status).toBe("ok");
+      expect(outcome.diagnostics.map(({ code }) => code)).toEqual([6142, 17004, 17004]);
+      const resolved = outcome.diagnostics.find(({ code }) => code === 6142)!;
+      expect(resolved.message).toContain("'/foo'");
+      expect(resolved.message).toContain("'/foo.jsx'");
+      expect(outcome.fullText).toContain("bar.jsx(");
+      expect(outcome.fullText).not.toContain("/bar.jsx(");
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("official Program keeps absolute jsxImportSource literal for React JSX resolution", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-jsx-"));
+    const adapter = new ProjectAsyncAdapter({ apiCwd: "/", programRoot: "/" });
+    try {
+      const source = [
+        "declare namespace JSX { interface IntrinsicElements { 'h1': { children: string } }; type Element = string; }",
+        "export {};",
+      ].join("\n");
+      const input: ProjectInput = {
+        files: [
+          { path: "jsx.d.ts", text: source },
+          { path: "jsx/jsx-runtime.ts", text: "export {};\n" },
+          { path: "jsx/jsx-dev-runtime.ts", text: "export {};\n" },
+          { path: "test.tsx", text: "const Title = (props: { children: string }) => <h1>{props.children}</h1>;\n<Title>Hello</Title>;\n" },
+        ],
+        cwd: ".src",
+        invocation: { kind: "files", files: ["jsx.d.ts", "jsx/jsx-runtime.ts", "jsx/jsx-dev-runtime.ts", "test.tsx"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { jsx: 4, jsxImportSource: "/jsx", module: 1, newLine: 1, noErrorTruncation: true,
+            skipDefaultLibCheck: true, target: 2 },
+          preCompilerOptions: { jsx: 4, jsxImportSource: "/jsx", module: 1, newLine: 1, noErrorTruncation: true,
+            skipDefaultLibCheck: true, target: 2, traceResolution: false },
+        },
+      };
+      const outcome = await adapter.checkProject("official/jsx", input);
+      expect(outcome.status).toBe("ok");
+      expect(outcome.diagnostics.some(({ code }) => code === 2875)).toBe(false);
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("preserves a locationless config diagnostic", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-project-async-test-"));
     const adapter = new ProjectAsyncAdapter({ apiCwd: cwd });

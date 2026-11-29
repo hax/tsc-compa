@@ -209,6 +209,16 @@ function projectRelative(root: string, file: string): string | undefined {
   return rel.split(sep).join("/");
 }
 
+/** Exact virtual roots keep the leading slash in diagnostics and options. */
+function exactVirtualRoot(root: string): boolean {
+  return resolve(root) === resolve("/");
+}
+
+/** Resolve project paths while preserving the canonical `/` virtual root. */
+function anchoredPath(root: string, path: string): string {
+  return exactVirtualRoot(root) ? resolve("/", path) : rootedPath(root, path);
+}
+
 /** Enumerate only actual SDK declaration files, not arbitrary host directories. */
 export function sdkLibraryFiles(directory: string): readonly string[] {
   const root = realpathSync(directory);
@@ -233,9 +243,12 @@ export function diagnosticFileIdentity(root: string, file: string, knownLibrarie
     return knownLibraries.some((library) => basename(library) === name) ? `sdk-lib/${name}` : undefined;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(file) && !/^[a-z]:[\\/]/i.test(file)) return undefined;
+  const absolute = resolve(file);
+  if (exactVirtualRoot(root) && knownLibraries.some((library) => resolve(library) === absolute)) {
+    return `sdk-lib/${basename(absolute)}`;
+  }
   const projectFile = projectRelative(root, file);
   if (projectFile !== undefined) return projectFile;
-  const absolute = resolve(file);
   return knownLibraries.some((library) => resolve(library) === absolute) ? `sdk-lib/${basename(absolute)}` : undefined;
 }
 
@@ -357,6 +370,7 @@ function stripTrailingNewline(text: string): string {
 
 /** Keep compiler messages environment-independent; raw diagnostics retain the original text. */
 function projectText(root: string, text: string): string {
+  if (exactVirtualRoot(root)) return text;
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
   return text.split(prefix).join("");
 }
@@ -386,7 +400,15 @@ export function mapDiagnostic(d: ApiDiagnosticResponse, root: string, raw: ApiDi
 }
 
 export function formatBlock(d: ApiDiagnosticResponse, root: string, formatter: ApiDiagnosticFormatter, host: ApiFormatHost): string {
-  return projectText(root, stripTrailingNewline(formatter([d], host)));
+  const formatted = projectText(root, stripTrailingNewline(formatter([d], host)));
+  // At the canonical root, the diagnostic message must retain absolute module
+  // specifiers such as `/foo`; only the leading virtual path of the location
+  // line is project-relative.
+  if (!exactVirtualRoot(root) || typeof d.fileName !== "string" || !d.fileName.startsWith("/")) return formatted;
+  const file = d.fileName;
+  return formatted
+    .replaceAll(`${file}(`, `${file.slice(1)}(`)
+    .replaceAll(`${file}:`, `${file.slice(1)}:`);
 }
 
 function configRejected(parsedErrors: readonly ApiDiagnosticResponse[], configDiagnostics: readonly ApiDiagnosticResponse[]): boolean {
@@ -469,12 +491,16 @@ export async function executeOfficialProgramInput(
       skipReason: "official Program 需要固定虚拟根与匹配的 API --cwd；当前适配器未配置 programRoot" };
   }
   const root = resolve(options.programRoot);
-  const cwdRoot = rootedPath(root, input.cwd);
-  if (options.programCwd !== undefined && resolve(options.programCwd) !== cwdRoot) {
+  const cwdRoot = exactVirtualRoot(root)
+    ? (input.cwd === "." ? "/" : resolve("/", input.cwd))
+    : rootedPath(root, input.cwd);
+  const fixedCwd = options.programCwd;
+  if (fixedCwd !== undefined && resolve(fixedCwd) !== cwdRoot) {
     return { id, status: "skip", diagnostics: [], executed: false,
-      skipReason: `official Program 的 API --cwd 与用例 cwd 不一致（${options.programCwd} != ${cwdRoot}）；需要按 cwd 独立会话` };
+      skipReason: `official Program 的 API --cwd 与用例 cwd 不一致（${fixedCwd} != ${cwdRoot}）；需要按 cwd 独立会话` };
   }
   type ProgramPass = { program: ApiProgramLike; dispose(): Promise<void> | void };
+  const aborted = () => options.signal?.aborted === true;
   let prePass: ProgramPass | undefined;
   let postPass: ProgramPass | undefined;
   let executed = false;
@@ -482,7 +508,7 @@ export async function executeOfficialProgramInput(
     const files = new Map<string, string>();
     const symlinks: Record<string, { target: string }> = {};
     for (const file of input.files) {
-      const path = rootedPath(root, file.path);
+      const path = anchoredPath(root, file.path);
       if (file.kind === "symlink") symlinks[path] = { target: symlinkTarget(root, path, file.target) };
       else files.set(path, file.text);
     }
@@ -490,7 +516,7 @@ export async function executeOfficialProgramInput(
     const fileSystem = options.createFileSystem
       ? options.createFileSystem([...files], fsOptions)
       : (await import("typescript-7-1/fs")).createFileSystemWithLib([...files], fsOptions);
-    const rootFileNames = input.invocation.files.map((file) => rootedPath(root, file));
+    const rootFileNames = input.invocation.files.map((file) => anchoredPath(root, file));
     const rebase = (value: unknown): unknown => typeof value === "string"
       ? (isAbsolute(value) ? value : resolve(cwdRoot, value)) : value;
     const rebasedProgramOptions = (programOptions: Readonly<Record<string, unknown>>): Record<string, unknown> =>
@@ -501,6 +527,9 @@ export async function executeOfficialProgramInput(
         if (["rootDirs", "typeRoots"].includes(name) && Array.isArray(value)) {
           return [name, value.map((item) => typeof item === "string" ? rebase(item) : item)];
         }
+        // jsxImportSource is a module specifier. Absolute virtual module
+        // names must retain their leading slash so VFS resolution stays at
+        // the official root; bare package and relative forms stay unchanged.
         return [name, value];
       }));
     // Synthetic Program project directory is the SDK session cwd, not a
@@ -510,12 +539,17 @@ export async function executeOfficialProgramInput(
     // only after the pre diagnostics have been collected. Create two ordered
     // snapshots on the same full VFS to preserve that boundary.
     const createProgram = async (compilerOptions: Readonly<Record<string, unknown>>): Promise<ProgramPass> => {
+      if (aborted()) throw new Error("official Program 请求已取消");
       const programSnapshot = await api.createSnapshot({
         fileSystem,
         createPrograms: [{ rootFiles: rootFileNames, compilerOptions: rebasedProgramOptions(compilerOptions) }],
         ensurePrograms: true,
       });
       executed = true;
+      if (aborted()) {
+        try { await programSnapshot.dispose(); } catch {}
+        throw new Error("official Program 请求已取消");
+      }
       const created = programSnapshot.operation?.createdPrograms;
       if (created === undefined || created.length !== 1 || created[0] === undefined) {
         try { await programSnapshot.dispose(); } catch {}
@@ -533,9 +567,11 @@ export async function executeOfficialProgramInput(
     const outcome = await executeOfficialProgramCase(id, input, {
       pre: async () => {
         prePass = await createProgram(input.program!.preCompilerOptions);
+        if (aborted()) throw new Error("official Program 请求已取消");
         return officialProgramSource(prePass.program);
       },
       post: async () => {
+        if (aborted()) throw new Error("official Program 请求已取消");
         postPass = await createProgram(input.program!.compilerOptions);
         if (prePass !== undefined && postPass.program === prePass.program) {
           throw new Error("official Program 需要两个独立 Program，不能复用同一个 program");

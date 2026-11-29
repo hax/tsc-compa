@@ -46,6 +46,11 @@ export interface ProjectProgramOptions {
   preCompilerOptions: Readonly<Record<string, unknown>>;
   /** HarnessOptions.CaptureSuggestions. */
   captureSuggestions?: boolean;
+  /**
+   * Authority's case sensitivity for the synthetic Program session. Omitted
+   * keeps the existing session policy; the official runner receipt sets it.
+   */
+  caseSensitive?: boolean;
   diagnosticPolicy: "official-program";
   /** pre and post must be separate createProgram instances. */
   programPasses: "independent-pre-post";
@@ -124,6 +129,7 @@ export interface MaterializedProjectInput {
 export interface MaterializedProjectProgramOptions {
   compilerOptions: Readonly<Record<string, unknown>>;
   preCompilerOptions: Readonly<Record<string, unknown>>;
+  caseSensitive?: boolean;
   diagnosticPolicy: "official-program";
   programPasses: "independent-pre-post";
   emitOn: "post-emit";
@@ -403,6 +409,7 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
     emitOn: "post-emit" as const,
     compilerOptions: rebase(input.program.compilerOptions),
     preCompilerOptions: rebase(input.program.preCompilerOptions),
+    ...(input.program.caseSensitive === undefined ? {} : { caseSensitive: input.program.caseSensitive }),
   } as const;
 
   return { root, cwd, files: filePaths, symlinks, invocation, ...(program === undefined ? {} : { program }) };
