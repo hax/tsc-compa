@@ -1,0 +1,293 @@
+{
+  "schema": "tsc-compa-official-cli-diagnostic-calibration",
+  "version": 1,
+  "authority": {
+    "runnerCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+    "captureSha256": "28b96cdccd981434e4b6ab8b3348ac0facf8109811e0248104682dc231bce08c",
+    "scope": "captured plaintext diagnostics; not help, build, or watch; not the full CLI suite"
+  },
+  "cases": [
+    {
+      "id": "TestTscCommandline/tsc/compiler_option_at_top_level_of_tsconfig",
+      "baselineId": "tsc/compiler option at top level of tsconfig",
+      "test": "captured-official-cli",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/project",
+      "args": [
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "index.ts",
+          "text": ""
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{ \"strict\": true }"
+        }
+      ],
+      "expected": {
+        "status": 2,
+        "stdout": "tsconfig.json(1,3): error TS6258: 'strict' should be set inside the 'compilerOptions' object of the config json file\n",
+        "diagnostics": [
+          {
+            "file": "tsconfig.json",
+            "line": 0,
+            "col": 2,
+            "code": 6258,
+            "severity": "error",
+            "message": "'strict' should be set inside the 'compilerOptions' object of the config json file",
+            "fullText": "tsconfig.json(1,3): error TS6258: 'strict' should be set inside the 'compilerOptions' object of the config json file"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TestTscExtends/tsc/extends_config_with_mixed_valid_and_non-string_include",
+      "baselineId": "tsc/extends config with mixed valid and non-string include",
+      "test": "captured-official-cli",
+      "cwd": ".",
+      "sourceCwd": "/home/src/projects/project",
+      "args": [
+        "-p",
+        "tsconfig.json",
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "base.json",
+          "text": "{\n    \"include\": [\"main.ts\", 1],\n}"
+        },
+        {
+          "path": "main.ts",
+          "text": "export const x = 1;"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\n    \"extends\": \"./base.json\",\n}"
+        }
+      ],
+      "expected": {
+        "status": 2,
+        "stdout": "base.json(2,28): error TS5024: Compiler option 'include' requires a value of type string.\n",
+        "diagnostics": [
+          {
+            "file": "base.json",
+            "line": 1,
+            "col": 27,
+            "code": 5024,
+            "severity": "error",
+            "message": "Compiler option 'include' requires a value of type string.",
+            "fullText": "base.json(2,28): error TS5024: Compiler option 'include' requires a value of type string."
+          }
+        ]
+      }
+    },
+    {
+      "id": "TestTscExtends/tsc/extends_config_with_non-string_exclude",
+      "baselineId": "tsc/extends config with non-string exclude",
+      "test": "captured-official-cli",
+      "cwd": ".",
+      "sourceCwd": "/home/src/projects/project",
+      "args": [
+        "-p",
+        "tsconfig.json",
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "base.json",
+          "text": "{\n    \"exclude\": [1],\n}"
+        },
+        {
+          "path": "main.ts",
+          "text": "export const x = 1;"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\n    \"extends\": \"./base.json\",\n}"
+        }
+      ],
+      "expected": {
+        "status": 2,
+        "stdout": "base.json(2,17): error TS5024: Compiler option 'exclude' requires a value of type string.\n",
+        "diagnostics": [
+          {
+            "file": "base.json",
+            "line": 1,
+            "col": 16,
+            "code": 5024,
+            "severity": "error",
+            "message": "Compiler option 'exclude' requires a value of type string.",
+            "fullText": "base.json(2,17): error TS5024: Compiler option 'exclude' requires a value of type string."
+          }
+        ]
+      }
+    },
+    {
+      "id": "TestTscExtends/tsc/extends_config_with_non-string_files",
+      "baselineId": "tsc/extends config with non-string files",
+      "test": "captured-official-cli",
+      "cwd": ".",
+      "sourceCwd": "/home/src/projects/project",
+      "args": [
+        "-p",
+        "tsconfig.json",
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "base.json",
+          "text": "{\n    \"files\": [1],\n}"
+        },
+        {
+          "path": "main.ts",
+          "text": "export const x = 1;"
+        },
+        {
+          "path": "tsconfig.json",
+          "text": "{\n    \"extends\": \"./base.json\",\n}"
+        }
+      ],
+      "expected": {
+        "status": 2,
+        "stdout": "base.json(2,15): error TS5024: Compiler option 'files' requires a value of type string.\n",
+        "diagnostics": [
+          {
+            "file": "base.json",
+            "line": 1,
+            "col": 14,
+            "code": 5024,
+            "severity": "error",
+            "message": "Compiler option 'files' requires a value of type string.",
+            "fullText": "base.json(2,15): error TS5024: Compiler option 'files' requires a value of type string."
+          }
+        ]
+      }
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/importing_const_enum_from_referenced_project_with_preserveConstEnums_and_verbatimModuleSyntax",
+      "baselineId": "tsc/importing const enum from referenced project with preserveConstEnums and verbatimModuleSyntax",
+      "test": "captured-official-cli",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces/solution",
+      "args": [
+        "--p",
+        "project",
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "no-preserve/index.d.ts",
+          "text": "export declare const enum F { A = 1 }"
+        },
+        {
+          "path": "no-preserve/index.ts",
+          "text": "export const enum E { A = 1 }"
+        },
+        {
+          "path": "no-preserve/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"declaration\": true,\n        \"preserveConstEnums\": false,\n    },\n}"
+        },
+        {
+          "path": "preserve/index.d.ts",
+          "text": "export declare const enum E { A = 1 }"
+        },
+        {
+          "path": "preserve/index.ts",
+          "text": "export const enum E { A = 1 }"
+        },
+        {
+          "path": "preserve/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"declaration\": true,\n        \"preserveConstEnums\": true,\n    },\n}"
+        },
+        {
+          "path": "project/index.ts",
+          "text": "import { E } from \"../preserve\";\nimport { F } from \"../no-preserve\";\nE.A;\nF.A;"
+        },
+        {
+          "path": "project/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"module\": \"preserve\",\n        \"verbatimModuleSyntax\": true,\n    },\n    \"references\": [\n        { \"path\": \"../preserve\" },\n        { \"path\": \"../no-preserve\" },\n    ],\n}"
+        }
+      ],
+      "expected": {
+        "status": 2,
+        "stdout": "project/index.ts(2,10): error TS2748: Cannot access ambient const enums when 'verbatimModuleSyntax' is enabled.\n",
+        "diagnostics": [
+          {
+            "file": "project/index.ts",
+            "line": 1,
+            "col": 9,
+            "code": 2748,
+            "severity": "error",
+            "message": "Cannot access ambient const enums when 'verbatimModuleSyntax' is enabled.",
+            "fullText": "project/index.ts(2,10): error TS2748: Cannot access ambient const enums when 'verbatimModuleSyntax' is enabled."
+          }
+        ]
+      }
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/rewriteRelativeImportExtensionsProjectReferences1",
+      "baselineId": "tsc/rewriteRelativeImportExtensionsProjectReferences1",
+      "test": "captured-official-cli",
+      "cwd": ".",
+      "sourceCwd": "/home/src/workspaces",
+      "args": [
+        "-p",
+        "packages/main",
+        "--pretty",
+        "false"
+      ],
+      "files": [
+        {
+          "path": "packages/common/dist/index.d.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "packages/common/package.json",
+          "text": "{\n        \"name\": \"common\",\n        \"version\": \"1.0.0\",\n        \"type\": \"module\",\n        \"exports\": {\n            \".\": {\n                \"source\": \"./src/index.ts\",\n                \"default\": \"./dist/index.js\"\n            }\n        }\n}"
+        },
+        {
+          "path": "packages/common/src/index.ts",
+          "text": "export {};"
+        },
+        {
+          "path": "packages/common/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"composite\": true,\n        \"rootDir\": \"src\",\n        \"outDir\": \"dist\", \n        \"module\": \"nodenext\"\n    }\n}"
+        },
+        {
+          "path": "packages/main/package.json",
+          "text": "{\n    \"type\": \"module\"\n}"
+        },
+        {
+          "path": "packages/main/src/index.ts",
+          "text": "import {} from \"../../common/src/index.ts\";"
+        },
+        {
+          "path": "packages/main/tsconfig.json",
+          "text": "{\n    \"compilerOptions\": {\n        \"module\": \"nodenext\",\n        \"rewriteRelativeImportExtensions\": true,\n        \"rootDir\": \"src\",\n        \"outDir\": \"dist\"\n    },\n    \"references\": [\n        { \"path\": \"../common\" }\n    ]\n}"
+        }
+      ],
+      "expected": {
+        "status": 2,
+        "stdout": "packages/main/src/index.ts(1,16): error TS2878: This import path is unsafe to rewrite because it resolves to another project, and the relative path between the projects' output files is not the same as the relative path between its input files.\n",
+        "diagnostics": [
+          {
+            "file": "packages/main/src/index.ts",
+            "line": 0,
+            "col": 15,
+            "code": 2878,
+            "severity": "error",
+            "message": "This import path is unsafe to rewrite because it resolves to another project, and the relative path between the projects' output files is not the same as the relative path between its input files.",
+            "fullText": "packages/main/src/index.ts(1,16): error TS2878: This import path is unsafe to rewrite because it resolves to another project, and the relative path between the projects' output files is not the same as the relative path between its input files."
+          }
+        ]
+      }
+    }
+  ]
+}

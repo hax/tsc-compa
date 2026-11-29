@@ -19,8 +19,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIXED_STRICT_ESNEXT, materializeCase } from "../case.ts";
 import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic } from "../types.ts";
+import type { ProjectInput } from "../project-input.ts";
 import { processFailure } from "./process-failure.ts";
+import { formatDiagnosticHeader } from "../diagnostic.ts";
 import { parsePlainDiagnostics } from "./plain-diagnostics.ts";
+import { isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 /** 只控制 harness/输出、不属于 tsconfig 的 CLI 选项。 */
 const HARNESS_ONLY = new Set([
@@ -38,46 +41,69 @@ const REMOVED_MODULES = new Set(["amd", "umd", "system"]);
 
 const CONFIG_ERROR = /(?:^|\n)(?:.*\/)?tsconfig\.json\(\d+,\d+\):\s+error TS(\d+):\s*([^\n]*)/;
 const CLI_ERROR = /^error:\s*(.+)$/m;
-/** 只有这些配置错误代码能证明是「选项不受支持」，不能把坏 JSON/程序错误也 skip。 */
-const OPTION_CONFIG_CODES = new Set([5023, 5095, 5102, 5108, 6046]);
 /** Bun 参数解析器对未知 flag / 非法选项值的错误。 */
 const OPTION_CLI_ERROR = /^error:\s*(?:Unknown (?:flag|option)|--\S+ (?:must be|takes|does not take))/i;
 
 /** Bun 的汇总/计时/文件计数/提示行；不能当成上一条诊断的缩进续行。 */
 const SUMMARY_LINE = /^(?:Found\s+\d+\s+error|✓\s+No type errors|note:)|^\s*(?:\d+\s+files?\s+loaded|\d+\s+\S+:\d+\s*$)/i;
+/** CI annotation 是 Bun 的已知附加输出，不属于诊断，也不是无法分类的残留。 */
+const GITHUB_ANNOTATION = /^::(?:error|warning|notice)\b[^:]*::.*$/;
 
 function withoutSummaryLines(text: string): string {
   return text
     .split(/\r?\n/)
-    .filter((line) => !SUMMARY_LINE.test(line))
+    .filter((line) => !SUMMARY_LINE.test(line) && !GITHUB_ANNOTATION.test(line))
     .join("\n");
 }
 
 function diagnosticKey(d: Diagnostic): string {
-  return `${d.file}\u0000${d.line}\u0000${d.col}\u0000${d.code}\u0000${d.severity}\u0000${d.fullText ?? d.message ?? ""}`;
+  return `${d.file ?? ""}\u0000${d.line ?? ""}\u0000${d.col ?? ""}\u0000${d.location === null ? "no-position" : "position"}\u0000${d.code}\u0000${d.severity ?? ""}\u0000${d.fullText ?? d.message ?? ""}`;
 }
 
+interface BunStreamParse {
+  /** 保留有位置与无位置诊断的原始顺序；不含汇总/annotation 等已知输出。 */
+  diagnostics: Diagnostic[];
+  /** 既不是诊断续行、也不是已知辅助输出的非空行。 */
+  unknownLines: string[];
+  /** 有位置但无法映射到项目内的诊断首行数。 */
+  outsideHeaders: number;
+}
+
+function parseBunStream(root: string, cwd: string, text: string): BunStreamParse {
+  const parsed = parsePlainDiagnostics(root, cwd, withoutSummaryLines(text), { preserveProject: true });
+  return {
+    diagnostics: parsed.projectDiagnostics ?? parsed.diagnostics,
+    unknownLines: parsed.unknownLines,
+    outsideHeaders: parsed.outsideHeaders,
+  };
+}
+
+type MergedBunOutput = BunStreamParse;
+
 /**
- * 合并 stdout 与 stderr 的诊断流。
+ * 合并 stdout 与 stderr。
  *
  * 同一个流里的重复是真实的诊断重复（例如两个文件各报同一条），必须保留；
- * 只有跨流出现的同一行才视为同一个诊断被两路各打印一次，并按多重集取
- * max(count_stdout, count_stderr)，不把整段拼接后跨流去重。
- * 顺序以 stdout 为主，stderr 中 stdout 没有出现的诊断追加在后面。
+ * 只有跨流出现的同一诊断才视为两路各打印一次，并按多重集取
+ * max(count_stdout, count_stderr)。顺序以诊断条数更多的流为准；相等时
+ * stdout 优先。无位置诊断也走同一合并逻辑，不能因没有 file/line/col 被丢弃。
+ *
+ * 未知行/目录外诊断是输入完整性的证据，跨流取“是否存在”，不按条数累加：
+ * 同一行被两路各打印一次不应把原因重复记两遍。
  */
-function mergeDiagnostics(tmp: string, stdout: string, stderr: string): Diagnostic[] {
-  const fromStdout = parsePlainDiagnostics(tmp, withoutSummaryLines(stdout)).diagnostics;
-  const fromStderr = parsePlainDiagnostics(tmp, withoutSummaryLines(stderr)).diagnostics;
+function mergeDiagnostics(root: string, stdout: string, stderr: string, cwd = root): MergedBunOutput {
+  const fromStdout = parseBunStream(root, cwd, stdout);
+  const fromStderr = parseBunStream(root, cwd, stderr);
   // 以诊断条数更多的流作为权威顺序；相等时 stdout 优先（Bun 文档口径）。
-  const authoritative = fromStderr.length > fromStdout.length ? fromStderr : fromStdout;
+  const authoritative = fromStderr.diagnostics.length > fromStdout.diagnostics.length ? fromStderr : fromStdout;
   const secondary = authoritative === fromStderr ? fromStdout : fromStderr;
   const countOf = (diagnostics: Diagnostic[]): Map<string, number> => {
     const counts = new Map<string, number>();
     for (const d of diagnostics) counts.set(diagnosticKey(d), (counts.get(diagnosticKey(d)) ?? 0) + 1);
     return counts;
   };
-  const authoritativeCounts = countOf(authoritative);
-  const secondaryCounts = countOf(secondary);
+  const authoritativeCounts = countOf(authoritative.diagnostics);
+  const secondaryCounts = countOf(secondary.diagnostics);
   const merged: Diagnostic[] = [];
   const emitted = new Map<string, number>();
   const push = (d: Diagnostic): void => {
@@ -89,9 +115,13 @@ function mergeDiagnostics(tmp: string, stdout: string, stderr: string): Diagnost
     merged.push(d);
   };
   // 权威流决定顺序；另一流只补它没有的诊断和额外出现次数。
-  for (const d of authoritative) push(d);
-  for (const d of secondary) push(d);
-  return merged;
+  for (const d of authoritative.diagnostics) push(d);
+  for (const d of secondary.diagnostics) push(d);
+  return {
+    diagnostics: merged,
+    unknownLines: [...new Set([...fromStdout.unknownLines, ...fromStderr.unknownLines])],
+    outsideHeaders: Math.max(fromStdout.outsideHeaders, fromStderr.outsideHeaders),
+  };
 }
 
 export interface BunCheckPlan {
@@ -183,12 +213,102 @@ export function planBunCheck(input: CaseInput, extraArgs: string[] = []): BunChe
 }
 
 function renderedOf(diagnostics: Diagnostic[]): string {
-  return diagnostics.map((d) => d.fullText ?? `${d.file}(${d.line + 1},${d.col + 1}): ${d.severity} TS${d.code}: ${d.message ?? ""}`).join("\n");
+  return diagnostics.map((d) => d.fullText ?? formatDiagnosticHeader(d)).join("\n");
 }
 
 function checkMsOf(text: string): number | undefined {
   const m = /checked in\s+([\d.]+)ms/i.exec(text);
   return m === null ? undefined : Number(m[1]);
+}
+
+/** Bun's own argv parser error. It is a configuration rejection, not unknown app output. */
+function cliOptionError(stdout: string, stderr: string): string | null {
+  const cli = CLI_ERROR.exec(stderr) ?? CLI_ERROR.exec(stdout);
+  return cli === null || !OPTION_CLI_ERROR.test(cli[0]) ? null : cli[1]!.trim();
+}
+
+/** Bun check project-output handling; process lifecycle is shared. */
+export function bunProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
+  const text = `${stdout}\n${stderr}`;
+  if (exitCode < 0 || exitCode > 1) {
+    return { status: "crash", diagnostics: [], reason: `Bun check 异常退出（status=${exitCode}）`, message: text.slice(0, 300) };
+  }
+  const merged = mergeDiagnostics(root, stdout, stderr, cwd);
+  const { diagnostics } = merged;
+  const optionError = exitCode === 1 ? cliOptionError(stdout, stderr) : null;
+  if (optionError !== null) {
+    return { status: "ok", diagnostics, disposition: "configuration-rejected",
+      configurationRejection: { kind: "cli-option-error", message: optionError },
+      ...(diagnostics.length > 0 ? { fullText: renderedOf(diagnostics) } : {}),
+    };
+  }
+
+  // A parsed diagnostic is not complete evidence if the checker also printed
+  // an out-of-project header or an unclassifiable line. Keep the parsed
+  // diagnostics attached, but let the shared executor record skip + executed.
+  const gaps: string[] = [];
+  if (merged.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
+  if (merged.unknownLines.length > 0) gaps.push(`含 ${merged.unknownLines.length} 行无法分类的输出`);
+  if (gaps.length > 0) {
+    return { status: "skip", diagnostics, reason: `Bun 输出未完整解析：${gaps.join("；")}`, message: text.slice(0, 500) };
+  }
+
+  // Positionless configuration diagnostics must survive and be compared just
+  // like positioned tsconfig diagnostics. Trust only the fixed rejection codes;
+  // an unrecognized config parse error remains a test-harness/configuration
+  // handling gap, not a candidate source diagnostic.
+  const config = CONFIG_ERROR.exec(text);
+  const configDiagnostics = diagnostics.filter((d) => isConfigurationRejection(d));
+  const trustedConfig = configDiagnostics.find((d) => d.file === undefined || /(^|\/)tsconfig\.json$/i.test(d.file)) ??
+    configDiagnostics.find((d) => d.location === null);
+  if (config !== null || trustedConfig !== undefined) {
+    const code = trustedConfig?.code ?? Number(config![1]);
+    const message = trustedConfig?.message ?? config![2]!.trim();
+    if (isConfigurationRejection({ code })) {
+      // The parser already preserves a positioned config diagnostic (including
+      // its tsconfig.json path); only synthesize when it is absent. Never prepend
+      // a second copy merely because the config line was printed on both streams.
+      const synthesized: Diagnostic = { code, severity: "error", message, location: null };
+      const all = diagnostics.some((d) => d.code === code && (d.location === null || d.file !== undefined))
+        ? diagnostics
+        : [synthesized, ...diagnostics];
+      return {
+        status: "ok",
+        diagnostics: all,
+        disposition: "configuration-rejected",
+        fullText: all.map((d) => d.fullText ?? formatDiagnosticHeader(d)).join("\n"),
+      };
+    }
+    return { status: "skip", diagnostics, reason: `Bun 配置输出无法处理（TS${code}）：${message}`, message: text.slice(0, 500) };
+  }
+
+  if (diagnostics.length === 0) {
+    if (exitCode === 1) {
+      const message = cliOptionError(stdout, stderr) ?? CLI_ERROR.exec(stderr)?.[1]?.trim() ??
+        CLI_ERROR.exec(stdout)?.[1]?.trim() ?? "Bun check 报告错误但没有可解析诊断";
+      return { status: "skip", diagnostics: [], reason: message, message: text.slice(0, 300) };
+    }
+  }
+  return {
+    status: "ok",
+    diagnostics,
+    fullText: renderedOf(diagnostics),
+    checkMs: checkMsOf(text),
+  };
+}
+
+/** Bun output before a deadline: complete parsed blocks only, never invent clean. */
+export function bunPartialProjectParse(root: string, cwd: string, stdout: string, stderr: string): ProjectCliParse {
+  const merged = mergeDiagnostics(root, stdout, stderr, cwd);
+  if (merged.diagnostics.length === 0) return { status: "skip", diagnostics: [], reason: "超时输出没有完整诊断" };
+  if (merged.outsideHeaders > 0 || merged.unknownLines.length > 0) {
+    return {
+      status: "skip",
+      diagnostics: merged.diagnostics,
+      reason: "超时输出包含目录外诊断或无法分类的残留行",
+    };
+  }
+  return { status: "ok", diagnostics: merged.diagnostics, fullText: renderedOf(merged.diagnostics) };
 }
 
 export interface BunCheckAdapterOptions {
@@ -215,6 +335,22 @@ export class BunCheckAdapter implements Adapter {
     this.bin = options.bin;
     this.extraArgs = options.extraArgs ?? [];
     this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  /** Shared project executor path; writes no derived tsconfig. */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    const env: Record<string, string | undefined> = { ...process.env, NO_COLOR: "1" };
+    delete env.FORCE_COLOR;
+    return runProjectCli(id, input, {
+      invocation: (materialized) => ({
+        args: [this.bin, "check", "--no-script", "--no-pretty", "--all", "--timing", ...this.extraArgs, ...projectInvocationArgv(materialized)],
+        env,
+        timeoutMs: this.timeoutMs,
+        lastNormalExit: 1,
+      }),
+      parse: (root, cwd, stdout, stderr, exitCode) => bunProjectParse(root, cwd, stdout, stderr, exitCode),
+      parsePartial: (root, cwd, stdout, stderr) => bunPartialProjectParse(root, cwd, stdout, stderr),
+    });
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {
@@ -273,13 +409,36 @@ export class BunCheckAdapter implements Adapter {
       // 同一个流内的重复诊断是真实重复，保留；只有跨流重复按多重集抵消。
       const merged = mergeDiagnostics(tmp, stdout, stderr);
       const known = new Set(input.files.map((f) => f.path));
-      const diagnostics = merged.filter((d) => known.has(d.file));
+      const diagnostics = merged.diagnostics.filter((d) => d.file !== undefined && known.has(d.file));
+      const optionError = diagnostics.length === 0 ? cliOptionError(stdout, stderr) : null;
+      if (optionError !== null) {
+        return fail("skip", `Bun check 拒绝不支持的选项：${optionError}`, text.slice(0, 300));
+      }
+      const gaps: string[] = [];
+      if (merged.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
+      if (merged.unknownLines.length > 0) gaps.push(`含 ${merged.unknownLines.length} 行无法分类的输出`);
+      if (gaps.length > 0) {
+        // If no diagnostic at all was parsed and the process failed, this is
+        // an execution failure (e.g. unparseable stderr), not a collection gap.
+        if (diagnostics.length === 0 && r.status !== 0) {
+          return fail("crash", `Bun check 报告错误但没有可解析诊断：${gaps.join("；")}`, text.slice(0, 500));
+        }
+        return {
+          id: input.id,
+          status: "skip",
+          diagnostics,
+          skipReason: `Bun 输出未完整解析：${gaps.join("；")}`,
+          message: text.slice(0, 500),
+          exitCode,
+          rawOutput,
+        };
+      }
 
       // 只有「可证明的选项/配置不受支持」才 skip。
       const config = CONFIG_ERROR.exec(text);
       if (config !== null) {
         const code = Number(config[1]);
-        return OPTION_CONFIG_CODES.has(code)
+        return isConfigurationRejection({ code })
           ? fail("skip", `Bun 配置不兼容（TS${code}）：${config[2]!.trim()}`, text.slice(0, 500))
           : fail("crash", `Bun 配置输出无法处理（TS${code}）：${config[2]!.trim()}`, text.slice(0, 500));
       }
@@ -289,11 +448,9 @@ export class BunCheckAdapter implements Adapter {
           return fail("crash", "Bun 诊断无法映射到用例文件", text.slice(0, 300));
         }
         if (r.status === 1) {
-          const cli = CLI_ERROR.exec(stderr) ?? CLI_ERROR.exec(stdout);
-          const message = cli?.[1]?.trim() ?? "Bun check 报告错误但没有可解析诊断";
-          return OPTION_CLI_ERROR.test(cli?.[0] ?? "")
-            ? fail("skip", `Bun check 拒绝不支持的选项：${message}`, text.slice(0, 300))
-            : fail("crash", message, text.slice(0, 300));
+          const message = CLI_ERROR.exec(stderr)?.[1]?.trim() ?? CLI_ERROR.exec(stdout)?.[1]?.trim() ??
+            "Bun check 报告错误但没有可解析诊断";
+          return fail("crash", message, text.slice(0, 300));
         }
       }
 

@@ -45,8 +45,22 @@ const codeOf = (code: unknown): number | undefined => {
   const value = coordinate(code);
   return value === 0 ? undefined : value;
 };
-const severityOf = (d: Diagnostic): "error" | "warning" | undefined =>
-  d.severity === "error" || d.severity === "warning" ? d.severity : undefined;
+const severityOf = (d: Diagnostic): "error" | "warning" | "suggestion" | "message" | undefined => {
+  switch (d.category) {
+    case 0: return "warning";
+    case 1: return "error";
+    case 2: return "suggestion";
+    case 3: return "message";
+    default: return d.severity === "error" || d.severity === "warning" ? d.severity : undefined;
+  }
+};
+const optionalDiagnostic = (d: Diagnostic): boolean => {
+  const severity = severityOf(d);
+  return severity !== undefined && severity !== "error";
+};
+const locationParts = (d: Diagnostic) => d.location === null
+  ? [fileOf(d) ?? null, null, null]
+  : [fileOf(d), coordinate(d.line), coordinate(d.col)];
 
 function fieldStatus(expected: unknown, actual: unknown): FieldStatus {
   if (expected === undefined || actual === undefined) return "unavailable";
@@ -99,12 +113,8 @@ function pairFields(expected: Diagnostic, actual: Diagnostic): DiagnosticMatch["
   return {
     code: fieldStatus(codeOf(expected.code), codeOf(actual.code)),
     severity: fieldStatus(severityOf(expected), severityOf(actual)),
-    location: combine([
-      fieldStatus(fileOf(expected), fileOf(actual)),
-      fieldStatus(coordinate(expected.line), coordinate(actual.line)),
-      fieldStatus(coordinate(expected.col), coordinate(actual.col)),
-    ]),
-    width: spanStatus(expected, actual),
+    location: combine(locationParts(expected).map((part, index) => fieldStatus(part, locationParts(actual)[index]))),
+    width: expected.location === null && actual.location === null ? "equal" : spanStatus(expected, actual),
     message: fieldStatus(expected.message, actual.message),
     messageChain: chainStatus(expected.messageChain, actual.messageChain),
     related: arrayStatus(expected.related, actual.related, relatedStatus),
@@ -161,10 +171,10 @@ export function compareDiagnostics(
     if (code === undefined) return undefined;
     return groups.has(code) ? `group:${groups.get(code)}` : `code:${code}`;
   };
-  const partsOf = (d: Diagnostic) => [fileOf(d), coordinate(d.line), coordinate(d.col), groupOf(d)];
+  const partsOf = (d: Diagnostic) => [...locationParts(d), groupOf(d)];
   const expectedParts = expected.map(partsOf);
   const actualParts = actual.map(partsOf);
-  const complete = (parts: (string | number | undefined)[]) => parts.every((part) => part !== undefined);
+  const complete = (parts: (string | number | null | undefined)[]) => parts.every((part) => part !== undefined);
   const lookup = new Map<string, number[]>();
   for (const [a, parts] of actualParts.entries()) {
     if (!complete(parts)) continue;
@@ -184,7 +194,7 @@ export function compareDiagnostics(
   }
   const voluntaryBudget = new Map<string, number>();
   for (const [key, indices] of lookup) {
-    const required = indices.filter((a) => severityOf(actual[a]!) !== "warning").length;
+    const required = indices.filter((a) => !optionalDiagnostic(actual[a]!)).length;
     voluntaryBudget.set(key, Math.max(0, (referenceGroupSize.get(key) ?? 0) - required));
   }
   const add = (match: DiagnosticMatch): void => {
@@ -207,7 +217,7 @@ export function compareDiagnostics(
         const statuses = Object.values(fields);
         if (exact && (fields.code !== "equal" || fields.severity !== "equal" || statuses.includes("different") ||
             (certainty === "complete" && statuses.includes("unavailable")) ||
-            (candidateSeverity === "warning" && voluntaryBudget.get(key) === 0))) continue;
+            (optionalDiagnostic(actual[a]!) && voluntaryBudget.get(key) === 0))) continue;
         const score = (!exact && candidateSeverity === "error" ? 1_000 : !exact && candidateSeverity === undefined ? 500 : 0) +
           (fields.code === "equal" ? 100 : 0) +
           (fields.severity === "equal" ? 30 : 0) +
@@ -219,7 +229,7 @@ export function compareDiagnostics(
       }
       if (best !== undefined) {
         add(best);
-        if (severityOf(actual[best.actual]!) === "warning") {
+        if (optionalDiagnostic(actual[best.actual]!)) {
           voluntaryBudget.set(key, Math.max(0, (voluntaryBudget.get(key) ?? 0) - 1));
         }
       }
@@ -228,7 +238,7 @@ export function compareDiagnostics(
   matches.sort((a, b) => a.expected - b.expected);
   const unmatchedExpected = expected.flatMap((_, e) => matchedExpected.has(e) ? [] : [e]);
   const unmatchedActual = actual.flatMap((_, a) => used.has(a) ? [] : [a]);
-  const provenCompatible = unmatchedExpected.length === 0 && unmatchedActual.every((a) => severityOf(actual[a]!) === "warning");
+  const provenCompatible = unmatchedExpected.length === 0 && unmatchedActual.every((a) => optionalDiagnostic(actual[a]!));
   const havePartialKeys = [...expectedParts, ...actualParts].some((parts) => !complete(parts));
   const possible = (e: number, a: number): boolean =>
     expectedParts[e]!.every((part, i) => part === undefined || actualParts[a]![i] === undefined || part === actualParts[a]![i]);
@@ -252,7 +262,7 @@ export function compareDiagnostics(
   for (const [side, indices, diagnostics] of [["expected", missing, expected], ["actual", [...extraErrors, ...extraWarnings, ...unclassified.filter((a) => !unresolved.actual.includes(a))], actual]] as const) {
     for (const i of indices) {
       const d = diagnostics[i]!;
-      if (!complete(partsOf(d))) continue;
+      if (d.location === null || !complete(partsOf(d))) continue;
       const key = JSON.stringify([fileOf(d), groupOf(d)]);
       const group = anchors.get(key) ?? { expected: [], actual: [] };
       group[side].push(i);

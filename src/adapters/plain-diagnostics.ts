@@ -13,6 +13,13 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Diagnostic } from "../types.ts";
 
+export interface LocatedDiagnostic extends Diagnostic {
+  file: string;
+  line: number;
+  col: number;
+  severity: "error" | "warning";
+}
+
 /** tsc `--pretty false` 的诊断首行。 */
 export const PLAIN_DIAGNOSTIC = /^(.+?)\((\d+),(\d+)\):\s+(error|warning)\s+TS(\d+):\s?(.*)$/;
 
@@ -24,14 +31,31 @@ const CONTINUATION = /^\s+\S/;
 
 export interface UnpositionedDiagnostic {
   severity: "error" | "warning";
+  category?: number;
   code: number;
   message?: string;
   /** 原样诊断行，供 rawOutput 之外的高层摘要使用。 */
   text: string;
 }
 
+export interface PlainDiagnosticsOptions {
+  /**
+   * Preserve every parsed diagnostic as `Diagnostic` in original order,
+   * including positionless configuration/global lines. CLI text can prove
+   * error/warning but not the full numeric DiagnosticCategory; leave category
+   * absent unless the output format itself supplied it.
+   */
+  preserveProject?: boolean;
+  /** The child process cwd; relative output paths are resolved against it first. */
+  cwd?: string;
+}
+
 export interface ParsedPlainDiagnostics {
-  diagnostics: Diagnostic[];
+  diagnostics: LocatedDiagnostic[];
+  /** Non-empty lines that were neither diagnostics, continuations, nor known auxiliary output. */
+  unknownLines: string[];
+  /** Ordered diagnostics when `preserveProject` is enabled; otherwise absent. */
+  projectDiagnostics?: Diagnostic[];
   /** 归一化后的完整诊断摘要流；空串是明确的空结果。 */
   rendered: string;
   /** 识别到的诊断首行数（含临时目录之外、最终被剔除的诊断）。 */
@@ -131,12 +155,21 @@ export function caseRelativePath(root: string, file: string): string | undefined
  * `root` 是本次用例物化的临时目录。lib / 其它环境文件位于目录之外，整体剔除，
  * 连带其续行；但 headerLines/outsideHeaders 保留，调用方据此区分「确实零诊断」
  * 与「诊断存在却无法映射」。
+ *
+ * `options.cwd` 是子进程实际工作目录。输出相对路径先按它解析，再映射回项目根；
+ * 这一入口保持 root-relative 诊断契约，避免 cwd=repo 时 `src/a.ts` 被误判为根下
+ * 同路径。
  */
-export function parsePlainDiagnostics(root: string, text: string): ParsedPlainDiagnostics {
-  const diagnostics: Diagnostic[] = [];
+export function parsePlainDiagnostics(root: string, cwdOrText: string, textOrOptions: string | PlainDiagnosticsOptions = {}, maybeOptions: PlainDiagnosticsOptions = {}): ParsedPlainDiagnostics {
+  const text = typeof textOrOptions === "string" ? textOrOptions : cwdOrText;
+  const options = typeof textOrOptions === "string" ? maybeOptions : textOrOptions;
+  const cwd = typeof textOrOptions === "string" ? cwdOrText : options.cwd ?? root;
+  const diagnostics: LocatedDiagnostic[] = [];
+  const project: Diagnostic[] = [];
   const blocks: string[] = [];
   const unpositioned: UnpositionedDiagnostic[] = [];
-  let current: { diagnostic: Diagnostic; lines: string[] } | null = null;
+  const unknownLines: string[] = [];
+  let current: { diagnostic: Diagnostic; lines: string[]; positioned: boolean } | null = null;
   let headerLines = 0;
   let outsideHeaders = 0;
   let syntaxError = false;
@@ -145,7 +178,8 @@ export function parsePlainDiagnostics(root: string, text: string): ParsedPlainDi
     if (current === null) return;
     const fullText = current.lines.join("\n");
     current.diagnostic.fullText = fullText;
-    diagnostics.push(current.diagnostic);
+    if (current.positioned) diagnostics.push(current.diagnostic as LocatedDiagnostic);
+    project.push(current.diagnostic);
     blocks.push(fullText);
     current = null;
   };
@@ -155,7 +189,9 @@ export function parsePlainDiagnostics(root: string, text: string): ParsedPlainDi
     if (match !== null) {
       flush();
       headerLines++;
-      const rel = caseRelativePath(root, match[1]!);
+      // If output uses cwd-relative names, resolve against cwd and then require
+      // the result to be under root. Absolute paths are also handled this way.
+      const rel = caseRelativePath(root, isAbsolute(match[1]!) ? match[1]! : resolve(cwd, match[1]!));
       if (rel === undefined) {
         outsideHeaders++;
         continue;
@@ -165,7 +201,7 @@ export function parsePlainDiagnostics(root: string, text: string): ParsedPlainDi
       const code = Number(match[5]);
       if ((code >= 1000 && code < 2000) || code === 17006 || code === 17007) syntaxError = true;
       const message = match[6] !== undefined && match[6]!.length > 0 ? match[6]! : undefined;
-      const diagnostic: Diagnostic = {
+      const diagnostic: LocatedDiagnostic = {
         file: rel,
         line: lineNumber - 1,
         col: colNumber - 1,
@@ -175,7 +211,7 @@ export function parsePlainDiagnostics(root: string, text: string): ParsedPlainDi
         raw: { line, file: match[1], lineNumber, colNumber, code, severity: match[4], text: message },
       };
       const firstLine = `${rel}(${lineNumber},${colNumber}): ${match[4]} TS${match[5]}:${message === undefined ? "" : ` ${message}`}`;
-      current = { diagnostic, lines: [firstLine] };
+      current = { diagnostic, lines: [firstLine], positioned: true };
       continue;
     }
     const bare = UNPOSITIONED_DIAGNOSTIC.exec(line);
@@ -184,11 +220,28 @@ export function parsePlainDiagnostics(root: string, text: string): ParsedPlainDi
       const code = Number(bare[2]);
       if ((code >= 1000 && code < 2000) || code === 17006 || code === 17007) syntaxError = true;
       const message = bare[3] !== undefined && bare[3]!.length > 0 ? bare[3]! : undefined;
-      unpositioned.push({ severity: bare[1] === "warning" ? "warning" : "error", code, message, text: line });
+      const severity: "error" | "warning" = bare[1] === "warning" ? "warning" : "error";
+      const unpositionedDiagnostic: UnpositionedDiagnostic = { severity, code, ...(message !== undefined && { message }), text: line };
+      unpositioned.push(unpositionedDiagnostic);
+      if (options.preserveProject === true) {
+        const diagnostic: Diagnostic = {
+          code, severity, location: null,
+          ...(message !== undefined && { message }),
+          raw: { line, code, severity, text: message },
+        };
+        current = { diagnostic, lines: [line], positioned: false };
+      }
       continue;
     }
-    if (current !== null && CONTINUATION.test(line)) current.lines.push(line);
+    if (current !== null && CONTINUATION.test(line)) {
+      current.lines.push(line);
+      continue;
+    }
+    if (line.trim().length > 0 && !isKnownAuxiliaryLine(line)) unknownLines.push(line);
   }
   flush();
-  return { diagnostics, rendered: blocks.join("\n"), headerLines, outsideHeaders, unpositioned, syntaxError };
+  return {
+    diagnostics, rendered: blocks.join("\n"), headerLines, outsideHeaders, unpositioned, syntaxError, unknownLines,
+    ...(options.preserveProject === true && { projectDiagnostics: project }),
+  };
 }

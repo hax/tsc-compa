@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { BunCheckAdapter, compilerOptionsFromArgs, planBunCheck } from "../src/adapters/bun-check.ts";
+import { BunCheckAdapter, bunPartialProjectParse, bunProjectParse, compilerOptionsFromArgs, planBunCheck } from "../src/adapters/bun-check.ts";
 import { createAdapter } from "../src/adapters/index.ts";
 
 const REAL_BUN = process.env.BUN_CHECK_BIN;
@@ -18,6 +18,14 @@ const input = (args: string[], files = [{ path: "a.ts", text: 'const x: number =
   options: [],
   args,
 });
+
+function projectFakeBin(lines: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), "tsc-compa-project-bun-"));
+  const bin = join(dir, "bun");
+  writeFileSync(bin, `#!/bin/sh\n${lines.join("\n")}\n`);
+  chmodSync(bin, 0o755);
+  return bin;
+}
 
 describe("compilerOptionsFromArgs", () => {
   test("last-wins，裸布尔与显式值都保留", () => {
@@ -276,6 +284,137 @@ describe("BunCheckAdapter（合成的双流输出）", () => {
     expect(outcome.fullText).toBeUndefined();
     expect(outcome.exitCode).toBeUndefined();
     expect(outcome.rawOutput).toBeUndefined();
+  });
+});
+
+describe("Bun project CLI parser evidence completeness", () => {
+  test("positionless TS diagnostics are retained and stream duplicates collapse to one", () => {
+    const line = "error TS6046: Argument for '--module' option must be: none, commonjs, amd, system, umd, es6, es2015, es2020, es2022, esnext, node16, node18, node20, nodenext, preserve.";
+    const result = bunProjectParse("/project", "/project", `${line}\n`, `${line}\n`, 1);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.disposition).toBe("configuration-rejected");
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics).toMatchObject([
+      { code: 6046, severity: "error", location: null, message: expect.stringContaining("Argument for '--module'") },
+    ]);
+    expect(result.fullText).toContain("error TS6046: Argument for '--module'");
+  });
+
+  test("outside diagnostics make the Bun result uncovered while keeping parsed diagnostics", () => {
+    const outside = bunProjectParse(
+      "/project",
+      "/project",
+      "a.ts(1,7): error TS2322: inside\n/tmp/outside/lib.d.ts(1,1): error TS2314: outside\n",
+      "",
+      1,
+    );
+    expect(outside.status).toBe("skip");
+    expect(outside.diagnostics).toMatchObject([{ file: "a.ts", line: 0, col: 6, code: 2322 }]);
+    expect(outside.status === "skip" ? outside.reason : "").toContain("项目目录外");
+  });
+
+  test("unknown output makes the Bun result uncovered while keeping parsed diagnostics", () => {
+    const unknown = bunProjectParse(
+      "/project",
+      "/project",
+      "a.ts(1,7): error TS2322: inside\nconsole debug line\n",
+      "",
+      1,
+    );
+    expect(unknown.status).toBe("skip");
+    expect(unknown.diagnostics).toMatchObject([{ file: "a.ts", line: 0, col: 6, code: 2322 }]);
+    expect(unknown.status === "skip" ? unknown.reason : "").toContain("无法分类");
+  });
+
+  test("partial project output with an unclassified line does not become complete evidence", () => {
+    const result = bunPartialProjectParse(
+      "/project",
+      "/project",
+      "a.ts(1,7): error TS2322: inside\n",
+      "console debug line\n",
+    );
+    expect(result).toMatchObject({ status: "skip", diagnostics: [{ file: "a.ts", line: 0, col: 6, code: 2322 }] });
+    expect(result.status === "skip" ? result.reason : "").toContain("无法分类");
+  });
+
+  test("a positioned configuration diagnostic is not duplicated by the config fallback", () => {
+    const config = "tsconfig.json(1,1): error TS5108: Option 'target=ES5' has been removed.";
+    const result = bunProjectParse("/project", "/project", `${config}\n`, `${config}\n`, 1);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.disposition).toBe("configuration-rejected");
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toMatchObject({ file: "tsconfig.json", line: 0, col: 0, code: 5108 });
+    expect(result.fullText?.split("\n")).toHaveLength(1);
+  });
+});
+
+describe("Bun project CLI end-to-end evidence", () => {
+  test("native CLI option rejection is a candidate result without fabricating a TS diagnostic", async () => {
+    const bin = projectFakeBin(["echo 'error: --target must be one of es2025, esnext' >&2", "exit 1"]);
+    try {
+      const { runProjectCase } = await import("../src/project-runner.ts");
+      const adapter = new BunCheckAdapter({ bin });
+      const input = { files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+        invocation: { kind: "cli" as const, args: ["--target", "es2026", "a.ts"] } };
+      const check = adapter.checkProject.bind(adapter);
+      const baseline = { diagnostics: [], fullText: "" };
+      const row = await runProjectCase("target", { status: "ok", input }, { status: "ok", outcome: baseline }, check);
+      expect(row).toMatchObject({
+        coverage: { result: "configuration-rejected", executed: true },
+        actual: [], actualOutput: null, actualExitCode: 1, comparison: null,
+        configurationRejection: { kind: "cli-option-error", message: expect.stringContaining("--target must be one of") },
+        actualRawOutput: { stderr: expect.stringContaining("--target must be one of") },
+      });
+      const expectedRejection = await runProjectCase("expected-rejection", { status: "ok", input }, { status: "ok", outcome: {
+        diagnostics: [{ code: 6046, location: null, severity: "error" }], disposition: "configuration-rejected",
+      } }, check);
+      expect(expectedRejection.coverage).toMatchObject({ result: "uncovered", stage: "diagnostics", executed: true });
+    } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
+  });
+
+  test("positionless config diagnostics and stream-deduplicated config lines survive project execution", async () => {
+    const bin = projectFakeBin([
+      "echo \"error TS6046: Argument for '--module' option must be: commonjs.\"",
+      "echo \"error TS6046: Argument for '--module' option must be: commonjs.\" >&2",
+      "exit 1",
+    ]);
+    try {
+      const { runProjectCase } = await import("../src/project-runner.ts");
+      const outcome = await new BunCheckAdapter({ bin }).checkProject("bun-positionless", {
+        files: [{ path: "tsconfig.json", text: "{}" }, { path: "a.ts", text: "export {};" }],
+        cwd: ".",
+        invocation: { kind: "project", configPath: "tsconfig.json" },
+      });
+      expect(outcome).toMatchObject({ status: "ok", disposition: "configuration-rejected" });
+      expect(outcome.diagnostics).toMatchObject([{ code: 6046, severity: "error", location: null }]);
+      expect(outcome.diagnostics).toHaveLength(1);
+      expect(outcome.fullText).toContain("error TS6046");
+      const row = await runProjectCase("bun-positionless", {
+        status: "ok", input: { files: [{ path: "tsconfig.json", text: "{}" }, { path: "a.ts", text: "export {};" }], cwd: ".", invocation: { kind: "project", configPath: "tsconfig.json" } },
+      }, { status: "ok", outcome: { diagnostics: outcome.diagnostics, fullText: outcome.fullText } }, async () => outcome);
+      expect(row.coverage.result).toBe("compared");
+    } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
+  });
+
+  test("outside or unknown output becomes an executed uncovered row instead of a complete comparison", async () => {
+    const bin = projectFakeBin([
+      "echo 'a.ts(1,7): error TS2322: bad'",
+      "echo 'console debug line' >&2",
+      "exit 1",
+    ]);
+    try {
+      const { runProjectCase } = await import("../src/project-runner.ts");
+      const outcome = await new BunCheckAdapter({ bin }).checkProject("bun-gap", {
+        files: [{ path: "tsconfig.json", text: "{}" }, { path: "a.ts", text: "export {};" }],
+        cwd: ".",
+        invocation: { kind: "project", configPath: "tsconfig.json" },
+      });
+      expect(outcome).toMatchObject({ status: "skip", executed: true });
+      expect(outcome.diagnostics).toMatchObject([{ file: "a.ts", line: 0, col: 6, code: 2322 }]);
+      expect(outcome.skipReason).toContain("无法分类");
+    } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
   });
 });
 

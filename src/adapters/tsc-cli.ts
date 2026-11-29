@@ -10,15 +10,18 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { materializeCase } from "../case.ts";
 import { processFailure } from "./process-failure.ts";
 import { parseExtendedDiagnostics } from "../perf.ts";
 import type { Adapter, CaseInput, CaseOutcome, Diagnostic } from "../types.ts";
+import type { ProjectInput } from "../project-input.ts";
 import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
+import { parseProjectPrettyDiagnostics } from "./pretty-diagnostics.ts";
+import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 export interface ParsedTscOutput {
-  diagnostics: Diagnostic[];
+  diagnostics: ReturnType<typeof parsePlainDiagnostics>["diagnostics"];
   /**
    * 完整诊断摘要流（与官方 `.errors.txt` 摘要区同口径）：每条诊断的首行 + 其
    * 缩进续行，按实现输出顺序拼接；临时目录之外的文件（lib 等）整体剔除，连带
@@ -31,6 +34,8 @@ export interface ParsedTscOutput {
   outsideHeaders: number;
   /** 没有文件位置的 TS 诊断。 */
   unpositioned: { severity: "error" | "warning"; code: number; message?: string; text: string }[];
+  /** 未能归类的非空输出行。 */
+  unknownLines: string[];
   /** 是否含 TS1xxx / TS17006 / TS17007。 */
   syntaxError: boolean;
 }
@@ -50,6 +55,7 @@ export function parseTscOutputDetailed(tmp: string, text: string): ParsedTscOutp
     headerLines: parsed.headerLines,
     outsideHeaders: parsed.outsideHeaders,
     unpositioned: parsed.unpositioned,
+    unknownLines: parsed.unknownLines,
     syntaxError: parsed.syntaxError,
   };
 }
@@ -57,6 +63,77 @@ export function parseTscOutputDetailed(tmp: string, text: string): ParsedTscOutp
 /** 解析 tsc `--pretty false` 输出；临时目录之外的文件（lib 等）不计。 */
 export function parseTscOutput(tmp: string, text: string): Diagnostic[] {
   return parseTscOutputDetailed(tmp, text).diagnostics;
+}
+
+type PrettyCandidate =
+  | { status: "ok"; diagnostics: Diagnostic[]; rendered: string }
+  | { status: "unsupported"; reason: string };
+
+/** Map pretty-output paths back to the project root. */
+function prettyCandidate(root: string, cwd: string, text: string): PrettyCandidate {
+  return parseProjectPrettyDiagnostics(root, cwd, text);
+}
+
+export function tscProjectParse(root: string, cwd: string, stdout: string, stderr: string, exitCode: number): ProjectCliParse {
+  const text = `${stdout}${stderr}`;
+  if (exitCode < 0 || exitCode > 2) {
+    return { status: "crash", diagnostics: [], reason: `实现异常退出（status=${exitCode}）`, message: text.slice(0, 200) };
+  }
+  if (looksLikePrettyDiagnostics(text)) {
+    const pretty = prettyCandidate(root, cwd, text);
+    if (pretty.status !== "ok") {
+      return { status: "skip", diagnostics: [], reason: `实现输出为 pretty 诊断但无法严格解析：${pretty.reason}`, message: text.slice(0, 500) };
+    }
+    if (pretty.diagnostics.some(isConfigurationRejection)) {
+      return { status: "ok", diagnostics: pretty.diagnostics, disposition: "configuration-rejected", fullText: pretty.rendered };
+    }
+    return { status: "ok", diagnostics: pretty.diagnostics, fullText: pretty.rendered, checkMs: parseExtendedDiagnostics(text)?.checkMs };
+  }
+  const parsedRoot = parsePlainDiagnostics(root, cwd, text, { preserveProject: true });
+  // Positionless TS diagnostics are valid comparison evidence. Keep the
+  // original ordered mix of positioned and positionless diagnostics.
+  const diagnostics = parsedRoot.projectDiagnostics ?? parsedRoot.diagnostics;
+
+  // Do not return ok while silently discarding output we could not classify.
+  // These are collection gaps, so the executor records skip + executed:true;
+  // they are never candidate crashes. The diagnostics we did parse stay attached.
+  const unsupported = unsupportedCliDiagnostics(exitCode, parsedRoot, text);
+  const gaps: string[] = [];
+  if (parsedRoot.outsideHeaders > 0) gaps.push("含项目目录外的诊断（已保留项目内诊断）");
+  if (unsupported !== null) gaps.push(unsupported);
+  if (parsedRoot.unknownLines.length > 0) gaps.push(`含 ${parsedRoot.unknownLines.length} 行无法分类的输出`);
+  if (gaps.length > 0) {
+    return { status: "skip", diagnostics, reason: `实现输出未完整解析：${gaps.join("；")}`, message: text.slice(0, 500) };
+  }
+
+  // A trusted configuration rejection is evidence whether the compiler
+  // attached a config-file position (TS5023) or no position at all (TS6046).
+  if (diagnostics.some(isConfigurationRejection)) {
+    return { status: "ok", diagnostics, disposition: "configuration-rejected", fullText: parsedRoot.rendered };
+  }
+  if (diagnostics.length === 0 && exitCode !== 0) {
+    return { status: "skip", diagnostics: [], reason: `实现退出状态 ${exitCode} 且没有可比较诊断`, message: text.slice(0, 500) };
+  }
+  return { status: "ok", diagnostics, fullText: parsedRoot.rendered, checkMs: parseExtendedDiagnostics(text)?.checkMs };
+}
+
+/**
+ * Conservative timeout-path parser: only complete diagnostic header blocks are
+ * kept; a nonempty unparsed remainder invalidates the partial result.
+ */
+export function tscPartialProjectParse(root: string, cwd: string, stdout: string, stderr: string): ProjectCliParse {
+  const text = `${stdout}${stderr}`;
+  const parsed = parsePlainDiagnostics(root, cwd, text, { preserveProject: true });
+  const completeText = completeLineText(text);
+  const complete = parsePlainDiagnostics(root, cwd, completeText, { preserveProject: true });
+  if (complete.headerLines + complete.unpositioned.length === 0 || parsed.outsideHeaders > 0) {
+    return { status: "skip", diagnostics: [], reason: "超时输出没有完整的诊断摘要" };
+  }
+  return {
+    status: "ok",
+    diagnostics: complete.projectDiagnostics ?? complete.diagnostics,
+    fullText: complete.rendered,
+  };
 }
 
 export interface TscCliAdapterOptions {
@@ -79,6 +156,7 @@ export class TscCliAdapter implements Adapter {
   readonly supportsOptions = true;
   private readonly bin: string;
   private readonly extraArgs: string[];
+  private readonly projectProcessArgs: string[];
   private readonly timeoutMs: number;
 
   constructor(options: TscCliAdapterOptions) {
@@ -88,8 +166,25 @@ export class TscCliAdapter implements Adapter {
     // 因此这里自带解析输出所必需的两个参数：不 emit、pretty false。
     // --extendedDiagnostics 让参考实现自报 Parse/Bind/Check 相位；诊断解析会忽略
     // 这些统计行，性能附录则用它拿 Check 时间（缺失时退 wall 口径）。
-    this.extraArgs = ["--noEmit", "--pretty", "false", "--extendedDiagnostics", ...(options.extraArgs ?? [])];
+    this.projectProcessArgs = [...(options.extraArgs ?? [])];
+    this.extraArgs = ["--noEmit", "--pretty", "false", "--extendedDiagnostics", ...this.projectProcessArgs];
     this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  /** Shared project executor path; the legacy per-case check is unchanged. */
+  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+    return runProjectCli(id, input, {
+      invocation: (materialized, input) => ({
+        args: input.invocation.kind === "cli" ? [this.bin, ...projectInvocationArgv(materialized)]
+          : [this.bin, ...this.projectProcessArgs, ...projectInvocationArgv(materialized), "--pretty", "false"],
+        timeoutMs: this.timeoutMs,
+        lastNormalExit: 2,
+      }),
+      parse: (root, cwd, stdout, stderr, exitCode) => tscProjectParse(root, cwd, stdout, stderr, exitCode),
+      // Captured complete diagnostic blocks can still be compared; do not invent
+      // a clean result from truncated bytes.
+      parsePartial: (root, cwd, stdout, stderr) => tscPartialProjectParse(root, cwd, stdout, stderr),
+    });
   }
 
   async check(input: CaseInput): Promise<CaseOutcome> {
@@ -141,16 +236,27 @@ export class TscCliAdapter implements Adapter {
       const rawOutput = { stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
       const exitCode = r.status;
 
-      // pretty 诊断带有源码标注/ANSI，当前不能可靠恢复 UTF-16 位置、续行和顺序；
-      // 明确报告 unsupported，绝不把非空的 pretty 输出当成零诊断。
-      if (parsed.headerLines === 0 && parsed.diagnostics.length === 0 && looksLikePrettyDiagnostics(text)) {
+      if (looksLikePrettyDiagnostics(text)) {
+        const pretty = prettyCandidate(tmp, tmp, text);
+        if (pretty.status !== "ok") {
+          return {
+            id: input.id,
+            status: "skip",
+            diagnostics: [],
+            skipReason: `实现输出为 pretty 诊断但无法严格解析：${pretty.reason}`,
+            message: text.slice(0, 500),
+            exitCode,
+            rawOutput,
+          };
+        }
         return {
           id: input.id,
-          status: "skip",
-          diagnostics: [],
-          skipReason: "实现输出为 pretty 诊断（暂不支持可靠解析）",
-          message: text.slice(0, 500),
+          status: "ok",
+          diagnostics: pretty.diagnostics,
+          fullText: pretty.rendered,
           exitCode,
+          checkMs: parseExtendedDiagnostics(text)?.checkMs,
+          ...(pretty.diagnostics.some(isConfigurationRejection) ? { disposition: "configuration-rejected" as const } : {}),
           rawOutput,
         };
       }

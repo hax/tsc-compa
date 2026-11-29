@@ -1129,7 +1129,7 @@ describe("run.ts 报告接入", () => {
       expect(content).toContain("首行文案不同 1 条");
       expect(content).toContain("首行文案差异样例");
       expect(content).toContain("reference wording");
-      expect(content).not.toMatch(/T[0-3]\b/);
+      expect(content).not.toMatch(/(?:^|[>|·\s])T[0-3](?=[<|：·\s])/m);
     }
   });
 

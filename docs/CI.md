@@ -5,6 +5,42 @@
 [接入自有检查器](NATIVE-CHECKERS.md)；该入口不参与公开报告部署。
 设计与术语见 [DESIGN.md](DESIGN.md)，参数和比较规则见 [REFERENCE.md](REFERENCE.md)。
 
+## 项目级评测
+
+项目级评测把文件树、工作目录和原调用交给检查器。普通项目保留原始 `tsconfig.json`；
+真实命令行用例走 CLI。报告首屏分列已还原、已执行和已比较的实例，逐案标明候选失败和测试器未覆盖。
+
+在 Bun 1.4.5 下复现固定 TypeScript 的项目校准：
+
+```bash
+bun scripts/project-compatibility.ts test/fixtures/project-compatibility/calibration.json \
+  tsc-cli:node_modules/typescript-7-1/bin/tsc .cache/project-calibration
+```
+
+项目工件有 `metrics.json`、`details.json`、`report.md` 和 `report.html`。
+用 TS7 async API 时，把适配器换成 `ts7-api`；它不执行真实命令行覆盖的校准案。
+这些小型探针独立于官方用例清单，不计作官方测试覆盖。
+
+`official-project-coverage` 在 GitHub Actions 先通过固定官方运行器生成清单，再分片执行并逐案核对。
+普通 PR 只跑校准；同仓库 PR 加 `official-project-ci` 标签可跑全部计划分片。该工作流将清单、逐案结果和汇总
+保存为 Actions 工件。`compiler` 和 `conformance` 的参考结果来自官方 Program，不用 CLI 输出代替。
+即使这两类的分片和 ID 全部齐全，也不能据此认定已覆盖所有官方测试。
+
+[`official-cli-inventory.ts`](../scripts/official-cli-inventory.ts) 是独立的真实命令行清单工具：
+它在同一固定版本的官方运行器中记录 check、build、watch 调用，不从文件名推断调用。清单中的
+`one-shot-check-candidate` 仅表示调用可继续尝试还原，**不表示已执行或已比较**。`real-cli` 任务独立保存一份清单和报告；
+对能核实输入和诊断结果的单次调用，按原参数运行。同一结果文件对应多个调用时，按官方子测试名分别记账；
+build 和 watch 等无法还原的调用逐条保留原因。
+
+`js-inventory` 用锁定的 TS 5.9.3、6.0.3 源码构建并加载各自的官方 JS 运行器，记录它实际注册的
+`compiler` / `conformance` 实例，再运行这些实例的官方诊断基线检查，分别上传
+`official-js-inventory-5.9.3` 和 `official-js-inventory-6.0.3`。这里核验的是**参考结果**，
+不执行外部候选；没有 `.errors.txt` 时，只有官方实际执行确认零诊断才计作零诊断。
+
+评测检出必须包含 `tsc/testdata/tests/lib`。固定官方运行器在直接入口文件内容出现 `/.lib/` 时，
+会把该目录整体挂到虚拟根 `/.lib`。Program 路径保留这个绝对虚拟根，不改写源码。固定库缺失时，
+需要该挂载的实例记为未覆盖，不把测试器缺文件导致的 TS6053 当成候选缺文件。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 `smoke.yml` 在每次 push / PR 上跑「单元测试 + 门禁式冒烟」（每次提交都要有兼容性结论）。

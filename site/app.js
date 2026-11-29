@@ -90,7 +90,11 @@ function renderLatest(report) {
     entry.append(value);
     provenance.append(element('dt', label), entry);
   }
-  latest.replaceChildren(reportLink, provenance);
+  if (report.suite.id === 'full') {
+    const notice = element('p');
+    notice.append(element('strong', '覆盖不完整'), '：官方实例总数尚未核实。');
+    latest.replaceChildren(notice, reportLink, provenance);
+  } else latest.replaceChildren(reportLink, provenance);
 }
 
 function renderResults(row) {

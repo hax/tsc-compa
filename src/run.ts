@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { formatDiagnosticLocation } from "./diagnostic.ts";
 import { createAdapter } from "./adapters/index.ts";
 import { compareCase, formatSummary, skipRecord, summarize, type CaseRecord, type Metrics, type RunMeta } from "./compare.ts";
 import { evaluateGate, formatGate, isBlockingRegression, type GateProfile, type GateRatchetInput, type GateThresholds } from "./gate.ts";
@@ -880,8 +881,8 @@ async function main(): Promise<void> {
     expectedArgs: r.expectedArgs,
     actualArgs: r.actualArgs,
     hits: r.hits,
-    fp: r.fp.map((d) => `${d.file}:${d.line + 1}:${d.col + 1} TS${d.code}`),
-    missed: r.missed.map((d) => `${d.file}:${d.line + 1}:${d.col + 1} TS${d.code}`),
+    fp: r.fp.map((d) => [formatDiagnosticLocation(d), `TS${d.code}`].filter(Boolean).join(" ")),
+    missed: r.missed.map((d) => [formatDiagnosticLocation(d), `TS${d.code}`].filter(Boolean).join(" ")),
     misanchor: r.misanchor,
   }));
   mkdirSync(args.out, { recursive: true });
