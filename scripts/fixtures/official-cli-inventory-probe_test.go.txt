@@ -57,7 +57,11 @@ type cliCaptureCase struct {
 	Test        string           `json:"test"`
 	ID          string           `json:"id"`
 	BaselineID  string           `json:"baselineId"`
+	// Build marks a capture from the build orchestrator path.
+	Build       bool             `json:"build,omitempty"`
 	Files       []cliCaptureFile `json:"files"`
+	// PostFiles is the VFS after the build; its diff against Files is the real effect.
+	PostFiles   []cliCaptureFile `json:"postFiles,omitempty"`
 	Cwd         string           `json:"cwd"`
 	Args        []string         `json:"args"`
 	Output      string           `json:"output"`
@@ -125,10 +129,18 @@ func recordCliInventory(t *testing.T, test *tscInput, scenario string) {
 		reason = "watch lifecycle is not a one-shot CLI invocation"
 	case build:
 		category = "build"
-		reason = "build/project runner call is enumerated from its original argv/cwd but not restored by this prototype"
+		if !buildCaptureCapable(test) {
+			reason = "build case has edits or runner host controls; not replayable as one invocation"
+		}
 	}
 	restoration := "one-shot-check-candidate"
-	if category != "check" {
+	if category == "build" {
+		if buildCaptureCapable(test) {
+			restoration = "one-shot-build-candidate"
+		} else {
+			restoration = "not-supported"
+		}
+	} else if category != "check" {
 		restoration = "not-supported"
 	} else if len(test.edits) > 0 {
 		restoration = "not-supported"
@@ -171,10 +183,47 @@ func captureCapable(test *tscInput) bool {
 		len(test.env) == 0 && test.outputIsTTY == nil && !test.ignoreCase && test.windowsStyleRoot == ""
 }
 
+// buildCaptureCapable is the same contract for the build orchestrator: one
+// invocation, no edits, no host controls. Watch stays out of this slice.
+func buildCaptureCapable(test *tscInput) bool {
+	return len(test.edits) == 0 && containsCliArg(test.commandLineArgs, "-b", "--b", "-build", "--build") &&
+		!containsCliArg(test.commandLineArgs, "-w", "--w", "-watch", "--watch") &&
+		len(test.env) == 0 && test.outputIsTTY == nil && !test.ignoreCase && test.windowsStyleRoot == ""
+}
+
 func captureCase(test *tscInput, sys *TestSys, invocationID string) *cliCaptureCase {
-	if !captureCapable(test) {
+	if !captureCapable(test) && !buildCaptureCapable(test) {
 		return nil
 	}
+	files := captureFiles(sys)
+	args := []string(nil)
+	if test.commandLineArgs != nil {
+		args = slices.Clone(test.commandLineArgs)
+	}
+	return &cliCaptureCase{
+		Test: "captured-official-cli", ID: invocationID, BaselineID: cliBaselineID(test), Build: buildCaptureCapable(test),
+		Files: files, Cwd: sys.GetCurrentDirectory().AsString(), Args: args,
+	}
+}
+
+func recordCliInput(t *testing.T, test *tscInput, sys *TestSys) {
+	cliSysInvocation.Store(sys, t.Name())
+	base := captureCase(test, sys, t.Name())
+	if base == nil {
+		return
+	}
+	cliInventoryMu.Lock()
+	if _, exists := cliCaptureSeen[base.ID]; exists {
+		cliInventoryMu.Unlock()
+		panic("capture: duplicate invocation ID " + base.ID)
+	}
+	cliCaptureSeen[base.ID] = *base
+	cliInventoryMu.Unlock()
+}
+
+// captureFiles lists the current non-default-lib VFS. Used for both the
+// pre-execution tree and the post-build tree.
+func captureFiles(sys *TestSys) []cliCaptureFile {
 	files := make([]cliCaptureFile, 0)
 	libFiles := map[string]struct{}{}
 	if sys.fs.defaultLibs != nil {
@@ -198,29 +247,7 @@ func captureCase(test *tscInput, sys *TestSys, invocationID string) *cliCaptureC
 			files = append(files, cliCaptureFile{Path: path, Content: &content})
 		}
 	}
-	args := []string(nil)
-	if test.commandLineArgs != nil {
-		args = slices.Clone(test.commandLineArgs)
-	}
-	return &cliCaptureCase{
-		Test: "captured-official-cli", ID: invocationID, BaselineID: cliBaselineID(test),
-		Files: files, Cwd: sys.GetCurrentDirectory().AsString(), Args: args,
-	}
-}
-
-func recordCliInput(t *testing.T, test *tscInput, sys *TestSys) {
-	cliSysInvocation.Store(sys, t.Name())
-	base := captureCase(test, sys, t.Name())
-	if base == nil {
-		return
-	}
-	cliInventoryMu.Lock()
-	if _, exists := cliCaptureSeen[base.ID]; exists {
-		cliInventoryMu.Unlock()
-		panic("capture: duplicate invocation ID " + base.ID)
-	}
-	cliCaptureSeen[base.ID] = *base
-	cliInventoryMu.Unlock()
+	return files
 }
 
 func fileReceipt(file *ast.SourceFile) cliProgramFile {
@@ -273,7 +300,7 @@ func (s *TestSys) OnIncrementalProgram(program *compiler.Program) {
 }
 
 func recordCliOutput(t *testing.T, test *tscInput, sys *TestSys, result tsc.CommandLineResult) {
-	if !captureCapable(test) {
+	if !captureCapable(test) && !buildCaptureCapable(test) {
 		return
 	}
 	id := t.Name()
@@ -285,6 +312,9 @@ func recordCliOutput(t *testing.T, test *tscInput, sys *TestSys, result tsc.Comm
 	}
 	captured.Output = sys.getOutput(false)
 	captured.Status = int(result.Status)
+	if captured.Build {
+		captured.PostFiles = captureFiles(sys)
+	}
 	if captured.Status == 0 && captured.Output == "" {
 		zero := 0
 		captured.Diagnostics = &zero

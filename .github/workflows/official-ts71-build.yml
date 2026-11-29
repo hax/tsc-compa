@@ -1,0 +1,94 @@
+# Replay the fixed TS 7.1 official one-shot `tsc -b` invocations on their exact
+# pre-execution file tree and argv. Build is kept separate from watch, and its
+# diagnostics / emit / orchestrator-text axes are reported independently.
+name: official-ts71-build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/official-ts71-build.yml'
+      - 'scripts/official-build-*.ts'
+      - 'scripts/official-cli-*.ts'
+      - 'scripts/fixtures/official-cli-*'
+      - 'src/project-*.ts'
+      - 'src/adapters/**'
+      - 'bun.lock'
+      - 'package.json'
+
+permissions:
+  contents: read
+
+jobs:
+  build-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out pinned TypeScript CLI runner
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/TypeScript
+          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          path: reference/corpus
+          sparse-checkout: tsc
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Build fixture default-lib delivery
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-fixture-libs.ts --corpus reference/corpus --out official-build/fixture-libs
+      - name: Enumerate one-shot build invocations and replay them
+        run: |
+          set -euo pipefail
+          bun scripts/official-cli-inventory.ts generate reference/corpus official-build/inventory.json
+          bun scripts/official-build-suite.ts official-build/inventory.json \
+            official-build/fixture-libs/tsc official-build/replay.json
+      - name: Reconcile every enumerated build and never claim unverified coverage
+        if: always()
+        run: |
+          set -euo pipefail
+          jq -e '
+            .total == (.cases | length) and
+            .compared + .diagnosticsOnly + .uncovered == .total and
+            all(.cases[]; .id != "" and
+              (if .status == "uncovered" then (.reason | type == "string" and length > 0) else true end))
+          ' official-build/replay.json
+      - name: Summarize the build axes separately
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo '## Official TS7 build replay — three independent axes'
+            echo
+            if [[ -s official-build/replay.json ]]; then
+              jq -r '"enumerated \(.total); diagnostics+emit compared \(.compared); diagnostics only \(.diagnosticsOnly); uncovered \(.uncovered)."' official-build/replay.json
+              jq -r '"diagnostics equal \(.diagnosticsEqual); emit exact \(.emitExact); raw text equal \(.textEqual)."' official-build/replay.json
+              echo
+              echo 'Orchestrator status lines and `--traceResolution`/`--explainFiles` prose are not compared;'
+              echo '`*.tsbuildinfo` and runner-written `.readable.baseline.txt` are listed as not comparable.'
+            else
+              echo 'No build replay report was produced.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Require at least one fully compared build
+        run: |
+          jq -e '.compared > 0 and .diagnosticsEqual > 0 and .emitExact > 0' official-build/replay.json
+      - name: Upload build inventory, tape and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-build-ts71
+          path: official-build/
+          if-no-files-found: warn
+          retention-days: 30

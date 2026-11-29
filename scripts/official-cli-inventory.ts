@@ -24,7 +24,7 @@ export const DEFAULT_OUTPUT = ".cache/official-cli-inventory.json";
 
 export const CLI_INVENTORY_KINDS = ["check", "build", "watch"] as const;
 export type CliInventoryKind = typeof CLI_INVENTORY_KINDS[number];
-export const CLI_RESTORATIONS = ["one-shot-check-candidate", "not-supported"] as const;
+export const CLI_RESTORATIONS = ["one-shot-check-candidate", "one-shot-build-candidate", "not-supported"] as const;
 export type CliRestoration = typeof CLI_RESTORATIONS[number];
 
 export interface CliInventoryRecord {
@@ -65,7 +65,11 @@ export interface CliCaptureCase {
   test: string;
   id: string;
   baselineId: string;
+  /** True only for a one-shot build-orchestrator invocation. */
+  build?: boolean;
   files: readonly CliCaptureFile[];
+  /** Present for a build capture: the VFS after the build completed. */
+  postFiles?: readonly CliCaptureFile[];
   /** Effective runner cwd; the leading slash is rebased to project root. */
   cwd: string;
   /** Original argv as supplied by the runner. */
@@ -135,6 +139,9 @@ function recordOf(value: unknown, index: number): CliInventoryRecord {
   const outputIsTTY = boolean(item.outputIsTTY, `records[${index}].outputIsTTY`);
   const ignoreCase = boolean(item.ignoreCase, `records[${index}].ignoreCase`);
   const windowsStyleRoot = string(item.windowsStyleRoot, `records[${index}].windowsStyleRoot`);
+  if (restoration === "one-shot-build-candidate") {
+    if (kind !== "build") fail(`records[${index}] claims build restoration for ${kind}`);
+  }
   if (restoration === "one-shot-check-candidate") {
     if (kind !== "check") fail(`records[${index}] claims restoration for ${kind}`);
     if (edits !== 0 || envKeys.length !== 0 || outputIsTTY || ignoreCase || windowsStyleRoot !== "") {
@@ -221,8 +228,15 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
     if (captureIds.has(capture.id)) fail(`duplicate captured ID ${capture.id}`);
     captureIds.add(capture.id);
     const record = records.find(({ id }) => id === capture.id);
-    if (record === undefined || record.restoration !== "one-shot-check-candidate") {
-      return fail(`captured ID ${capture.id} is not a one-shot check candidate`);
+    if (record === undefined ||
+        (record.restoration !== "one-shot-check-candidate" && record.restoration !== "one-shot-build-candidate")) {
+      return fail(`captured ID ${capture.id} is not a one-shot candidate`);
+    }
+    if (capture.build === true && record.restoration !== "one-shot-build-candidate") {
+      fail(`captured ID ${capture.id} is a build capture but the record is not a build candidate`);
+    }
+    if (capture.build !== true && record.restoration !== "one-shot-check-candidate") {
+      fail(`captured ID ${capture.id} is a check capture but the record is not a check candidate`);
     }
     // A capture must belong to exactly the record with the same invocation ID.
     // Do not permit splicing another case's baseline relation or argv into it.
@@ -290,10 +304,21 @@ function captureOf(value: unknown, index: number): CliCaptureCase {
   const status = count(item.status, `captured[${index}].status`);
   const diagnostics = item.diagnostics === undefined ? undefined : count(item.diagnostics, `captured[${index}].diagnostics`);
   if (diagnostics !== undefined && (status !== 0 || output !== "" || diagnostics !== 0)) fail(`captured[${index}] zero-diagnostic evidence requires status 0, empty output, and count 0`);
+  const build = item.build === undefined ? false : boolean(item.build, `captured[${index}].build`);
+  let postFiles: CliCaptureFile[] | undefined;
+  if (item.postFiles !== undefined) {
+    if (!build) fail(`captured[${index}].postFiles requires build=true`);
+    if (!Array.isArray(item.postFiles)) fail(`captured[${index}].postFiles must be an array`);
+    postFiles = (item.postFiles as unknown[]).map(captureFileOf);
+    const postPaths = new Set(postFiles.map(({ path }) => path));
+    if (postPaths.size !== postFiles.length) fail(`captured[${index}].postFiles has duplicate file paths`);
+  }
   return {
     test: string(item.test, `captured[${index}].test`),
     id: string(item.id, `captured[${index}].id`),
     baselineId: string(item.baselineId, `captured[${index}].baselineId`),
+    ...(build ? { build: true } : {}),
+    ...(postFiles === undefined ? {} : { postFiles: postFiles.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0) }),
     files: files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
     cwd,
     args,
@@ -376,7 +401,7 @@ export interface CliInventorySummary {
 
 export function summarizeCliInventory(evidence: CliInventoryEvidence): CliInventorySummary {
   const byKind: Record<CliInventoryKind, number> = { check: 0, build: 0, watch: 0 };
-  const byRestoration: Record<CliRestoration, number> = { "one-shot-check-candidate": 0, "not-supported": 0 };
+  const byRestoration: Record<CliRestoration, number> = { "one-shot-check-candidate": 0, "one-shot-build-candidate": 0, "not-supported": 0 };
   const byUnrestoredReason: Record<string, number> = {};
   const notable: CliInventorySummary["notable"] = [];
   for (const record of evidence.records) {
@@ -396,7 +421,7 @@ export function summarizeCliInventory(evidence: CliInventoryEvidence): CliInvent
     baselineIds: baselineCounts.size,
     sharedBaselineIds,
     sharedInvocationDelta: evidence.records.length - baselineCounts.size,
-    restorable: byRestoration["one-shot-check-candidate"],
+    restorable: byRestoration["one-shot-check-candidate"] + byRestoration["one-shot-build-candidate"],
     captured: evidence.captured.length,
     programs: (evidence.programs ?? []).length,
     programsWithDefaultLibs: (evidence.programs ?? []).filter((program) => program.defaultLibs.length > 0).length,
