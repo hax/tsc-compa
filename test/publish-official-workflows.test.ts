@@ -1,0 +1,61 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "..");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+test("Pages deployment is default-branch-only and stages durable official coverage", () => {
+  const workflow = read(".github/workflows/publish-public-reports.yml");
+  expect(workflow).toContain("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)");
+  expect(workflow).toContain("refs/heads/public-report-data");
+  expect(workflow).toContain("stage-public-reports.ts data _site/reports");
+  expect(workflow).toContain("_site/official-coverage/index.html");
+  expect(workflow).toContain("_site/official-coverage/index.json");
+  expect(workflow).not.toContain("pull_request_target");
+  expect(workflow).not.toContain("actions/artifacts");
+  expect(workflow).not.toContain("gh run download");
+});
+
+test("the official coverage publisher is default-branch-only and does not hold the Pages lock", () => {
+  const workflow = read(".github/workflows/publish-official-coverage.yml");
+  expect(workflow).toContain("workflows: [\"Collect official coverage evidence\"]");
+  expect(workflow).toContain("github.event.workflow_run.event == 'workflow_dispatch'");
+  expect(workflow).toContain(".path == \".github/workflows/official-coverage-evidence.yml\"");
+  expect(workflow).toContain("head_branch == $branch");
+  expect(workflow).toContain("conclusion == \"success\"");
+  expect(workflow).toContain("uses: ./.github/workflows/publish-public-reports.yml");
+  // A workflow-level concurrency group would deadlock the reusable child.
+  expect(workflow).not.toMatch(/^concurrency:/m);
+  const calls = workflow.match(/uses: \.\/\.github\/workflows\/publish-public-reports\.yml/g) ?? [];
+  expect(calls).toHaveLength(1);
+  expect(workflow).not.toContain("pull_request_target");
+});
+
+test("publisher downloads fixed producer artifacts by ID, never a PR artifact URL", () => {
+  const workflow = read(".github/workflows/publish-official-coverage.yml");
+  expect(workflow).toContain('gh run download "$RUN_ID" -n "official-js-inventory-$version"');
+  expect(workflow).toContain('gh run download "$RUN_ID" -n official-project-summary');
+  expect(workflow).toContain('gh run download "$RUN_ID" -n official-real-cli-ts71');
+  expect(workflow).toContain("bun scripts/publish-official-coverage.ts");
+  expect(workflow).toContain("bun scripts/stage-public-reports-official.ts validation validation/site");
+  expect(workflow).toContain("refs/heads/public-report-data");
+  expect(workflow).not.toContain("github.com/hax/tsc-compa/actions/runs");
+});
+
+
+test("the trusted producer is read-only and calls exactly the three independently runnable fixed suites", () => {
+  const workflow = read(".github/workflows/official-coverage-evidence.yml");
+  expect(workflow).toContain("name: Collect official coverage evidence");
+  expect(workflow).not.toContain("pull_request");
+  expect(workflow).not.toContain("secrets:");
+  expect(workflow).not.toContain("write");
+  const children = ["official-js-reference", "official-ts71-cli", "official-project-coverage"];
+  for (const child of children) {
+    expect(workflow).toContain(`uses: ./.github/workflows/${child}.yml`);
+    expect(read(`.github/workflows/${child}.yml`)).toMatch(/^  workflow_call:/m);
+  }
+  expect(workflow.match(/github.ref == format/g)).toHaveLength(3);
+  expect(workflow).toContain("adapter: ts7-api");
+  expect(workflow).not.toContain("inputs.adapter");
+});

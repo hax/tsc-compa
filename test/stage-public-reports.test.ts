@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { publicCatalog } from "../scripts/public-evaluation.ts";
 import { stagePublicReports } from "../scripts/stage-public-reports.ts";
 
@@ -30,6 +30,24 @@ test("stages only the validated catalog and an empty index before the first eval
   const index = readFileSync(join(output, "index.json"), "utf8");
   expect(JSON.parse(index)).toEqual({ schemaVersion: 1, reports: [] });
   expect(index).not.toContain("shadowed");
+}));
+
+test("uses the Pages command layout: official coverage and candidate reports are siblings", () => withData((data, output) => {
+  const workDir = dirname(output);
+  const site = join(workDir, "_site");
+  mkdirSync(site); // The prepare job creates _site and copies static assets first.
+  const workflow = readFileSync(new URL("../.github/workflows/publish-public-reports.yml", import.meta.url), "utf8");
+  const command = workflow.match(/^\s+bun source\/scripts\/stage-public-reports\.ts (.+)$/m)?.[1];
+  expect(command).toBeDefined();
+  const run = Bun.spawnSync([
+    process.execPath, resolve(import.meta.dir, "../scripts/stage-public-reports.ts"), ...command!.split(" "),
+  ], { cwd: workDir });
+  expect(run.stderr.toString()).toBe("");
+  expect(run.exitCode).toBe(0);
+  expect(existsSync(join(site, "reports/index.json"))).toBe(true);
+  expect(existsSync(join(site, "reports/official-coverage"))).toBe(false);
+  expect(existsSync(join(site, "official-coverage/index.json"))).toBe(true);
+  expect(readFileSync(join(site, "official-coverage/index.html"), "utf8")).toContain("覆盖");
 }));
 
 test("rejects extra HTML, hidden files, nested trees and orphaned reports before staging anything", () => {

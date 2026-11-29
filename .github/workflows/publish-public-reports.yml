@@ -12,7 +12,9 @@ concurrency:
 
 jobs:
   prepare:
-    # Do not deploy site code selected from a feature branch or pull request.
+    # Site bytes are selected only from the exact default-branch commit.
+    # Report evidence comes from the public-report-data branch, never from a
+    # pull-request run or an expiring workflow artifact.
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -40,12 +42,14 @@ jobs:
             src
             config
           persist-credentials: false
-      - name: Check out published report data
+      - name: Check out published report and official coverage data
         uses: actions/checkout@v4
         with:
           ref: refs/heads/public-report-data
           path: data
-          sparse-checkout: reports
+          sparse-checkout: |
+            reports
+            official-coverage
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
@@ -59,8 +63,12 @@ jobs:
             test -f "$path" && test ! -L "$path" || exit 1
             cp "$path" _site/
           done
-          bun source/scripts/stage-public-reports.ts data _site/reports
+          # Official coverage is validated independently. Absence is a valid
+          # empty state; a present but partial directory fails staging.
+          bun source/scripts/stage-public-reports.ts data _site/reports _site
           bun source/scripts/curated-comparison.ts _site
+          test -f _site/official-coverage/index.html || exit 1
+          test -f _site/official-coverage/index.json || exit 1
       - name: Check Pages configuration
         uses: actions/configure-pages@v5
         with:
