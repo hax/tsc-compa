@@ -98,6 +98,15 @@ test("using a workflow-relative executable keeps explicit crash and missing buil
         cases: [{ id: buildRecord.id, status: "crash", process: { signal, actualExit: exit } },
           { id: missing.id, status: "uncovered", reason: "edit replay not supported" }] });
     }
+    const header = "a.ts(1,1): error TS2322: bad assignment";
+    const continued = { ...capture, status: 1, output: `${header}\n  Retain this explanation.\n`, postFiles: capture.files };
+    writeFileSync(configPath, JSON.stringify(inventory([continued], [buildRecord, missing])));
+    writeFileSync(checker, `#!/bin/sh\nprintf '%s\\n' '${header}'\nexit 1\n`);
+    const shortened = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
+    expect(shortened.status).toBe(0);
+    expect(JSON.parse(readFileSync(output, "utf8"))).toMatchObject({ coherentScopedMatches: 0,
+      cases: [{ diagnostics: { equal: false, expectedCount: 1, actualCount: 1 } }, { status: "uncovered" }] });
+    writeFileSync(configPath, JSON.stringify(config));
     writeFileSync(checker, "#!/bin/sh\nexit 5\n");
     const rejected = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
     expect(rejected.status).toBe(0);

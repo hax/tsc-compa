@@ -148,7 +148,7 @@ export function classifyEmit(expected: Map<string, string>, actual: Map<string, 
 export interface BuildOutputParse {
   status: "ok" | "unsupported";
   reason?: string;
-  diagnostics: { file?: string; line?: number; col?: number; severity?: string; code: number; message?: string }[];
+  diagnostics: { file?: string; line?: number; col?: number; severity?: string; code: number; message?: string; continuation: readonly string[] }[];
   actorLines: number;
   /** Module-resolution trace / explainFiles prose; not a diagnostic axis. */
   traceLines?: number;
@@ -204,7 +204,8 @@ export function parseBuildOutput(root: string, cwd: string, text: string): Build
   }
   return {
     status: "ok", actorLines, traceLines, unknownLines: [],
-    diagnostics: parsed.diagnostics.map((d) => ({ file: d.file, line: d.line, col: d.col, severity: d.severity, code: d.code, message: d.message })),
+    diagnostics: parsed.diagnostics.map((d) => ({ file: d.file, line: d.line, col: d.col, severity: d.severity, code: d.code, message: d.message,
+      continuation: (d.fullText ?? "").split("\n").slice(1) })),
   };
 }
 
@@ -296,8 +297,8 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
           ? `官方输出无法解析：${officialParsed.reason ?? "unknown"}`
           : `候选输出无法解析：${actualParsed.reason ?? "unknown"}` }
       : (() => {
-          const expectedCodes = officialParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null]));
-          const actualCodes = actualParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null]));
+          const expectedCodes = officialParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null, d.continuation]));
+          const actualCodes = actualParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null, d.continuation]));
           return {
             expectedCount: expectedCodes.length, actualCount: actualCodes.length,
             expectedSha256: sha256(JSON.stringify(expectedCodes)), actualSha256: sha256(JSON.stringify(actualCodes)),
