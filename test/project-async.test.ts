@@ -484,20 +484,28 @@ describe("project session edge cases", () => {
   });
 
   test("parallel callers wait for each bounded snapshot rather than timing out in queue", async () => {
-    let active = 0, max = 0;
+    let active = 0, max = 0, calls = 0;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const fake = fakeApi();
     const original = fake.api.createSnapshot.bind(fake.api);
     fake.api.createSnapshot = async (args) => {
       active++; max = Math.max(max, active);
-      await new Promise((resolve) => setTimeout(resolve, 15));
+      if (++calls === 1) { entered.resolve(); await release.promise; }
       active--; return original(args);
     };
-    const adapter = new Ts7ApiAdapter({ apiFactory: async () => fake.api, timeoutMs: 100 });
+    const adapter = new Ts7ApiAdapter({ apiFactory: async () => fake.api, timeoutMs: 2_000 });
     try {
-      const results = await Promise.all([adapter.checkProject("a", project(files())), adapter.checkProject("b", project(files()))]);
+      const first = adapter.checkProject("a", project(files()));
+      await Promise.race([entered.promise, first.then(() => { throw new Error("First case did not enter its snapshot"); })]);
+      const second = adapter.checkProject("b", project(files()));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(calls).toBe(1);
+      release.resolve();
+      const results = await Promise.all([first, second]);
       expect(results.map((r) => r.status)).toEqual(["ok", "ok"]);
       expect(max).toBe(1);
-    } finally { await adapter.close(); }
+    } finally { release.resolve(); await adapter.close(); }
   });
 });
 
