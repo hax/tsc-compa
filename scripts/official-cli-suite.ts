@@ -3,9 +3,12 @@
 // watch, and inputs whose original invocation cannot yet be reproduced.
 import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { createAdapter } from "../src/adapters/index.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_TS_VERSION } from "../src/official-inventory.ts";
+import { capturedDiagnosticProject, capturedDiagnosticReference, verifyCapturedDiagnosticFixture,
+  type CapturedDiagnosticCase } from "../src/official-cli-diagnostics.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
@@ -31,10 +34,22 @@ function restoreCapture(capture: CliCaptureCase): ReturnType<PlannedProjectCase[
   return validation.ok ? { status: "ok", input } : { status: "uncovered", reason: validation.issues.map(({ message }) => message).join("；") };
 }
 
-export function plannedOfficialCliCases(inventory: CliInventoryEvidence): PlannedProjectCase[] {
+export function plannedOfficialCliCases(inventory: CliInventoryEvidence, diagnosticCases: readonly CapturedDiagnosticCase[] = []): PlannedProjectCase[] {
   const captures = new Map(inventory.captured.map((capture) => [capture.id, capture]));
+  const diagnostics = new Map(diagnosticCases.map((fixture) => [fixture.id, fixture]));
   return inventory.records.map((record) => {
     const capture = captures.get(record.id);
+    const diagnostic = diagnostics.get(record.id);
+    if (diagnostic !== undefined) {
+      const matches = capture !== undefined && capture.baselineId === diagnostic.baselineId && capture.cwd === diagnostic.sourceCwd &&
+        capture.status === diagnostic.expected.status && capture.output === diagnostic.expected.stdout && isDeepStrictEqual(capture.args, diagnostic.args) &&
+        isDeepStrictEqual(Object.fromEntries(capture.files.map((file) => [file.path, file.content])),
+          Object.fromEntries(diagnostic.files.map((file) => [`${diagnostic.sourceCwd}/${file.path}`, file.text])));
+      if (matches) return { id: record.id, restore: () => ({ status: "ok", input: capturedDiagnosticProject(diagnostic) }),
+        reference: () => capturedDiagnosticReference(diagnostic) };
+      return { id: record.id, restore: () => ({ status: "uncovered", reason: "当前官方采集的文件、调用或输出与已校准的 CLI 用例不一致" }),
+        reference: () => ({ status: "uncovered", reason: "当前官方结果未通过校准核对" }) };
+    }
     return { id: record.id,
       restore: () => capture === undefined
         ? { status: "uncovered", reason: record.reason ?? "官方运行器未记录可核实的调用前文件树和结果" }
@@ -52,7 +67,9 @@ async function main(args: string[]): Promise<void> {
   const raw = readFileSync(path, "utf8");
   const inventory = verifyCliInventory(JSON.parse(raw));
   if (inventory.records.length === 0) throw new Error("官方 CLI 清单为空");
-  const cases = plannedOfficialCliCases(inventory);
+  const fixture = verifyCapturedDiagnosticFixture(JSON.parse(readFileSync(
+    new URL("../test/fixtures/official-cli-diagnostics.json", import.meta.url), "utf8")));
+  const cases = plannedOfficialCliCases(inventory, fixture.cases);
   const baselineCount = new Set(inventory.records.map((record) => record.baselineId)).size;
   const adapter = await createAdapter(adapterName);
   const reference = { path: `official-tsctests:${inventory.runnerCommit}`, version: OFFICIAL_TS_VERSION, sha256: sha256(raw) };

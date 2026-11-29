@@ -34,3 +34,16 @@ test("calls sharing one baseline remain separate; absent zero evidence is not a 
   expect(await withoutConfirmation!.restore()).toMatchObject({ status: "uncovered" });
   expect(await withoutConfirmation!.reference()).toMatchObject({ status: "uncovered" });
 });
+
+test("diagnostic fixture is used only when the current capture matches its bytes, call and output", async () => {
+  const diagnostic = { id: oneShot.id, baselineId: oneShot.baselineId, test: oneShot.test, cwd: "." as const,
+    sourceCwd: cwd, args, files: [{ path: "src/main.ts", text: "export {};" }],
+    expected: { status: 2, stdout: "src/main.ts(1,1): error TS2322: Example.\n", diagnostics: [] } };
+  const evidence = { ...capture, output: diagnostic.expected.stdout, status: 2, diagnostics: undefined };
+  const inventoryFor = (changed: typeof evidence) => verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: [oneShot], captured: [changed] });
+  const [matched] = plannedOfficialCliCases(inventoryFor(evidence), [diagnostic]);
+  expect(await matched!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args } } });
+  expect(await matched!.reference()).toMatchObject({ status: "ok", outcome: { exitCode: 2, diagnostics: [{ code: 2322 }] } });
+  const [mismatch] = plannedOfficialCliCases(inventoryFor({ ...evidence, output: evidence.output.replace("Example.", "Changed.") }), [diagnostic]);
+  expect(await mismatch!.restore()).toMatchObject({ status: "uncovered" });
+});
