@@ -4,6 +4,10 @@ name: official-js-reference
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      capture-program-inputs:
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/official-js-reference.yml'
@@ -91,6 +95,30 @@ jobs:
           bun scripts/official-js-transpile.ts "$VERSION" reference/js-corpus official-js/transpile-inventory.json
           jq -e '.coverage.sources == 22 and .coverage.official == 37 and .coverage.compared == 0 and .referenceChecks.passed == 37' official-js/transpile-inventory.json
           echo 'TranspileRunner: 37 official output baseline checks passed; no candidate replay.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Record official Program inputs with an independent ID denominator
+        if: inputs.capture-program-inputs
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          bun scripts/official-js-program.ts capture "$VERSION" reference/js-corpus official-js/program-inputs.json \
+            --inventory=official-js/executed-inventory.json
+      - name: Reconcile recorded inputs and explicit gaps (no candidate execution)
+        if: always() && !cancelled() && inputs.capture-program-inputs
+        run: |
+          if [[ ! -s official-js/executed-inventory.json ]]; then
+            echo 'Coverage incomplete: the independent inventory did not finish.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          code=0
+          bun scripts/reconcile-official-js-program.ts official-js/executed-inventory.json \
+            official-js/program-inputs.json official-js/program-coverage.json || code=$?
+          {
+            echo '## Official JS Program inputs — coverage incomplete'
+            if [[ -s official-js/program-coverage.json ]]; then
+              jq -r '"Official IDs: \(.officialInstances); input captures: \(.inputCaptures); input gaps: \(.inputGaps); candidate comparisons: \(.compared)."' official-js/program-coverage.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
