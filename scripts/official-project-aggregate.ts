@@ -75,7 +75,7 @@ function isDiagnostic(value: unknown): value is Diagnostic {
 }
 
 /** Validate evidence that a compared/restored row actually carries the result it claims. */
-function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage): void {
+function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage, runnerDiagnosticCount?: number): void {
   if (coverage.restored) {
     if (row.inputEvidence === null || row.inputEvidence === undefined) throw new Error(`${row.id} has no input evidence`);
     verifyInputEvidence(row.inputEvidence);
@@ -93,6 +93,9 @@ function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage):
   if (!row.expected.every(isDiagnostic) || !row.actual.every(isDiagnostic) ||
       typeof row.expectedOutput !== "string" || typeof row.actualOutput !== "string") {
     throw new Error(`${row.id} lacks valid diagnostics or explicit diagnostic output`);
+  }
+  if (runnerDiagnosticCount !== undefined && row.expected.length !== runnerDiagnosticCount) {
+    throw new Error(`${row.id} reference diagnostic count contradicts the official runner`);
   }
   // Do not trust a shard's self-reported verdict, including a putative clean
   // result. The aggregate uses the same policy and the supplied evidence.
@@ -148,7 +151,8 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   let officialInputs: string | null | undefined;
   const verdicts = { pass: 0, fail: 0 };
   for (let index = 1; index <= shards; index++) {
-    const expected = cases.filter((_, i) => i % shards === index - 1).map(({ id }) => id);
+    const planned = cases.filter((_, i) => i % shards === index - 1);
+    const expected = planned.map(({ id }) => id);
     const dir = join(root, `official-project-${index}`);
     try {
       const details = readJson(join(dir, "details.json"));
@@ -167,7 +171,7 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
       const shardRows = details.map((row, i) => {
         if (!isObject(row) || row.id !== expected[i]) throw new Error("Missing, duplicate or reordered instance ID");
         const coverage = rowCoverage(row.coverage);
-        resultEvidenceOf(row, coverage);
+        resultEvidenceOf(row, coverage, planned[i]?.reference.runnerDiagnosticCount);
         const comparison = isObject(row.comparison) ? row.comparison.compatibility : null;
         if (coverage.result === "compared" && comparison !== "pass" && comparison !== "fail") throw new Error("Compared case lacks a compatibility verdict");
         const verdict = coverage.result === "compared" ? comparison as "pass" | "fail" : coverage.result === "uncovered" ? null : "fail";

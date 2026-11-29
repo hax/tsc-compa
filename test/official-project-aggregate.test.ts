@@ -148,6 +148,16 @@ test("aggregation rejects forged compatibility verdicts and missing clean output
   });
 });
 
+test("a shard cannot replace an official nonzero reference with a clean verdict", () => {
+  fixture((root, write) => {
+    const pinned = { ...inventory, entries: entries.map((row) => row.id === "b"
+      ? { ...row, reference: { ...row.reference, runnerDiagnosticCount: 1 } } : row) };
+    write(1, metaFor(["a", "c"]), [compared("a"), compared("c")]);
+    write(2, metaFor(["b"]), [compared("b")]);
+    expect(aggregateOfficialProjects(pinned, INVENTORY_HASH, root, 2).errors[0]).toContain("reference diagnostic count contradicts the official runner");
+  });
+});
+
 test("Program evidence may not be encoded as a CLI invocation or omit the independent pass", () => {
   fixture((root, write) => {
     const program = { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
