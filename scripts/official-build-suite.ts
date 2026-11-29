@@ -15,12 +15,13 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, readlinkSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { posix, resolve } from "node:path";
-import { looksLikePrettyDiagnostics, parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
+import { looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "../src/adapters/plain-diagnostics.ts";
 import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { materializeProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
+import { processFailure } from "../src/adapters/process-failure.ts";
 import { identifyTool } from "../src/provenance.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord } from "./official-cli-inventory.ts";
 
@@ -87,7 +88,8 @@ function treeTape(root: string): Map<string, string> {
       const rel = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
       if (entry.isDirectory()) { walk(full, rel); continue; }
       if (entry.isFile()) { result.set(rel, sha256(readFileSync(full))); continue; }
-      result.set(rel, `symlink:${statSync(full).size}`);
+      if (!entry.isSymbolicLink()) throw new Error(`Unsupported post-build input kind at ${rel}`);
+      result.set(rel, `symlink:${readlinkSync(full)}`);
     }
   };
   walk(root, "");
@@ -100,9 +102,11 @@ function postTape(capture: CliCaptureCase): Map<string, string> | undefined {
   const prefix = `${cwd}/`;
   const result = new Map<string, string>();
   for (const file of capture.postFiles) {
-    if (!file.path.startsWith(prefix)) continue;
+    if (!file.path.startsWith(prefix)) return undefined;
     const path = file.path.slice(prefix.length);
-    result.set(path, file.symlink === undefined ? sha256(file.content!) : `symlink:${file.symlink}`);
+    const target = file.symlink;
+    if (target?.startsWith("/") && !target.startsWith(prefix)) return undefined;
+    result.set(path, target === undefined ? sha256(file.content!) : `symlink:${target.startsWith("/") ? posix.relative(posix.dirname(file.path), target) : target}`);
   }
   return result;
 }
@@ -111,28 +115,30 @@ function postTape(capture: CliCaptureCase): Map<string, string> | undefined {
 // - `*.tsbuildinfo` embeds absolute paths, version strings and build ordering;
 // - `*.readable.baseline.txt` is written by the Go test filesystem itself, not
 //   by the build.
-const NON_COMPARABLE_EMIT = /\.(?:tsbuildinfo|readable\.baseline\.txt)$/;
+const BUILD_INFO = /\.tsbuildinfo$/;
+const RUNNER_ONLY = /\.readable\.baseline\.txt$/;
 
-/** Files present after the build that were not present before. */
+/** Scope: project file effects with build-info existence but not byte equality. */
 export function classifyEmit(expected: Map<string, string>, actual: Map<string, string>, pre: Map<string, string>) {
-  const added: string[] = [];
-  const changed: string[] = [];
-  const missing: string[] = [];
-  const notComparable: string[] = [];
-  for (const [path, hash] of actual) {
-    if (hash === pre.get(path)) continue;
-    if (NON_COMPARABLE_EMIT.test(path)) { notComparable.push(path); continue; }
-    if (!expected.has(path)) added.push(path);
-    else if (expected.get(path) !== hash) changed.push(path);
+  const added: string[] = [], changed: string[] = [], missing: string[] = [], notComparable: string[] = [];
+  const expectedDeletions: string[] = [], actualDeletions: string[] = [], runnerOnly: string[] = [];
+  const keys = [...new Set([...pre.keys(), ...expected.keys(), ...actual.keys()])].sort();
+  for (const path of keys) {
+    const initial = pre.get(path), wanted = expected.get(path), got = actual.get(path);
+    if (wanted === initial && got === initial) continue;
+    if (RUNNER_ONLY.test(path)) { runnerOnly.push(path); continue; }
+    if (initial !== undefined && wanted === undefined) expectedDeletions.push(path);
+    if (initial !== undefined && got === undefined) actualDeletions.push(path);
+    if (wanted === undefined && got !== undefined) added.push(path);
+    else if (wanted !== undefined && got === undefined) missing.push(path);
+    else if (BUILD_INFO.test(path) && wanted !== undefined && got !== undefined) {
+      if (initial === undefined || wanted !== initial || got !== initial) notComparable.push(path);
+    } else if (wanted !== got) changed.push(path);
   }
-  for (const path of expected.keys()) {
-    if (actual.has(path)) continue;
-    if (NON_COMPARABLE_EMIT.test(path)) { notComparable.push(path); continue; }
-    missing.push(path);
-  }
-  return { added, changed, missing, notComparable: [...new Set(notComparable)].sort() };
+  return { added, changed, missing, notComparable, runnerOnly, expectedDeletions, actualDeletions,
+    scopedEqual: added.length === 0 && changed.length === 0 && missing.length === 0,
+    exact: added.length || changed.length || missing.length ? false : notComparable.length ? null : true };
 }
-
 
 /**
  * Extract diagnostics from a build log. Status/actor lines are recognized so
@@ -142,26 +148,22 @@ export function classifyEmit(expected: Map<string, string>, actual: Map<string, 
 export interface BuildOutputParse {
   status: "ok" | "unsupported";
   reason?: string;
-  diagnostics: { file?: string; line?: number; col?: number; severity?: string; code: number }[];
+  diagnostics: { file?: string; line?: number; col?: number; severity?: string; code: number; message?: string }[];
   actorLines: number;
   /** Module-resolution trace / explainFiles prose; not a diagnostic axis. */
   traceLines?: number;
   unknownLines: string[];
 }
 
-// The Go runner wraps status lines in `[HH:MM:SS AM]`; the real CLI prints
-// `HH:MM:SS AM - `. Both are orchestrator/actor output, not diagnostics.
-const BUILD_STATUS = /^(?:\[[A-Za-z0-9 :]{1,11}\]\s|\d{2}:\d{2}:\d{2}(?:\s?[AP]M)? -\s)/;
-const BUILD_PROJECT_LIST = /^(?: {4}\* .*|Projects in this build:.*)$/;
-// `--listFiles`-style output: a bare path (any extension, including
-// .tsbuildinfo), optionally prefixed with TSFILE:. It is provenance, not a
-// diagnostic and not a build effect.
-const BUILD_FILE_LIST = /^TSFILE: \S+$|^\S+\.(?:d\.ts|ts|tsx|js|jsx|json|tsbuildinfo)$/;
-// `--traceResolution` / `--explainFiles` prose: module resolution trace, which
-// the single-process CLI emits in a different volume and order. Not compared.
-const BUILD_TRACE = /^(?:={8}\s.*={8}|Module resolution kind is not specified|Resolving in .* mode with conditions|(?:File|Directory) '.*' (?:does not exist|exists)|'package.json' (?:does not have|has)|Loading module |Searching all ancestor node_modules|Found 'package.json' at |Resolving real path for |(?:Imported via|Matched by|Default library for target|Library referenced via|Part of 'files' list|The file is in the program because|File redirects to file|File is output of project reference source|Root file specified for compilation))/;
+// Do not discard arbitrary timestamp-prefixed output. A known timestamp must
+// be followed by one of the orchestrator's standard status messages.
+const BUILD_CLOCK = /^(?:\[(?:HH:MM:SS|\d{2}:\d{2}:\d{2})(?: [AP]M)?\]|\d{1,2}:\d{2}:\d{2}(?: [AP]M)? -)\s*/;
+const BUILD_STATUS = /^(?:Projects in this build:|Project '.+' is (?:out of date|up to date|being forcibly rebuilt|being skipped|up to date with .+)|Building project '.+'|Updating (?:output timestamps|unchanged output timestamps) of project '.+'|A non-dry build would build project '.+'|A non-dry build would update timestamps for project '.+'|A non-dry clean would delete the following files from project '.+')/;
+const BUILD_PROJECT_LIST = /^ {4}\* (?:[^\r\n]+\.json|[^\r\n]+\.tsbuildinfo)$/;
+const BUILD_FILE_LIST = /^TSFILE: [^\r\n]+$|^\S+\.(?:[cm]?[tj]sx?|json|tsbuildinfo)$/;
+const BUILD_TRACE = /^(?:={8} |Module resolution kind is not specified|Resolving in .* mode with conditions|(?:File|Directory) '.*' (?:does not exist|exists)|'package.json' (?:does not have|has)|Loading module |Searching all ancestor node_modules|Found 'package.json' at |Resolving real path for |\s+(?:Imported via|Matched by|Default library for target|Library referenced via|Part of 'files' list|The file is in the program because|File redirects to file|File is output of project reference source|Root file specified for compilation))/;
 
-function parseBuildOutput(root: string, cwd: string, text: string): BuildOutputParse {
+export function parseBuildOutput(root: string, cwd: string, text: string): BuildOutputParse {
   const normalized = text.replace(/\r\n?/g, "\n");
   const ANSI = /\x1b\[[0-9;]*m/g;
   // Split status/actor lines from the diagnostic stream up front: the CLI
@@ -169,28 +171,27 @@ function parseBuildOutput(root: string, cwd: string, text: string): BuildOutputP
   const kept: string[] = [];
   let actorLines = 0;
   let traceLines = 0;
-  let inTraceBlock = false;
-  let afterExplainTail = false;
   for (const rawLine of normalized.split("\n")) {
     const line = rawLine.replace(ANSI, "");
     if (line.trim().length === 0) { kept.push(rawLine); continue; }
-    if (BUILD_STATUS.test(line) || BUILD_PROJECT_LIST.test(line)) { actorLines++; continue; }
-    // `======== ... ========` blocks are traceResolution output; drop the whole
-    // block. Their interior lines are not diagnostics.
-    if (/^={8}/.test(line)) { traceLines++; inTraceBlock = !inTraceBlock; continue; }
-    if (inTraceBlock) { traceLines++; continue; }
-    // TSFILE lines and the explainFiles tail (bare paths followed by 3-space
-    // prose) follow the diagnostics. Cut there; nothing after it is compared.
-    if (BUILD_FILE_LIST.test(line) || /^TSFILE: /.test(line)) { traceLines++; afterExplainTail = true; continue; }
-    if (afterExplainTail) { traceLines++; continue; }
+    const rest = line.replace(BUILD_CLOCK, "");
+    if (!/(?:error|warning|suggestion|message) TS\d+:/i.test(rest)) {
+      if (BUILD_STATUS.test(rest) || BUILD_PROJECT_LIST.test(line)) { actorLines++; continue; }
+      if (BUILD_TRACE.test(line) || BUILD_FILE_LIST.test(line)) { traceLines++; continue; }
+    }
     kept.push(rawLine);
   }
   const diagnosticText = kept.join("\n");
   const parsed = looksLikePrettyDiagnostics(diagnosticText)
     ? parseProjectPrettyDiagnostics(root, cwd, diagnosticText)
     : (() => {
-        const value = parsePlainDiagnostics(root, cwd, diagnosticText, { preserveProject: true });
-        return { status: "ok" as const, diagnostics: value.projectDiagnostics ?? value.diagnostics,
+        const summary = projectCliErrorSummary(diagnosticText, "tsc");
+        const value = parsePlainDiagnostics(root, cwd, summary.text, { preserveProject: true });
+        const diagnostics = value.projectDiagnostics ?? value.diagnostics;
+        const summaryGap = projectCliSummaryGap(summary, diagnostics);
+        if (value.outsideHeaders !== 0 || summaryGap !== null) return { status: "unsupported" as const,
+          reason: summaryGap ?? "build output has an out-of-project diagnostic" };
+        return { status: "ok" as const, diagnostics,
           unknownLines: value.unknownLines, outsideHeaders: value.outsideHeaders };
       })();
   if (parsed.status !== "ok") {
@@ -203,16 +204,17 @@ function parseBuildOutput(root: string, cwd: string, text: string): BuildOutputP
   }
   return {
     status: "ok", actorLines, traceLines, unknownLines: [],
-    diagnostics: parsed.diagnostics.map((d) => ({ file: d.file, line: d.line, col: d.col, severity: d.severity, code: d.code })),
+    diagnostics: parsed.diagnostics.map((d) => ({ file: d.file, line: d.line, col: d.col, severity: d.severity, code: d.code, message: d.message })),
   };
 }
 
 
 export interface BuildCaseResult {
   id: string;
-  status: "compared" | "diagnostics-only" | "uncovered";
+  status: "diagnostics-and-emit" | "partial" | "uncovered" | "crash" | "timeout";
   reason?: string;
   argv?: readonly string[];
+  process?: { officialExit: number; actualExit: number | null; signal: string | null; error?: string; sameExit: boolean | null };
   diagnostics?: {
     expectedSha256?: string; actualSha256?: string; equal: boolean | null;
     expectedCount?: number; actualCount?: number; reason?: string;
@@ -220,7 +222,7 @@ export interface BuildCaseResult {
   };
   emit?: { expectedFiles: number; actualFiles: number; added: string[]; changed: string[]; missing: string[];
     /** tsbuildinfo / runner-written files: present but not byte-verifiable. */
-    notComparable: string[]; exact: boolean | null };
+    notComparable: string[]; runnerOnly: string[]; expectedDeletions: string[]; actualDeletions: string[]; scopedEqual: boolean; exact: boolean | null };
   text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; actualSha256: string; equal: boolean };
   /** Orchestrator status lines and trace prose: counted, never compared. */
   actor?: { expectedLines: number; actualLines: number; expectedTrace: number; actualTrace: number };
@@ -232,7 +234,7 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
   if (capture.build !== true) return { id, status: "uncovered", reason: "capture is not a build invocation" };
   const files = filesForCapture(capture);
   if (files.status !== "ok") return { id, status: "uncovered", reason: files.reason };
-  const tmp = mkdtempSync(resolve(tmpdir(), "tsc-compa-build-"));
+  const tmp = realpathSync.native(mkdtempSync(resolve(tmpdir(), "tsc-compa-build-")));
   try {
     let materialized;
     try {
@@ -240,7 +242,7 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
     } catch (error) {
       return { id, status: "uncovered", reason: `项目无法物化：${error instanceof Error ? error.message : String(error)}` };
     }
-    const preTape = new Map(files.prepared.pre.map(({ path, sha256: hash }) => [path, hash]));
+    const preTape = treeTape(tmp);
     const argv = files.prepared.input.invocation.kind === "cli" ? files.prepared.input.invocation.args : [];
     // The inherited PWD would name the harness checkout, not the materialized
     // root; a real shell/CLI sees a consistent cwd. Set it explicitly.
@@ -252,39 +254,32 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
     if (process.env.TSC_BUILD_DEBUG_PWD !== undefined) {
       process.stderr.write(`[build-replay] cwd=${materialized.cwd} status=${result.status}\n`);
     }
-    if (result.error !== undefined) {
-      return { id, status: "uncovered", reason: `build 无法执行：${String(result.error)}`, argv: capture.args ?? [] };
+    const errorCode = result.error === undefined ? undefined : (result.error as NodeJS.ErrnoException).code;
+    const failure = processFailure(result, 2);
+    const outcome = { officialExit: capture.status, actualExit: result.status, signal: result.signal,
+      ...(errorCode === undefined ? {} : { error: errorCode }),
+      sameExit: result.status === null || result.error !== undefined ? null : capture.status === result.status };
+    if (failure !== undefined) {
+      return { id, status: failure.kind === "deadline" ? "timeout" : "crash", reason: `构建进程未正常结束：${JSON.stringify(failure)}`,
+        argv, process: outcome };
+    }
+    if (result.error !== undefined || result.status === null || result.status > 2 || capture.status < 0 || capture.status > 2) {
+      return { id, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome };
     }
     const stdout = result.stdout ?? "";
     const stderr = result.stderr ?? "";
     const actualTape = treeTape(tmp);
-    // Remove the pre-existing files: the tape is the whole tree, and emit is
-    // only the delta the build actually produced.
-    for (const path of preTape.keys()) actualTape.delete(path);
     const expectedTape = postTape(capture);
-    const expectedDelta = expectedTape === undefined ? undefined : (() => {
-      const delta = new Map<string, string>();
-      for (const [path, hash] of expectedTape) if (expectedTape.get(path) !== preTape.get(path)) delta.set(path, hash);
-      return delta;
-    })();
     const text = {
       expectedBytes: Buffer.byteLength(capture.output), actualBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
       expectedSha256: sha256(capture.output), actualSha256: sha256(`${stdout}`),
       equal: capture.output === stdout && stderr.length === 0,
     };
-    const emit = expectedDelta === undefined ? undefined : (() => {
-      const diff = classifyEmit(expectedDelta, actualTape, preTape);
-      // .tsbuildinfo embeds absolute paths and version strings; a byte-equal
-      // comparison is not a valid universal rule, so it is reported per file.
-      const exact = diff.added.length === 0 && diff.changed.length === 0 && diff.missing.length === 0;
-      return { expectedFiles: expectedDelta.size, actualFiles: actualTape.size, ...diff, exact };
-    })();
-    // Build output interleaves actor/status lines with diagnostics. Actor
-    // scheduling is not reproduced by a single `tsc -b` invocation, so those
-    // lines are counted and reported as unverified rather than compared.
-    const parse = (text: string) => parseBuildOutput(materialized.root, materialized.cwd, text);
-    const officialParsed = parse(capture.output);
-    const actualParsed = parse(`${stdout}${stderr}`);
+    const emit = expectedTape === undefined ? undefined : {
+      expectedFiles: expectedTape.size, actualFiles: actualTape.size, ...classifyEmit(expectedTape, actualTape, preTape),
+    };
+    const officialParsed = parseBuildOutput(capture.cwd, capture.cwd, capture.output);
+    const actualParsed = parseBuildOutput(materialized.root, materialized.cwd, `${stdout}\n${stderr}`);
     const actor = { expectedLines: officialParsed.actorLines, actualLines: actualParsed.actorLines,
       expectedTrace: officialParsed.traceLines ?? 0, actualTrace: actualParsed.traceLines ?? 0 };
     const hasTrace = (officialParsed.traceLines ?? 0) > 0 || (actualParsed.traceLines ?? 0) > 0;
@@ -295,8 +290,8 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
           ? `官方输出无法解析：${officialParsed.reason ?? "unknown"}`
           : `候选输出无法解析：${actualParsed.reason ?? "unknown"}` }
       : (() => {
-          const expectedCodes = officialParsed.diagnostics.map((d) => `${d.file ?? ""}:${d.line ?? ""}:${d.col ?? ""}:${d.severity ?? ""}:${d.code}`);
-          const actualCodes = actualParsed.diagnostics.map((d) => `${d.file ?? ""}:${d.line ?? ""}:${d.col ?? ""}:${d.severity ?? ""}:${d.code}`);
+          const expectedCodes = officialParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null]));
+          const actualCodes = actualParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null]));
           return {
             expectedCount: expectedCodes.length, actualCount: actualCodes.length,
             expectedSha256: sha256(JSON.stringify(expectedCodes)), actualSha256: sha256(JSON.stringify(actualCodes)),
@@ -304,8 +299,8 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
             expected: expectedCodes, actual: actualCodes,
           };
         })();
-    const status = emit !== undefined && diagnostics.equal !== null ? "compared" : "diagnostics-only";
-    return { id, status, argv: capture.args ?? [], pre: files.prepared.pre, diagnostics, emit, text, actor };
+    const status = emit !== undefined && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
+    return { id, status, argv, process: outcome, pre: files.prepared.pre, diagnostics, emit, text, actor };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -319,25 +314,33 @@ async function main(args: string[]): Promise<void> {
   const bin = executable.includes("/") ? resolve(executable) : executable;
   const inventory: CliInventoryEvidence = verifyCliInventory(JSON.parse(readFileSync(path, "utf8")));
   const identity = identifyTool(bin);
-  const results = inventory.captured.filter((capture) => capture.build === true).map((capture) => runOne(capture, bin, 120_000));
+  const captures = new Map(inventory.captured.filter(({ build }) => build === true).map((capture) => [capture.id, capture]));
+  const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record) => {
+    const capture = captures.get(record.id);
+    if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
+    return runOne(capture, bin, 120_000);
+  });
   const summary = {
     schema: "tsc-compa-official-build-replay",
     version: 1,
     runnerCommit: inventory.runnerCommit,
     candidate: identity,
     total: results.length,
-    compared: results.filter((result) => result.status === "compared").length,
-    diagnosticsOnly: results.filter((result) => result.status === "diagnostics-only").length,
+    diagnosticsAndEmit: results.filter((result) => result.status === "diagnostics-and-emit").length,
+    partial: results.filter((result) => result.status === "partial").length,
+    crashed: results.filter((result) => result.status === "crash").length,
+    timedOut: results.filter((result) => result.status === "timeout").length,
     uncovered: results.filter((result) => result.status === "uncovered").length,
     diagnosticsEqual: results.filter((result) => result.diagnostics?.equal === true).length,
-    emitExact: results.filter((result) => result.emit?.exact === true).length,
+    scopedEmitEqual: results.filter((result) => result.emit?.scopedEqual === true).length,
+    coherentScopedMatches: results.filter((result) => result.status === "diagnostics-and-emit" && result.process?.sameExit === true &&
+      result.diagnostics?.equal === true && result.emit?.scopedEqual === true).length,
     textEqual: results.filter((result) => result.text?.equal === true).length,
     cases: results,
   };
   writeFileSync(resolve(out), `${JSON.stringify(summary, null, 2)}\n`);
-  process.stdout.write(`${JSON.stringify({ out: resolve(out), total: summary.total, compared: summary.compared,
-    diagnosticsOnly: summary.diagnosticsOnly, uncovered: summary.uncovered, diagnosticsEqual: summary.diagnosticsEqual,
-    emitExact: summary.emitExact, textEqual: summary.textEqual }, null, 2)}\n`);
+  const { cases: _cases, ...counts } = summary;
+  process.stdout.write(`${JSON.stringify({ out: resolve(out), ...counts }, null, 2)}\n`);
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

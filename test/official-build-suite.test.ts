@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { classifyEmit } from "../scripts/official-build-suite.ts";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { classifyEmit, parseBuildOutput } from "../scripts/official-build-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 
 const inventory = (captured: readonly unknown[], records: readonly unknown[]) => verifyCliInventory({
@@ -47,29 +51,52 @@ describe("build inventory contract", () => {
 });
 
 describe("build emit classification", () => {
-  test("compares emitted files but never tsbuildinfo or runner-written baselines", () => {
-    const pre = new Map([["tsconfig.json", "h1"], ["a.ts", "h2"]]);
-    const expected = new Map([
-      ["a.js", "h3"],
-      ["tsconfig.tsbuildinfo", "expected-buildinfo"],
-      ["old/tsconfig.tsbuildinfo.readable.baseline.txt", "runner-written"],
-    ]);
-    const actual = new Map([
-      ["a.js", "h3"],
-      ["tsconfig.tsbuildinfo", "actual-buildinfo"],
-      ["new.tsbuildinfo", "x"],
-    ]);
-    const result = classifyEmit(expected, actual, pre);
-    expect(result).toMatchObject({ added: [], changed: [], missing: [] });
-    expect([...result.notComparable].sort()).toEqual([
-      "new.tsbuildinfo", "old/tsconfig.tsbuildinfo.readable.baseline.txt", "tsconfig.tsbuildinfo",
-    ]);
+  test("buildinfo bytes are unknown, but file existence and compiler outputs are compared", () => {
+    const pre = new Map([["tsconfig.json", "h1"]]);
+    const expected = new Map([...pre, ["a.js", "h3"], ["tsconfig.tsbuildinfo", "old-buildinfo"],
+      ["tsconfig.tsbuildinfo.readable.baseline.txt", "runner-written"]]);
+    const actual = new Map([...pre, ["a.js", "h3"], ["tsconfig.tsbuildinfo", "new-buildinfo"]]);
+    expect(classifyEmit(expected, actual, pre)).toMatchObject({ added: [], changed: [], missing: [],
+      notComparable: ["tsconfig.tsbuildinfo"], runnerOnly: ["tsconfig.tsbuildinfo.readable.baseline.txt"], exact: null, scopedEqual: true });
+    actual.delete("tsconfig.tsbuildinfo");
+    expect(classifyEmit(expected, actual, pre)).toMatchObject({ missing: ["tsconfig.tsbuildinfo"], exact: false, scopedEqual: false });
   });
 
-  test("a missing or changed real artifact fails the emit axis", () => {
-    const pre = new Map([["tsconfig.json", "h1"]]);
-    expect(classifyEmit(new Map([["a.js", "h3"]]), new Map(), pre)).toMatchObject({ missing: ["a.js"] });
-    expect(classifyEmit(new Map([["a.js", "h3"]]), new Map([["a.js", "h4"]]), pre)).toMatchObject({ changed: ["a.js"] });
-    expect(classifyEmit(new Map(), new Map([["extra.js", "h5"]]), pre)).toMatchObject({ added: ["extra.js"] });
+  test("records overwrites, deletions, missing and extra effects on existing paths", () => {
+    const pre = new Map([["a.js", "before"], ["old.js", "old"]]);
+    const expected = new Map([["a.js", "after"]]);
+    expect(classifyEmit(expected, pre, pre)).toMatchObject({ added: ["old.js"], changed: ["a.js"], expectedDeletions: ["old.js"], actualDeletions: [], exact: false });
+    expect(classifyEmit(expected, expected, pre)).toMatchObject({ added: [], changed: [], expectedDeletions: ["old.js"], actualDeletions: ["old.js"], exact: true });
+    expect(classifyEmit(pre, expected, pre)).toMatchObject({ missing: ["old.js"], changed: ["a.js"], exact: false });
   });
+});
+
+test("build output verifies the official cwd and rejects hidden or out-of-project diagnostic output", () => {
+  expect(parseBuildOutput("/work/solution", "/work/solution", "/work/solution/a.ts(1,2): error TS2322: expected\n"))
+    .toMatchObject({ status: "ok", diagnostics: [{ file: "a.ts", line: 0, col: 1, code: 2322, message: "expected" }] });
+  expect(parseBuildOutput("/work/solution", "/work/solution", "/other/a.ts(1,2): error TS2322: bad\n")).toMatchObject({ status: "unsupported" });
+  expect(parseBuildOutput("/work/solution", "/work/solution", "[12:34:56 AM] error TS2322: hidden\n")).toMatchObject({ status: "unsupported" });
+});
+
+test("using a workflow-relative executable keeps explicit crash and missing build rows", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-official-build-entry-"));
+  try {
+    const missing = { ...buildRecord, id: "TestBuildSample/tsbuild/unrestored", edits: 1,
+      restoration: "not-supported", reason: "edit replay not supported" };
+    const config = inventory([{ ...capture, output: "", postFiles: capture.files }], [buildRecord, missing]);
+    const configPath = join(root, "inventory.json"), output = join(root, "out.json");
+    writeFileSync(configPath, JSON.stringify(config));
+    mkdirSync(join(root, "bin"));
+    const checker = join(root, "bin", "tsc");
+    const suite = join(dirname(import.meta.path), "../scripts/official-build-suite.ts");
+    for (const [body, signal, exit] of [["kill -SEGV $$", "SIGSEGV", null], ["exit 5", null, 5]] as const) {
+      writeFileSync(checker, `#!/bin/sh\n${body}\n`);
+      chmodSync(checker, 0o700);
+      const result = spawnSync(process.execPath, [suite, configPath, "bin/tsc", output], { cwd: root, encoding: "utf8", timeout: 20_000 });
+      expect(result.status).toBe(0);
+      expect(JSON.parse(readFileSync(output, "utf8"))).toMatchObject({ total: 2, crashed: 1, uncovered: 1, coherentScopedMatches: 0,
+        cases: [{ id: buildRecord.id, status: "crash", process: { signal, actualExit: exit } },
+          { id: missing.id, status: "uncovered", reason: "edit replay not supported" }] });
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
