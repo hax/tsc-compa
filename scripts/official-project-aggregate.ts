@@ -6,6 +6,7 @@ import { sha256 } from "../src/provenance.ts";
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const HASH = /^[a-f0-9]{64}$/;
 
 function rowCoverage(value: unknown): CaseCoverage {
   if (!isObject(value) || typeof value.restored !== "boolean" || typeof value.executed !== "boolean") throw new Error("Invalid instance evidence");
@@ -17,6 +18,101 @@ function rowCoverage(value: unknown): CaseCoverage {
   return { restored, executed, result, reason, stage: stage as keyof typeof uncoveredStageLabels };
 }
 
+function hashOf(value: unknown, what: string): string {
+  if (typeof value !== "string" || !HASH.test(value)) throw new Error(`${what} must be a lowercase SHA-256`);
+  return value;
+}
+
+function optionalHashOf(value: unknown, what: string): string | null {
+  if (value === undefined || value === null) return null;
+  return hashOf(value, what);
+}
+
+function stringArray(value: unknown, what: string): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new Error(`${what} must be a string array`);
+  return value as string[];
+}
+
+function inputEvidenceOf(value: unknown): { sha256: string; cwd: string; invocation: string; files: string } {
+  if (!isObject(value)) throw new Error("Restored case lacks inputEvidence");
+  const files = value.files;
+  if (!Array.isArray(files)) throw new Error("inputEvidence.files must be an array");
+  for (const file of files) {
+    if (!isObject(file) || typeof file.path !== "string" || file.path.length === 0) throw new Error("Invalid inputEvidence.files entry");
+    const hasHash = typeof file.sha256 === "string";
+    const hasTarget = typeof file.target === "string";
+    if (hasHash === hasTarget) throw new Error("inputEvidence.files entry must be a file hash or a symlink target");
+    if (hasHash) hashOf(file.sha256, "inputEvidence file sha256");
+  }
+  const invocation = value.invocation;
+  if (!isObject(invocation) || (invocation.kind !== "cli" && invocation.kind !== "project" && invocation.kind !== "files")) {
+    throw new Error("Invalid inputEvidence.invocation");
+  }
+  if (invocation.kind === "project") {
+    if (typeof invocation.configPath !== "string" || invocation.configPath.length === 0) throw new Error("Invalid project invocation in inputEvidence");
+    if (invocation.args !== null) stringArray(invocation.args, "inputEvidence.invocation.args");
+  } else stringArray(invocation.args, "inputEvidence.invocation.args");
+  if (invocation.kind === "files") stringArray(invocation.files, "inputEvidence.invocation.files");
+  if (typeof value.cwd !== "string") throw new Error("inputEvidence.cwd must be a string");
+  return {
+    sha256: hashOf(value.sha256, "inputEvidence.sha256"),
+    cwd: value.cwd,
+    invocation: JSON.stringify(invocation),
+    files: JSON.stringify(files),
+  };
+}
+
+/** Validate evidence that a compared/restored row actually carries the result it claims. */
+function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage): void {
+  if (coverage.restored) {
+    if (row.inputEvidence === null || row.inputEvidence === undefined) throw new Error(`${row.id} has no input evidence`);
+    inputEvidenceOf(row.inputEvidence);
+  }
+  if (!Array.isArray(row.expected) || !Array.isArray(row.actual)) throw new Error(`${row.id} lacks expected/actual result arrays`);
+  if (coverage.result !== "compared") return;
+  const comparison = row.comparison;
+  if (!isObject(comparison) || (comparison.compatibility !== "pass" && comparison.compatibility !== "fail")) {
+    throw new Error(`${row.id} has no comparable verdict`);
+  }
+  if (comparison.strict !== "pass" && comparison.strict !== "fail" && comparison.strict !== "unknown") {
+    throw new Error(`${row.id} has no strict verdict`);
+  }
+  if (!isObject(comparison.fields)) throw new Error(`${row.id} lacks comparison fields`);
+}
+
+function candidateIdentityOf(meta: Record<string, unknown>): { key: string; native: string | null } {
+  const tools = isObject(meta.tools) ? meta.tools : {};
+  const identity = isObject(tools.candidate) ? tools.candidate : null;
+  if (identity === null) throw new Error("Shard lacks candidate identity");
+  const version = typeof identity.version === "string" && identity.version.length > 0 ? identity.version : null;
+  const sha = hashOf(identity.sha256, "candidate.sha256");
+  const native = optionalHashOf(identity.native === undefined ? undefined : isObject(identity.native) ? identity.native.sha256 : identity.native, "candidate.native.sha256");
+  if (identity.native !== undefined && (native === null || typeof identity.native !== "object")) {
+    throw new Error("candidate.native must carry a native sha256");
+  }
+  const sdk = identity.sdk === undefined ? null : isObject(identity.sdk) ? identity.sdk : null;
+  const sdkSha = sdk === null ? null : optionalHashOf(sdk.sha256, "candidate.sdk.sha256");
+  const adapter = typeof meta.adapter === "string" ? meta.adapter.split(":", 1)[0] : null;
+  if (adapter === null || adapter.length === 0) throw new Error("Shard lacks adapter identity");
+  if (version === null) throw new Error("Shard lacks candidate.version");
+  const runner = typeof tools.runner === "string" ? tools.runner : null;
+  const platform = typeof tools.platform === "string" ? tools.platform : null;
+  if (runner === null || platform === null) throw new Error("Shard lacks runner/platform identity");
+  // Include the actual platform binary, not only the JS wrapper. Native and SDK
+  // are distinct delivery shapes; keep them explicit so a missing one cannot
+  // silently compare equal to a different wrapper.
+  return { key: JSON.stringify([adapter, runner, platform, version, sha, native, sdkSha]), native };
+}
+
+function manifestOf(meta: Record<string, unknown>): { parsedInputsSha256: string; officialInputsSha256: string | null } {
+  const manifest = isObject(meta.manifest) ? meta.manifest : null;
+  if (manifest === null) throw new Error("Shard lacks a manifest");
+  return {
+    parsedInputsSha256: hashOf(manifest.parsedInputsSha256, "manifest.parsedInputsSha256"),
+    officialInputsSha256: optionalHashOf(manifest.officialInputsSha256, "manifest.officialInputsSha256"),
+  };
+}
+
 export function aggregateOfficialProjects(inventory: OfficialInventory, inventoryHash: string, root: string, shards: number) {
   if (!inventory.authority.verified) throw new Error("Official runner inventory was not verified");
   const cases = executableEntries(inventory);
@@ -24,6 +120,9 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   const rows = new Map<string, CaseCoverage>();
   const errors: string[] = [];
   let candidate: string | undefined;
+  let native: string | null | undefined;
+  let parsedInputs: string | undefined;
+  let officialInputs: string | null | undefined;
   const verdicts = { pass: 0, fail: 0 };
   for (let index = 1; index <= shards; index++) {
     const expected = cases.filter((_, i) => i % shards === index - 1).map(({ id }) => id);
@@ -32,28 +131,30 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
       const details = readJson(join(dir, "details.json"));
       const metrics = readJson(join(dir, "metrics.json"));
       const meta = isObject(metrics) && isObject(metrics.meta) ? metrics.meta : null;
-      const manifest = meta && isObject(meta.manifest) ? meta.manifest : null;
+      const manifest = meta === null ? null : isObject(meta.manifest) ? meta.manifest : null;
       if (!manifest || !meta || typeof meta.adapter !== "string" || manifest.sha256 !== inventoryHash ||
           manifest.selectedIdsSha256 !== sha256(JSON.stringify(expected)) || !Array.isArray(details) || details.length !== expected.length) {
         throw new Error("Shard does not match the pinned instance list");
       }
-      // Adapter names may contain ephemeral paths; compare the actual binary/SDK
-      // identity and platform instead of treating two spellings as different tools.
-      const tools = isObject(meta.tools) ? meta.tools : {};
-      const identity = isObject(tools.candidate) ? tools.candidate : {};
-      const sdk = isObject(identity.sdk) ? identity.sdk : {};
-      const key = JSON.stringify([meta.adapter.split(":", 1)[0], tools.runner, tools.platform, identity.version, identity.sha256, sdk.sha256]);
-      if (candidate !== undefined && candidate !== key) throw new Error("Shard used a different platform or checker");
+      const candidateIdentity = candidateIdentityOf(meta);
+      const inputs = manifestOf(meta);
+      if (candidate !== undefined && candidate !== candidateIdentity.key) throw new Error("Shard used a different platform, checker, or native binary");
+      if (parsedInputs !== undefined && parsedInputs !== inputs.parsedInputsSha256) throw new Error("Shard used different parsed input evidence");
+      if (officialInputs !== undefined && officialInputs !== inputs.officialInputsSha256) throw new Error("Shard used different official input evidence");
       const shardRows = details.map((row, i) => {
         if (!isObject(row) || row.id !== expected[i]) throw new Error("Missing, duplicate or reordered instance ID");
         const coverage = rowCoverage(row.coverage);
+        resultEvidenceOf(row, coverage);
         const comparison = isObject(row.comparison) ? row.comparison.compatibility : null;
         if (coverage.result === "compared" && comparison !== "pass" && comparison !== "fail") throw new Error("Compared case lacks a compatibility verdict");
         const verdict = coverage.result === "compared" ? comparison as "pass" | "fail" : coverage.result === "uncovered" ? null : "fail";
         return [expected[i]!, coverage, verdict] as const;
       });
       countCoverage(shardRows.map(([, row]) => row), null);
-      candidate = key;
+      candidate = candidateIdentity.key;
+      native = candidateIdentity.native;
+      parsedInputs = inputs.parsedInputsSha256;
+      officialInputs = inputs.officialInputsSha256;
       for (const [id, row, verdict] of shardRows) {
         rows.set(id, row);
         if (verdict !== null) verdicts[verdict]++;
@@ -68,7 +169,8 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   // Even a flawless compiler/conformance run is not the complete TS type-check suite.
   const coverage = countCoverage(records.map((row) => row.coverage), null);
   coverage.enumeratedCategories = inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances }));
-  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors, records };
+  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors,
+    evidence: { candidateNative: native, parsedInputsSha256: parsedInputs, officialInputsSha256: officialInputs }, records };
 }
 
 function main(args: string[]) {
