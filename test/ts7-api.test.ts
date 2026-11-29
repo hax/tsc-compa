@@ -14,6 +14,7 @@ import {
 import { createAdapter } from "../src/adapters/index.ts";
 import type { CaseFile, CaseInput } from "../src/types.ts";
 import type { ProjectInput } from "../src/project-input.ts";
+import type { ProjectApiClientLike } from "../src/adapters/project-async.ts";
 
 const input = (files: CaseFile[], args: string[] = ["--noEmit"]): CaseInput => ({
   id: "case",
@@ -946,6 +947,79 @@ describe("official Program session reuse", () => {
       expect(closes).toBe(1);
     } finally { await adapter.close(); }
   }, 30_000);
+  test("late factory resolution after owner close never creates a Program snapshot", async () => {
+    let release!: (api: ApiClientLike) => void;
+    const pending = new Promise<ApiClientLike>((resolve) => { release = resolve; });
+    let snapshots = 0;
+    const adapter = new Ts7ApiAdapter({ programRoot: "/", programTimeoutMs: 500, programApiFactory: async () => pending });
+    try {
+      const running = adapter.checkProject("late-factory", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: ".src",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false } },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const started = Date.now();
+      await adapter.close();
+      expect(Date.now() - started).toBeLessThan(100);
+      release({
+        async parseCommandLine() { return { fileNames: [], raw: {}, errors: [] }; },
+        async createProgram() { throw new Error("unused"); },
+        async createSnapshot() { snapshots++; throw new Error("must not run"); },
+        async close() {},
+      } as ApiClientLike);
+      expect(await running).toMatchObject({ status: "skip", executed: false });
+      expect(snapshots).toBe(0);
+    } finally { await adapter.close(); }
+  }, 30_000);
+
+  test("factory API transport failure is crash-attributed and never reused", async () => {
+    const { EventEmitter } = await import("node:events");
+    const process = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null, signalCode: null as NodeJS.Signals | null,
+      stdin: { end() {} }, kills: 0,
+      kill(signal: NodeJS.Signals) { this.kills++; this.signalCode = signal; return true; },
+      unref() {},
+    });
+    const snapshots = { count: 0 };
+    const sessions: ApiClientLike[] = [];
+    const adapter = new Ts7ApiAdapter({
+      programRoot: "/",
+      programTimeoutMs: 2_000,
+      programApiFactory: async () => {
+        const api = Object.assign({
+          async parseCommandLine() { return { fileNames: [], raw: {}, errors: [] }; },
+          async createProgram() { throw new Error("unused"); },
+          async createSnapshot() {
+            snapshots.count++;
+            process.exitCode = 42;
+            process.emit("exit", 42, null);
+            throw new Error("connection disposed");
+          },
+          async close() {},
+        } as ProjectApiClientLike, { client: { process } });
+        sessions.push(api);
+        return api;
+      },
+    });
+    const input: ProjectInput = {
+      files: [{ path: "a.ts", text: "export {};" }], cwd: ".src",
+      invocation: { kind: "files", files: ["a.ts"], args: [] },
+      program: { diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+        compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false } },
+    };
+    try {
+      expect(await adapter.checkProject("first", input)).toMatchObject({
+        status: "crash", executed: true, processFailure: { kind: "exit", exitCode: 42 },
+      });
+      expect(sessions).toHaveLength(1);
+      // The next call must not reuse the broken API; a fresh session is needed.
+      expect((await adapter.checkProject("next", input)).status).toBe("crash");
+      expect(sessions).toHaveLength(2);
+    } finally { await adapter.close(); }
+  }, 30_000);
+
   test("bounded close retires all cached sessions", async () => {
     let closes = 0;
     const failing = new Promise<never>(() => {});
@@ -970,7 +1044,7 @@ describe("official Program session reuse", () => {
       await adapter.close();
       expect(Date.now() - started).toBeLessThan(1_000);
       expect(closes).toBe(1);
-      expect((await running).status).toBe("timeout");
+      expect((await running).status).toBe("skip");
     } finally { await adapter.close(); }
   }, 30_000);
 });

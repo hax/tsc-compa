@@ -139,15 +139,6 @@ interface ApiClientInternals extends ApiClientLike {
   client?: { process?: ApiProcessLike | null };
 }
 
-interface ProgramSession {
-  api: ApiClientLike;
-  ready: Promise<ApiClientLike>;
-  key: string;
-  queue: Promise<void>;
-  active: boolean;
-  retire(): Promise<void>;
-}
-
 const DEFAULT_EXTRA_ARGS = ["--noEmit", "--pretty", "false"];
 
 /** 命令行解析会把文件/目录选项按 API 会话 cwd 绝对化；这些选项再按用例临时目录重定基。 */
@@ -395,10 +386,9 @@ export class Ts7ApiAdapter implements Adapter {
   private readonly programRoot?: string;
   private projectSessionUnavailable = false;
   private libraryPromise: Promise<readonly string[]> | null = null;
-  private readonly programSessions = new Map<string, ProgramSession>();
+  private readonly programSessions = new Map<string, ProjectAsyncAdapter>();
   private readonly programTimeoutMs: number;
   private readonly programApiFactory?: (request: { cwd: string; caseSensitive: boolean }) => Promise<ApiClientLike>;
-  private readonly ownedProgramApis = new WeakSet<ApiClientLike>();
 
   constructor(options: Ts7ApiAdapterOptions = {}) {
     this.name = options.name ?? "ts7-api";
@@ -517,89 +507,47 @@ export class Ts7ApiAdapter implements Adapter {
     const key = `${cwd}\u0000${caseSensitive ? "s" : "i"}`;
     let session = this.programSessions.get(key);
     if (session === undefined) {
-      const created = this.openProgramSession(key, cwd, caseSensitive);
-      this.programSessions.set(key, created);
-      session = created;
+      session = this.openProgramSession(cwd, caseSensitive);
+      this.programSessions.set(key, session);
     }
-    const current = session;
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<CaseOutcome>((resolve) => {
-      timer = setTimeout(() => {
-        if (this.programSessions.get(key) === current) this.programSessions.delete(key);
-        abort.abort();
-        void current.retire();
-        resolve({
-          id, status: "timeout", diagnostics: [], executed: true,
-          skipReason: `官方 Program 会话超时（${this.programTimeoutMs}ms）；该会话不再复用`,
-        });
-      }, this.programTimeoutMs);
-    });
-    const work = Promise.race([
-      current.queue.then(() => this.checkInProgramSession(current, input, cwd, id, abort.signal)),
-      timeout,
-    ]).then((outcome) => {
-      if (outcome.status === "crash" || outcome.status === "timeout") {
-        if (this.programSessions.get(key) === current) this.programSessions.delete(key);
-        abort.abort();
-        void current.retire();
-      }
-      return outcome;
-    }).finally(() => { if (timer !== undefined) clearTimeout(timer); });
-    current.queue = work.then(() => undefined, () => undefined);
-    return work;
+    return session.checkProject(id, input);
   }
 
-  private openProgramSession(key: string, cwd: string, caseSensitive: boolean): ProgramSession {
-    let resolveApi!: (api: ApiClientLike) => void;
-    let rejectApi!: (error: unknown) => void;
-    const apiPromise = new Promise<ApiClientLike>((resolve, reject) => { resolveApi = resolve; rejectApi = reject; });
-    let retired = false;
-    const session: ProgramSession = {
-      api: undefined as never,
-      ready: apiPromise,
-      key,
-      queue: Promise.resolve(),
-      active: true,
-      retire: async () => {
-        if (retired) return;
-        retired = true;
-        session.active = false;
-        // Never let close wait on a factory that never settles. A late API is
-        // retired by the creation task below as soon as it becomes available.
-        let settled = false;
-        void apiPromise.then(() => { settled = true; }, () => { settled = true; });
-        await Promise.resolve();
-        if (!settled) {
-          void apiPromise.then((api) => this.retireProjectApi(api)).catch(() => {});
-          return;
-        }
-        let api: ApiClientLike | undefined;
-        try { api = await apiPromise; } catch { return; }
-        try { await this.retireProjectApi(api); } catch {}
+  /**
+   * Each Program (cwd, case sensitivity) is a normal ProjectAsyncAdapter
+   * session. That centralizes the writer guard, backend observer, deadline,
+   * cancellation, transport retirement and bounded close instead of keeping a
+   * parallel lifecycle here.
+   */
+  private openProgramSession(cwd: string, caseSensitive: boolean): ProjectAsyncAdapter {
+    return new ProjectAsyncAdapter({
+      name: this.name,
+      moduleName: this.moduleName,
+      apiCwd: cwd,
+      ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
+      apiFactory: async () => {
+        const api = await this.createProgramApi(cwd, caseSensitive);
+        if (!isProjectApi(api)) throw new Error("TS7 API 客户端没有 createSnapshot；请使用 pinned async API");
+        return api;
       },
-    };
-    void (async () => {
-      try {
-        const api = await this.ownedProgramApi(cwd, caseSensitive);
-        if (!session.active) {
-          await this.retireProjectApi(api);
-          throw new Error("官方 Program 会话在创建期间已关闭");
-        }
-        session.api = api;
-        resolveApi(api);
-      } catch (error) {
-        if (this.programSessions.get(key) === session) this.programSessions.delete(key);
-        rejectApi(error);
-      }
-    })();
-    return session;
+      ...this.projectExecution,
+      programRoot: this.programRoot!,
+      programCwd: cwd,
+      recreateOnTimeout: true,
+      formatter: (diagnostics, host) => (this.formatter ?? fallbackFormatDiagnostics)(diagnostics, host),
+      timeoutMs: this.programTimeoutMs,
+      tempPrefix: this.name === "tsrs-async" ? "tsc-compa-tsrs-program-" : "tsc-compa-ts7-program-",
+    });
   }
 
-  private async ownedProgramApi(cwd: string, caseSensitive: boolean): Promise<ApiClientLike> {
+  private async createProgramApi(cwd: string, caseSensitive: boolean): Promise<ApiClientLike> {
     if (this.programApiFactory !== undefined) {
       const api = await this.programApiFactory({ cwd, caseSensitive });
-      this.ownedProgramApis.add(api);
+      if (this.closed) {
+        terminateApiTransport(api);
+        await Promise.resolve().then(() => api.close()).catch(() => {});
+        throw new Error("TS7 API 适配器在官方 Program 会话创建期间已关闭");
+      }
       return api;
     }
     if (this.apiFactory !== undefined || this.injectedApi !== undefined) {
@@ -613,39 +561,19 @@ export class Ts7ApiAdapter implements Adapter {
     if (this.formatter === undefined && typeof module.formatDiagnostics === "function") {
       this.formatter = module.formatDiagnostics;
     }
-    const api = new module.API({
+    return new module.API({
       cwd,
       ...(this.tsserverPath === undefined ? {} : { tsserverPath: this.tsserverPath }),
       useCaseSensitiveFileNames: caseSensitive,
     });
-    this.ownedProgramApis.add(api);
-    return api;
-  }
-
-  private async checkInProgramSession(session: ProgramSession, input: ProjectInput, cwd: string, id: string,
-    signal?: AbortSignal): Promise<CaseOutcome> {
-    let api: ApiClientLike;
-    try { api = await session.ready; } catch (error) {
-      return { id, status: "skip", diagnostics: [], executed: false,
-        skipReason: "官方 Program 会话无法创建", message: String(error) };
-    }
-    const { executeOfficialProgramInput } = await import("./project-async.ts");
-    return executeOfficialProgramInput(api as ProjectApiClientLike, id, input, {
-      ...this.projectExecution,
-      programRoot: this.programRoot!,
-      programCwd: cwd,
-      ...(signal === undefined ? {} : { signal }),
-      formatter: (diagnostics, host) => (this.formatter ?? fallbackFormatDiagnostics)(diagnostics, host),
-    });
   }
 
   private async retireProjectApi(api: ApiClientLike): Promise<void> {
-    const programOwned = this.ownedProgramApis.delete(api);
-    if (this.api !== api && !programOwned) return;
-    if (this.api === api) this.api = null;
+    if (this.api !== api) return;
+    this.api = null;
     // An injected API belongs to its host. Never kill it, reacquire it, or
     // overlap a new request with its timed-out work.
-    if (!this.ownedApi && !programOwned) {
+    if (!this.ownedApi) {
       this.projectSessionUnavailable = true;
       return;
     }
@@ -845,7 +773,7 @@ export class Ts7ApiAdapter implements Adapter {
     this.closed = true;
     const sessions = [...this.programSessions.values()];
     this.programSessions.clear();
-    await Promise.all(sessions.map((session) => session.retire().catch(() => {})));
+    await Promise.all(sessions.map((session) => session.close().catch(() => {})));
     if (this.projectAdapter !== null) {
       try { await this.projectAdapter.close(); } catch { /* preserve shared-session close */ }
     }
