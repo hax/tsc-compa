@@ -8,6 +8,7 @@
 - [`curated-comparison.ts`](curated-comparison.ts) 将已审阅的 v1 证据生成[只读比较产物](../docs/CI.md#精选差异样本-v1单候选重跑与六方对照)，不改公开报告索引。
 - [`project-compatibility.ts`](project-compatibility.ts) 执行已还原的项目计划，按实例记录执行结果及参考证据。
 - [`official-inventory.ts`](official-inventory.ts) 从固定官方运行器生成 compiler/conformance 清单，由 [`official-project-suite.ts`](official-project-suite.ts) 分片执行、[`official-project-aggregate.ts`](official-project-aggregate.ts) 对账；真实命令行由 [`official-cli-inventory.ts`](official-cli-inventory.ts) 独立枚举、[`official-cli-suite.ts`](official-cli-suite.ts) 执行可还原调用并逐项记录缺口。
+- [`official-js-inventory.ts`](official-js-inventory.ts) 从 TS 5.9.3 / 6.0.3 固定标签的官方 JavaScript runner 读取其实际注册的配置，生成清单；探针见 [`fixtures/official-js-runner-probe.mjs`](fixtures/official-js-runner-probe.mjs)。清单只记录注册和参考产物：没有 `.errors.txt` 的配置一律 `inferred-zero`，即使存在同配置 `.js`/`.types` 产物也不视为零诊断证明，`verifiedZero` 固定为 0。
 - [`detect-changes.ts`](detect-changes.ts) 和 [`merge-reports.ts`](merge-reports.ts) 分别负责门禁的变化检测、报告合并。
 - [`public-evaluation.ts`](public-evaluation.ts) 组织公开评测，[`persist-public-evaluation.sh`](persist-public-evaluation.sh) 保存结果，[`stage-public-reports.ts`](stage-public-reports.ts) 校验并暂存发布数据。[`native-suite.ts`](native-suite.ts) 服务独立的自有检查器入口。
 
