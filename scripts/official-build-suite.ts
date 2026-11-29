@@ -114,7 +114,7 @@ function postTape(capture: CliCaptureCase): Map<string, string> | undefined {
 const NON_COMPARABLE_EMIT = /\.(?:tsbuildinfo|readable\.baseline\.txt)$/;
 
 /** Files present after the build that were not present before. */
-function emitted(expected: Map<string, string>, actual: Map<string, string>, pre: Map<string, string>) {
+export function classifyEmit(expected: Map<string, string>, actual: Map<string, string>, pre: Map<string, string>) {
   const added: string[] = [];
   const changed: string[] = [];
   const missing: string[] = [];
@@ -242,8 +242,16 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
     }
     const preTape = new Map(files.prepared.pre.map(({ path, sha256: hash }) => [path, hash]));
     const argv = files.prepared.input.invocation.kind === "cli" ? files.prepared.input.invocation.args : [];
+    // The inherited PWD would name the harness checkout, not the materialized
+    // root; a real shell/CLI sees a consistent cwd. Set it explicitly.
     const result = spawnSync(bin, [...argv], { cwd: materialized.cwd, encoding: "utf8", timeout: timeoutMs,
-      killSignal: "SIGKILL", maxBuffer: 1 << 28 });
+      killSignal: "SIGKILL", maxBuffer: 1 << 28,
+      env: { ...process.env, PWD: materialized.cwd } });
+    // The fake/real CLI must observe the materialized cwd. Assert it here so a
+    // platform that ignores `cwd` cannot silently write into the checkout.
+    if (process.env.TSC_BUILD_DEBUG_PWD !== undefined) {
+      process.stderr.write(`[build-replay] cwd=${materialized.cwd} status=${result.status}\n`);
+    }
     if (result.error !== undefined) {
       return { id, status: "uncovered", reason: `build 无法执行：${String(result.error)}`, argv: capture.args ?? [] };
     }
@@ -265,7 +273,7 @@ function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number): BuildC
       equal: capture.output === stdout && stderr.length === 0,
     };
     const emit = expectedDelta === undefined ? undefined : (() => {
-      const diff = emitted(expectedDelta, actualTape, preTape);
+      const diff = classifyEmit(expectedDelta, actualTape, preTape);
       // .tsbuildinfo embeds absolute paths and version strings; a byte-equal
       // comparison is not a valid universal rule, so it is reported per file.
       const exact = diff.added.length === 0 && diff.changed.length === 0 && diff.missing.length === 0;

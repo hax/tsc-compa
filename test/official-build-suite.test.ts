@@ -1,10 +1,7 @@
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
+import { classifyEmit } from "../scripts/official-build-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 
-const PARSER = join(import.meta.dir, "..", "scripts", "official-build-suite.ts");
 const inventory = (captured: readonly unknown[], records: readonly unknown[]) => verifyCliInventory({
   runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", records, captured,
 });
@@ -49,30 +46,30 @@ describe("build inventory contract", () => {
   });
 });
 
-describe.skipIf(!existsSync(PARSER))("build replay tape", () => {
-  test("emitted files compare per category; tsbuildinfo is recorded as not comparable", async () => {
-    // The suite exports nothing (CLI entrypoint); assert its contract by running
-    // it against a real one-project build with a fake bin that emits files.
-    const dir = mkdtempSync(join(tmpdir(), "build-suite-"));
-    const bin = join(dir, "fake-build");
-    writeFileSync(bin, `#!/bin/sh\nprintf 'export {};\\n' > a.js\nprintf '{"version":"x"}' > tsconfig.tsbuildinfo\n`);
-    chmodSync(bin, 0o755);
-    const inv = join(dir, "inventory.json");
-    writeFileSync(inv, JSON.stringify({ runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
-      records: [buildRecord], captured: [{ ...capture, postFiles: [
-        { path: "/work/solution/tsconfig.json", content: "{}" },
-        { path: "/work/solution/a.ts", content: "export {};" },
-        { path: "/work/solution/a.js", content: "export {};\n" },
-        { path: "/work/solution/tsconfig.tsbuildinfo", content: "anything" },
-      ], output: "" }] }));
-    const out = join(dir, "replay.json");
-    const proc = Bun.spawnSync({ cmd: [process.execPath, PARSER, inv, bin, out], cwd: join(import.meta.dir, ".."),
-      stdout: "pipe", stderr: "pipe" });
-    expect(proc.exitCode).toBe(0);
-    const result = JSON.parse(await Bun.file(out).text());
-    expect({ status: result.cases[0].status, reason: result.cases[0].reason }).toMatchObject({ status: "compared" });
-    expect(result.cases[0].emit).toMatchObject({ added: [], changed: [], missing: [], exact: true });
-    expect(result.cases[0].emit.notComparable).toContain("tsconfig.tsbuildinfo");
-    rmSync(dir, { recursive: true, force: true });
+describe("build emit classification", () => {
+  test("compares emitted files but never tsbuildinfo or runner-written baselines", () => {
+    const pre = new Map([["tsconfig.json", "h1"], ["a.ts", "h2"]]);
+    const expected = new Map([
+      ["a.js", "h3"],
+      ["tsconfig.tsbuildinfo", "expected-buildinfo"],
+      ["old/tsconfig.tsbuildinfo.readable.baseline.txt", "runner-written"],
+    ]);
+    const actual = new Map([
+      ["a.js", "h3"],
+      ["tsconfig.tsbuildinfo", "actual-buildinfo"],
+      ["new.tsbuildinfo", "x"],
+    ]);
+    const result = classifyEmit(expected, actual, pre);
+    expect(result).toMatchObject({ added: [], changed: [], missing: [] });
+    expect([...result.notComparable].sort()).toEqual([
+      "new.tsbuildinfo", "old/tsconfig.tsbuildinfo.readable.baseline.txt", "tsconfig.tsbuildinfo",
+    ]);
+  });
+
+  test("a missing or changed real artifact fails the emit axis", () => {
+    const pre = new Map([["tsconfig.json", "h1"]]);
+    expect(classifyEmit(new Map([["a.js", "h3"]]), new Map(), pre)).toMatchObject({ missing: ["a.js"] });
+    expect(classifyEmit(new Map([["a.js", "h3"]]), new Map([["a.js", "h4"]]), pre)).toMatchObject({ changed: ["a.js"] });
+    expect(classifyEmit(new Map(), new Map([["extra.js", "h5"]]), pre)).toMatchObject({ added: ["extra.js"] });
   });
 });
