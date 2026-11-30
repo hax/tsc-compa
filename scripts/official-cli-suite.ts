@@ -4,16 +4,15 @@
 //
 // Input restoration and reference evidence are independent:
 // - an invocation is executable when its complete VFS is rooted at the captured
-//   cwd, its argv is preserved exactly, and every explicit file argument is
-//   present in that VFS;
+//   cwd and its argv is preserved exactly, even when an explicit file in that
+//   command was absent from the official VFS;
 // - a reference is comparable only when the captured output is strict plaintext
 //   whose diagnostic paths can be rebased to the case tree without guessing an
 //   external path.
 //
 // Relative `--project`/`-p`/`--p` values and the default argv are supported.
-// Absolute project paths, help/build/watch, content-mapper hosts, and missing
-// explicit file arguments are recorded as uncovered instead of being rewritten
-// into a different call.
+// Absolute project paths, help/build/watch and content-mapper hosts are
+// recorded as uncovered instead of being rewritten into a different call.
 import { readFileSync, writeFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
@@ -65,7 +64,6 @@ function captureCwd(capture: CliCaptureCase): { cwd: string; prefix: string } {
 }
 
 function filesForCapture(capture: CliCaptureCase): { status: "ok"; files: ProjectFile[]; paths: Set<string> } | { status: "uncovered"; reason: string } {
-  if (capture.files.length === 0) return { status: "ok", files: [], paths: new Set() };
   if (!capture.cwd.startsWith("/") || capture.cwd.includes("\\")) {
     return failure("captured cwd is not an absolute POSIX directory");
   }
@@ -150,6 +148,9 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
     if (CONTENT_MAPPER.has(arg)) return failure("the official content-mapper host is not provided by the real CLI");
   }
   for (const arg of args) {
+    // A response file introduces another argv source, not an explicit root.
+    // The native process is not restricted to this capture's virtual FS.
+    if (arg.startsWith("@")) return failure("argv contains an unverified response file");
     if (isAbsolutePath(arg)) return failure(`argv contains an absolute path; exact argv cannot be preserved after rebasing: ${arg}`);
     if (arg.includes("\\")) return failure(`argv contains a Windows path separator: ${arg}`);
   }
@@ -162,7 +163,8 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
   for (const file of files) {
     const normalized = normalizeRelative(file);
     if (normalized === undefined) return failure(`file argument is not a safe relative path: ${file}`);
-    if (!paths.has(normalized)) return failure(`explicit file argument is absent from the captured VFS: ${file}`);
+    // A missing root is part of the input. The reference Program receipt still
+    // gates comparison; never synthesize a file or remove it from argv.
   }
   // With no file argument and no project argument, tsc falls back to
   // ./tsconfig.json. If that file is genuinely absent from the complete VFS,
