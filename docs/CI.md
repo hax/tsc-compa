@@ -78,7 +78,7 @@ bun scripts/publish-official-coverage.ts --existing-data /path/to/public-report-
   --js-program-calibration=5.9.3 /path/to/executed-inventory-5.9.3.json 280 \
     /path/to/historical-5.9.3 /path/to/reconciled-5.9.3.json /path/to/supplement-5.9.3 \
   --js-program-calibration=6.0.3 /path/to/executed-inventory-6.0.3.json 300 \
-    /path/to/historical-6.0.3 /path/to/reconciled-6.0.3.json /path/to/supplement-6.0.3
+    /path/to/historical-6.0.3 /path/to/reconciled-6.0.3.json /path/to/supplement-a,/path/to/supplement-b
 bun scripts/stage-public-reports-official.ts /path/to/staged-data /path/to/site
 ```
 

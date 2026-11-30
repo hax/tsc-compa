@@ -1069,23 +1069,27 @@ function main(args: string[]): void {
     }
     const [name, version] = flag.split("=", 2);
     const versionArg = version ?? args[index + 1];
-    const versionValue = pinFor(versionArg ?? "");
     const valueIndex = version === undefined ? index + 2 : index + 1;
+    if (!versionArg) throw new Error(`${name} requires a version and a path`);
+    if (name === "--js-program-calibration") {
+      const versionValue = pinFor(versionArg);
+      const [shards, historicalRoot, supplementReconciled, rootList] = args.slice(valueIndex + 1);
+      const roots = rootList?.split(",").filter((entry) => entry.length > 0) ?? [];
+      if (!shards || !historicalRoot || !supplementReconciled || roots.length === 0) {
+        throw new Error("--js-program-calibration requires version, inventory, shards, historical root, reconciled file and comma-separated supplement roots");
+      }
+      (options.jsProgramCalibration ??= []).push({ version: versionValue, input: {
+        version: versionValue as "5.9.3" | "6.0.3", inventory: args[valueIndex]!, shards: Number(shards),
+        historicalRoot, supplementReconciled, supplementRoots: roots } });
+      index = valueIndex + 4;
+    }
+    else {
+    const versionValue = pinFor(versionArg);
     const path = args[valueIndex];
     if (!path) throw new Error(`${name} requires a version and a path`);
     if (name === "--js-inventory") options.jsInventory!.push({ version: versionValue, directory: path });
     else if (name === "--js-projects") options.jsProjects!.push({ version: versionValue, file: path });
     else if (name === "--js-project-calibration") (options.jsProjectCalibration ??= []).push({ version: versionValue, file: path });
-    else if (name === "--js-program-calibration") {
-      const [shards, historicalRoot, supplementReconciled, ...roots] = args.slice(valueIndex + 1);
-      if (!shards || !historicalRoot || !supplementReconciled || roots.length === 0) {
-        throw new Error("--js-program-calibration requires version, inventory, shards, historical root, reconciled file and supplement roots");
-      }
-      (options.jsProgramCalibration ??= []).push({ version: versionValue, input: {
-        version: versionValue as "5.9.3" | "6.0.3", inventory: path, shards: Number(shards),
-        historicalRoot, supplementReconciled, supplementRoots: roots } });
-      index = valueIndex + 4 + roots.length;
-    }
     else if (name === "--program") options.program = { version: versionValue, summary: path };
     else if (name === "--local-program") options.localProgram = { version: versionValue, summary: path };
     else if (name === "--cli") options.cli = { version: versionValue, directory: path };
@@ -1098,6 +1102,7 @@ function main(args: string[]): void {
     }
     else throw new Error(`Unknown argument ${flag}`);
     if (name !== "--cli-fixture") index = valueIndex;
+    }
   }
   if (!out) throw new Error("Missing --out <dir>");
   if (generatedAt !== undefined) options.generatedAt = generatedAt;
