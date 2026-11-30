@@ -486,6 +486,50 @@ kazhiramatsu 的正式发行 `v0.1.0`（`ed173ea`）用上游固定的 Rust 1.93
 这是执行异常，不是选项不支持，也不计为兼容通过。完整性检查拒绝生成报告，因此不把 `v0.1.0` 加入公开评测。
 源码快照 `2b006e0` 仍在原登记和冒烟流程中；它的结果既不替代正式发行的全量结果，也不作为发布依据。
 
+## 2026-11-30：把 TS 7.1 Program 指令写入项目配置的对照
+
+对象是[覆盖说明](TS71-TYPECHECK-SCOPE.md#97-个嵌入-tsconfigjson-的-program-实例)中的 97 个实例，
+不是完整测试集。参考来自 `3e9236361fa97a9e6c685f4833ac457ae2d8c50a` 的官方运行器；实验用
+TS 7.1.0-beta 发布版 async API。官方运行器先读配置并选入口，再把测试指令应用到解析后的选项；
+[v5.9.3 的运行器](https://github.com/microsoft/TypeScript/blob/v5.9.3/src/harness/harnessIO.ts#L386-L402)
+已采用这种分工。保留文件树和链接，仅在实验副本修改项目配置：先按原样打开，
+再把有差异的用例级编译选项写入 `compilerOptions`，最后另试同时写入运行器的三个统一设置
+（`newLine: "crlf"`、`skipDefaultLibCheck: true`、`noErrorTruncation: true`）。不把运行器的
+宿主指令当作编译选项。官方清单解压后的 SHA-256 为
+`a5a92aba69211b78f12ed61257d75e7635132a5cfabd0b67f7a1e9f88413ddc3`。
+
+| 打开方式 | 实际打开 | 结构化诊断与官方相同 |
+| --- | ---: | ---: |
+| 原始配置 | 97 | 83 |
+| 只写入有差异的用例级编译选项 | 97 | 89 |
+| 再写入三个运行器统一设置 | 96 | 84 |
+
+诊断对照检查错误码、位置、消息链和关联信息；把无文件位置的 `-1` 和 `0` 统一处理，不比较诊断列表顺序。
+第三组有 **74** 条同时符合官方最终选项、入口及其顺序、结构化诊断。这是逐案审查的候选范围，不是已验证
+等价的数量。实验采集了生成文件并核对下列正反例，未对全部用例重放官方的类型、符号、解析轨迹及前后两次 Program 检查。
+
+| 用例 | 配置的作用和实测结果 |
+| --- | --- |
+| `sideEffectImports2`（4 种组合） | `include` 决定入口，测试指令生成开关组合。合并后四种设置、入口和零诊断均与官方记录相符，四种都解析到给定的 `register.js`。另做删文件的负对照：只在开启 `noUncheckedSideEffectImports` 时出现 TS2882，与 `noImplicitAny` 无关。四组官方类型和符号基线只列出源码，没有待比的类型或符号注记。 |
+| `declarationEmitJsReExportDefault` | 测试 JS 重新导出时生成的声明，不测选项来源。合并后入口、选项和零诊断均相符，唯一生成文件 `index.d.mts` 的内容与官方基线逐字节相同；不补 `newLine` 则仅有换行差异。 |
+| `deprecatedCompilerOptions2` | 配置中的 `target: "ES3"` 是故意提供的无效值。官方先解析并保留 TS6046，再用指令设置 `es2015` 编译；直接替换配置值会让 TS6046 消失。 |
+| `noEmitAndCompositeListFilesOnly`、`noEmitAndIncrementalListFilesOnly` | 指令是 `listFilesOnly`，写进配置会额外产生 TS6266。这两条不能靠合并该选项重放。 |
+| `moduleResolutionWithSymlinks_notInNodeModules` | 测两个链接按不同路径解析。官方只以 `app.ts` 为入口；普通项目打开还会把两个链接直接列为入口。改写后仍是零诊断且三个 JS 文件内容相符，但入口不同，不能据此判作等价。 |
+| `tsconfigMalformedNonObject`、`defaultRootDirInheritedInclude` | 前者的配置顶层是数组，不应改成对象；后者测 `extends` 带来的入口及诊断来源，补运行器设置会把原本无文件位置的 TS5011 锚到子配置。 |
+
+### 不改原文件：另建配置用 `extends` 继承
+
+在原配置同一目录加一份 `tsconfig.replay.json`，设 `extends` 指向原配置，将本轮选项写进新文件的
+`compilerOptions`，再让发布版 async API 打开新文件。原配置字节不变。97 条都能打开；加齐用例选项和运行器
+统一设置后，83 条结构化诊断相符。暂不计主配置路径必然变为新文件的差异，74 条同时对上最终选项、入口及顺序
+和诊断；其中 70 条与上面的直接改写对照重合。两批都未全量比较类型、符号、解析轨迹和生成文件。
+
+- `deprecatedCompilerOptions2`：新配置覆盖 `target`，但父配置的 TS6046 和其余 7 条诊断仍在原位置。
+- `defaultRootDirInheritedInclude`：入口没有变，却把官方没有文件位置的 TS5011 指向新配置，并在消息中改用了新配置名。
+- `moduleResolutionWithSymlinks_notInNodeModules`：仍多选两个链接文件作入口；`listFilesOnly` 写进新配置仍引入 TS6266。
+
+实验不改用例或运行规则，也不计入官方覆盖；没有启动 GitHub Actions。
+
 ## 后续
 
 - [x] 对齐官方测试框架默认值（结论 2/5）；
