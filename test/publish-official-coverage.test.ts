@@ -771,3 +771,46 @@ test("rejects overlap or absent reasons on Program exclusion rows", () => {
   expect(() => verifyProgramExclusions([source], records, categories)).toThrow("both source-excluded and enumerated");
   expect(() => verifyProgramExclusions([{ ...source, reason: " " }], records, categories)).toThrow("no safe official exclusion reason");
 });
+
+test("local TS7 Program rejects CI attribution and non-pinned receipts", () => withRoot((root) => {
+  const file = program(root);
+  const localProgram = { version: "7.1.0-beta" as const, summary: file };
+  expect(() => buildOfficialCoverage({ localProgram, producer: projectProducer })).toThrow("not a CI producer artifact");
+  expect(() => buildOfficialCoverage({ localProgram })).toThrow("local Program aggregate does not match the fixed replay");
+  expect(() => buildOfficialCoverage({ program: localProgram })).not.toThrow();
+}));
+
+const ts71LocalAggregate = process.env.TSC_TS71_LOCAL_PROGRAM_EVIDENCE;
+test.skipIf(!ts71LocalAggregate)("publishes the fixed local TS7 Program beside the Linux lane and rejects rehashed verdict changes", () => withRoot((root) => {
+  const version = "7.1.0-beta" as const;
+  const local = { version, summary: ts71LocalAggregate! };
+  const data = join(root, "data");
+  const built = buildOfficialCoverage({ program: { version, summary: program(root) }, localProgram: local });
+  expect(() => buildOfficialCoverage({ program: local })).toThrow("pinned TS7 npm Linux/x64 reference");
+  expect(built.index.snapshots.map(({ kind, producer }) => [kind, producer])).toEqual([["ts7-program", null], ["ts7-program-local", null]]);
+  const snap = built.index.snapshots[1]!;
+  expect(snap.counts).toMatchObject({ plannedInstances: 13728, restoredInstances: 13728, executedInstances: 13603, comparedInstances: 13603,
+    uncoveredInstances: 125, uncoveredByStage: { input: 0, invocation: 125, reference: 0, diagnostics: 0 } });
+  expect(snap.selfCalibration).toMatchObject({ pass: 13600, fail: 3 });
+  expect(snap.runnerExclusions).toEqual({ sources: 42, configurations: 1720 });
+  const coverage = join(data, "official-coverage");
+  writeOfficialCoverage(coverage, built);
+  const stage = () => stagePublicOfficialCoverage(data, join(root, "site"));
+  expect(stage()).toEqual({ snapshots: 2, records: 15494 });
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("macOS arm64 本地重放；不是 CI 工件，不替换 Linux/x64 快照");
+  expect(html).toContain("覆盖不完整");
+  const index = join(coverage, "index.json");
+  const writeIndex = (snapshot: typeof snap) => writeFileSync(index, JSON.stringify({ ...built.index, snapshots: [built.index.snapshots[0], snapshot] }));
+  writeIndex({ ...snap, producer: projectProducer });
+  expect(stage).toThrow("not a CI producer artifact");
+  const file = join(coverage, snap.evidence.file);
+  const rows = built.evidence[1]!.records.trimEnd().split("\n").map((line) => JSON.parse(line));
+  const pass = rows.find((row) => row.verdict === "pass");
+  const fail = rows.find((row) => row.verdict === "fail");
+  [pass.verdict, fail.verdict] = [fail.verdict, pass.verdict];
+  const bytes = gzipSync(rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  writeFileSync(file, bytes);
+  writeIndex({ ...snap, evidence: { ...snap.evidence, bytes: bytes.length, sha256: sha256(bytes) } });
+  expect(stage).toThrow("does not match the fixed local Program replay");
+}));
