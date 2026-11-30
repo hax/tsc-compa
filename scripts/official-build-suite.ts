@@ -1,9 +1,7 @@
 // Replay the pinned Go runner's one-shot `tsc -b` invocations with their exact
-// original argv and pre-execution VFS, and compare three independent axes:
-//
-//   1. diagnostics: the real CLI's diagnostics vs the official captured output
-//   2. emit:        the files the real CLI wrote vs the official post-build VFS
-//   3. text:        raw stdout/stderr bytes (reported, never used to pass)
+// original argv and pre-execution VFS. Compare diagnostics, observed file
+// effects, and verified file-list and module-resolution records separately.
+// Raw text equality is supplemental, never used to pass.
 //
 // Nothing here reconstructs a config to "prove" a build. The input is the same
 // file tree the official runner had before execution, and the argv is verbatim.
@@ -19,7 +17,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "../src/adapters/plain-diagnostics.ts";
-import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
+import { normalizeProjectDiagnosticText, parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { materializeProjectInput, type ProjectInput } from "../src/project-input.ts";
 import { processFailure } from "../src/adapters/process-failure.ts";
 import referenceLock from "../config/official-ts71-reference.json" with { type: "json" };
@@ -27,6 +25,8 @@ import { loadFixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { identifyTool } from "../src/provenance.ts";
 import { isRunnerLibraryPath, rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 import { recoverHistoricalBuildLinks } from "./official-build-link-baselines.ts";
+import { buildTraceIdentity, readBuildFileOutput, type BuildFileObservation, type BuildOutputPaths } from "./official-build-file-output.ts";
+import { separateCliResolutionTrace, type ResolutionTrace } from "./official-cli-resolution-trace.ts";
 import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
 
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
@@ -252,40 +252,56 @@ export function classifyEmit(expected: Map<string, string>, actual: Map<string, 
 export interface BuildOutputParse {
   status: "ok" | "unsupported";
   reason?: string;
-  diagnostics: { file?: string; line?: number; col?: number; severity?: string; code: number; message?: string; continuation: readonly string[] }[];
+  diagnostics: { file?: string; line?: number; col?: number; category?: number; severity?: string; code: number; message?: string; continuation: readonly string[] }[];
   actorLines: number;
-  /** Module-resolution trace / explainFiles prose; not a diagnostic axis. */
-  traceLines?: number;
+  files?: BuildFileObservation[];
+  traces?: ResolutionTrace[];
   unknownLines: string[];
 }
 
 // Do not discard arbitrary timestamp-prefixed output. A known timestamp must
 // be followed by one of the orchestrator's standard status messages.
-const BUILD_CLOCK = /^(?:\[(?:HH:MM:SS|\d{2}:\d{2}:\d{2})(?: [AP]M)?\]|\d{1,2}:\d{2}:\d{2}(?: [AP]M)? -)\s*/;
-const BUILD_STATUS = /^(?:Projects in this build:|Project '.+' is (?:out of date|up to date|being forcibly rebuilt|being skipped|up to date with .+)|Building project '.+'|Updating (?:output timestamps|unchanged output timestamps) of project '.+'|A non-dry build would build project '.+'|A non-dry build would update timestamps for project '.+'|A non-dry clean would delete the following files from project '.+')/;
+const BUILD_CLOCK = /^(?:\[(?:HH:MM:SS|\d{2}:\d{2}:\d{2})(?: [AP]M)?\]|\d{1,2}:\d{2}:\d{2}(?: [AP]M)? -)\s+/;
+// The pinned build reporter's non-diagnostic messages. A project-list body
+// is recognized only immediately after its header, not anywhere in the log.
+const BUILD_PROJECTS = /^Projects in this build: *$/;
+const BUILD_STATUS = /^(?:Building project '[^']+'\.\.\.|Updating unchanged output timestamps of project '[^']+'\.\.\.|A non-dry build would (?:build project|update timestamps for output of project) '[^']+'|Project '[^']+' is (?:being forcibly rebuilt|up to date because newest input '[^']+' is older than output '[^']+'|out of date because (?:output file '[^']+' does not exist|config file does not exist\.|it has errors\.|input '[^']+' does not exist\.|output '[^']+' is older than input '[^']+'|buildinfo file '[^']+' indicates that file '[^']+' was root file of compilation but not any more\.|output for it was generated with version '[^']+' that differs with current version '[^']+')))$/;
 // Fixed labels and numeric units from tsc/execute/tsc/statistics.go.
 const AGGREGATE_STATS = /^(?:(?:Projects in scope|Projects built|Timestamps only updates|Aggregate (?:Files|Lines|Identifiers|Symbols|Types|Instantiations|Memory allocs)):\s*\d+|Aggregate Memory used:\s*\d+K|Aggregate (?:Config|BuildInfo read|Parse|Bind|Check|Emit|Changes compute|Total) time:\s*\d+(?:\.\d+)?s)\s*$/;
 const BUILD_PROJECT_LIST = /^ {4}\* (?:[^\r\n]+\.json|[^\r\n]+\.tsbuildinfo)$/;
-const BUILD_FILE_LIST = /^TSFILE: [^\r\n]+$|^\S+\.(?:[cm]?[tj]sx?|json|tsbuildinfo)$/;
-const BUILD_TRACE = /^(?:={8} |Module resolution kind is not specified|Resolving in .* mode with conditions|(?:File|Directory) '.*' (?:does not exist|exists)|'package.json' (?:does not have|has)|Loading module |Searching all ancestor node_modules|Found 'package.json' at |Resolving real path for |\s+(?:Imported via|Matched by|Default library for target|Library referenced via|Part of 'files' list|The file is in the program because|File redirects to file|File is output of project reference source|Root file specified for compilation))/;
+const DIAGNOSTIC_MARKER = /\b(?:error|warning|suggestion|message) TS\d+:/i;
 
-export function parseBuildOutput(root: string, cwd: string, text: string): BuildOutputParse {
-  const normalized = text.replace(/\r\n?/g, "\n");
-  const ANSI = /\x1b\[[0-9;]*m/g;
-  // Split status/actor lines from the diagnostic stream up front: the CLI
-  // adapter's pretty parser must only ever see diagnostics and their snippets.
+export function parseBuildOutput(root: string, cwd: string, text: string, paths?: BuildOutputPaths): BuildOutputParse {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
   const kept: string[] = [];
-  let actorLines = 0;
-  let traceLines = 0;
-  for (const rawLine of normalized.split("\n")) {
-    const line = rawLine.replace(ANSI, "");
-    if (line.trim().length === 0) { kept.push(rawLine); continue; }
-    const rest = line.replace(BUILD_CLOCK, "");
-    if (!/(?:error|warning|suggestion|message) TS\d+:/i.test(rest)) {
-      if (BUILD_STATUS.test(rest) || BUILD_PROJECT_LIST.test(line) || AGGREGATE_STATS.test(line)) { actorLines++; continue; }
-      if (BUILD_TRACE.test(line) || BUILD_FILE_LIST.test(line)) { traceLines++; continue; }
+  const files: BuildFileObservation[] = [], traces: ResolutionTrace[] = [];
+  let actorLines = 0, projectList = false;
+  const unsupported = (reason: string, unknownLines: string[] = []): BuildOutputParse =>
+    ({ status: "unsupported", reason, diagnostics: [], actorLines, unknownLines });
+  for (let i = 0; i < lines.length;) {
+    const raw = lines[i]!;
+    const line = raw.replace(/\x1b\[[0-9;]*m/g, "");
+    const clock = BUILD_CLOCK.exec(line);
+    const rest = clock ? line.slice(clock[0].length) : line;
+    if (!DIAGNOSTIC_MARKER.test(line)) {
+      if (clock && (BUILD_PROJECTS.test(rest) || BUILD_STATUS.test(rest))) {
+        projectList = BUILD_PROJECTS.test(rest); actorLines++; i++; continue;
+      }
+      if (projectList && BUILD_PROJECT_LIST.test(line)) { actorLines++; i++; continue; }
+      if (raw === line && AGGREGATE_STATS.test(line)) { actorLines++; i++; continue; }
     }
-    kept.push(rawLine);
+    projectList = false;
+    if (paths !== undefined && raw.startsWith("======== Resolving module")) {
+      const trace = separateCliResolutionTrace(lines.slice(i), root, (absolute, role, module) => buildTraceIdentity(absolute, role, module, paths));
+      if (trace.status !== "ok") return unsupported(trace.reason);
+      traces.push(...trace.traces); i += trace.next; continue;
+    }
+    if (paths !== undefined && !DIAGNOSTIC_MARKER.test(raw)) {
+      const entry = readBuildFileOutput(lines, i, paths);
+      if (entry && "gap" in entry) return unsupported(entry.gap);
+      if (entry) { files.push(entry.observation); i = entry.next; continue; }
+    }
+    kept.push(raw); i++;
   }
   const diagnosticText = kept.join("\n");
   const parsed = looksLikePrettyDiagnostics(diagnosticText)
@@ -308,10 +324,13 @@ export function parseBuildOutput(root: string, cwd: string, text: string): Build
     return { status: "unsupported", reason: `build 输出含未分类行：${String(parsedLines[0]).slice(0, 80)}`,
       diagnostics: [], actorLines, unknownLines: parsedLines.map(String) };
   }
+  const plain = !looksLikePrettyDiagnostics(diagnosticText);
+  const normalize = (value: string) => plain ? normalizeProjectDiagnosticText(root, value) : value;
   return {
-    status: "ok", actorLines, traceLines, unknownLines: [],
-    diagnostics: parsed.diagnostics.map((d) => ({ file: d.file, line: d.line, col: d.col, severity: d.severity, code: d.code, message: d.message,
-      continuation: (d.fullText ?? "").split("\n").slice(1) })),
+    status: "ok", actorLines, files, traces, unknownLines: [],
+    diagnostics: parsed.diagnostics.map((d) => ({ file: d.file, line: d.line, col: d.col, severity: d.severity, category: d.category ?? (d.severity === "error" ? 1 : d.severity === "warning" ? 0 : undefined), code: d.code,
+      message: d.message === undefined ? undefined : normalize(d.message),
+      continuation: (d.fullText ?? "").split("\n").slice(1).map(normalize) })),
   };
 }
 
@@ -331,8 +350,10 @@ export interface BuildCaseResult {
   };
   emit?: { expectedFiles: number; actualFiles: number } & ReturnType<typeof classifyEmit>;
   text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; actualSha256: string; equal: boolean };
-  /** Orchestrator status lines and trace prose: counted, never compared. */
-  actor?: { expectedLines: number; actualLines: number; expectedTrace: number; actualTrace: number };
+  /** Orchestrator status lines are presentation, not diagnostics. */
+  actor?: { expectedLines: number; actualLines: number };
+  fileOutput?: { official: readonly BuildFileObservation[]; candidate: readonly BuildFileObservation[]; sameFileIdentities: boolean; sameRecordedReasons: boolean };
+  resolution?: { official: readonly ResolutionTrace[]; candidate: readonly ResolutionTrace[]; sameResolutions: boolean };
   pre?: readonly ({ path: string; sha256: string } | { path: string; target: string })[];
   libraryInputs?: readonly { path: string; sha256: string; bytes: number }[];
   libraryBinarySha256?: string;
@@ -431,20 +452,52 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
     const emit = unavailableEmit !== undefined || expectedTape === undefined || actualTape === undefined ? undefined : {
       expectedFiles: expectedTape.size, actualFiles: actualTape.size, ...classifyEmit(expectedTape, actualTape, preTape, files.missingPostLinks),
     };
-    const officialParsed = parseBuildOutput(files.virtualRoot, capture.cwd, capture.output);
-    const actualParsed = parseBuildOutput(materialized.root, materialized.cwd, `${stdout}\n${stderr}`);
-    const actor = { expectedLines: officialParsed.actorLines, actualLines: actualParsed.actorLines,
-      expectedTrace: officialParsed.traceLines ?? 0, actualTrace: actualParsed.traceLines ?? 0 };
-    const hasTrace = (officialParsed.traceLines ?? 0) > 0 || (actualParsed.traceLines ?? 0) > 0;
-    const diagnostics = gap !== undefined ? { equal: null, reason: gap } : hasTrace
-      ? { equal: null, reason: "输出含 --traceResolution / --explainFiles 文本；该轴未与单进程 CLI 比较" }
-      : officialParsed.status !== "ok" || actualParsed.status !== "ok"
-      ? { equal: null, reason: officialParsed.status !== "ok"
+    const receiptLibraries = new Set(proof?.receipts.flatMap(({ defaultLibs }) => defaultLibs
+      .filter(({ path }) => path.startsWith(defaultLibPrefix)).map(({ path }) => path.slice(defaultLibPrefix.length))));
+    const regularPaths = (tape: Map<string, string> | undefined) => new Set([...(tape ?? [])]
+      .filter(([path, value]) => !path.startsWith("/") && !value.startsWith("symlink:")).map(([path]) => path));
+    const available = (tape: Map<string, string> | undefined) => new Set([...regularPaths(preTape), ...regularPaths(tape)]);
+    const links = (tape: Map<string, string> | undefined) => new Map([...(tape ?? [])]
+      .filter(([path, value]) => !path.startsWith("/") && value.startsWith("symlink:"))
+      .map(([path, value]) => [path, value.slice("symlink:".length)]));
+    const bundledNames = proof === undefined ? undefined : new Set(proof.fixture.libHashes.keys());
+    const officialParsed = parseBuildOutput(files.virtualRoot, capture.cwd, capture.output, {
+      root: files.virtualRoot, cwd: capture.cwd, files: available(expectedTape), emitted: regularPaths(expectedTape),
+      // The trace itself attests an alias at resolution time. Use the initial
+      // VFS to identify it; this does not reconstruct a missing final link.
+      links: new Map([...links(preTape), ...links(expectedTape)]),
+      libraryRoot: defaultLibPrefix, libraries: receiptLibraries, bundledNames,
+    });
+    // Parse stderr separately: it cannot extend or supply a stdout frame.
+    const actualParsed = parseBuildOutput(materialized.root, materialized.cwd, stdout, {
+      root: materialized.root, cwd: materialized.cwd, files: available(actualTape), emitted: regularPaths(actualTape),
+      links: new Map([...links(preTape), ...links(actualTape)]),
+      libraryRoot: dirname(program), libraries: receiptLibraries, bundledNames,
+    });
+    const actualError = parseBuildOutput(materialized.root, materialized.cwd, stderr);
+    const actor = { expectedLines: officialParsed.actorLines, actualLines: actualParsed.actorLines };
+    const parsedBoth = officialParsed.status === "ok" && actualParsed.status === "ok" && actualError.status === "ok";
+    const officialFiles = officialParsed.files ?? [], actualFiles = actualParsed.files ?? [];
+    const fileIdentities = (items: readonly BuildFileObservation[]) => items.map(({ kind, file }) => [kind, file]);
+    const fileOutput = parsedBoth && (officialFiles.length > 0 || actualFiles.length > 0) ? { official: officialFiles,
+      candidate: actualFiles, sameFileIdentities: JSON.stringify(fileIdentities(officialFiles)) === JSON.stringify(fileIdentities(actualFiles)),
+      sameRecordedReasons: JSON.stringify(officialFiles.map(({ reasons }) => reasons)) === JSON.stringify(actualFiles.map(({ reasons }) => reasons)) } : undefined;
+    const officialTraces = officialParsed.traces ?? [], actualTraces = actualParsed.traces ?? [];
+    const traceIdentities = (items: readonly ResolutionTrace[]) => items.map(({ lines: _lines, ...resolution }) => resolution);
+    const resolution = parsedBoth && (officialTraces.length > 0 || actualTraces.length > 0) ? { official: officialTraces,
+      candidate: actualTraces, sameResolutions: JSON.stringify(traceIdentities(officialTraces)) === JSON.stringify(traceIdentities(actualTraces)) } : undefined;
+    const listOnly = argv.some((arg) => /^--?listfilesonly(?:=|$)/i.test(arg));
+    const diagnostics = gap !== undefined ? { equal: null, reason: gap } : listOnly
+      ? { equal: null, reason: "--listFilesOnly 不执行完整类型检查" }
+      : !parsedBoth ? { equal: null, reason: officialParsed.status !== "ok"
           ? `官方输出无法解析：${officialParsed.reason ?? "unknown"}`
-          : `候选输出无法解析：${actualParsed.reason ?? "unknown"}` }
+          : `候选输出无法解析：${actualParsed.reason ?? actualError.reason ?? "unknown"}` }
+      : (capture.status !== 0 && !officialParsed.diagnostics.some(({ severity }) => severity === "error")) ||
+          (result.status !== 0 && ![...actualParsed.diagnostics, ...actualError.diagnostics].some(({ severity }) => severity === "error"))
+      ? { equal: null, reason: "构建以非零状态退出，但未取得对应的错误诊断" }
       : (() => {
-          const expectedCodes = officialParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null, d.continuation]));
-          const actualCodes = actualParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.severity ?? null, d.code, d.message ?? null, d.continuation]));
+          const expectedCodes = officialParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.category ?? null, d.code, d.message ?? null, d.continuation]));
+          const actualCodes = [...actualParsed.diagnostics, ...actualError.diagnostics].map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.category ?? null, d.code, d.message ?? null, d.continuation]));
           return {
             expectedCount: expectedCodes.length, actualCount: actualCodes.length,
             expectedSha256: sha256(JSON.stringify(expectedCodes)), actualSha256: sha256(JSON.stringify(actualCodes)),
@@ -453,7 +506,7 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
           };
         })();
     const status = emit?.scope === "project-tree" && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
-    return { id, restored: true, executed: true, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap, ...libraryProof,
+    return { id, restored: true, executed: true, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap, ...libraryProof, fileOutput, resolution,
       ...(files.missingPostLinks.length === 0 ? {} : { unobservedPostLinks: files.missingPostLinks }), text, actor };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -497,6 +550,10 @@ async function main(args: string[]): Promise<void> {
     crashed: results.filter((result) => result.status === "crash").length,
     timedOut: results.filter((result) => result.status === "timeout").length,
     uncovered: results.filter((result) => result.status === "uncovered").length,
+    fileOutputCompared: results.filter((result) => result.fileOutput !== undefined).length,
+    fileOutputIdentitiesEqual: results.filter((result) => result.fileOutput?.sameFileIdentities === true).length,
+    resolutionCompared: results.filter((result) => result.resolution !== undefined).length,
+    resolutionEqual: results.filter((result) => result.resolution?.sameResolutions === true).length,
     diagnosticsCompared: results.filter((result) => typeof result.diagnostics?.equal === "boolean").length,
     fileEffectsCompared: results.filter((result) => result.emit?.scope === "project-tree").length,
     partialFileEffectsCompared: results.filter((result) => result.emit?.scope === "observed-files-only").length,
@@ -504,7 +561,8 @@ async function main(args: string[]): Promise<void> {
     diagnosticsEqual: results.filter((result) => result.diagnostics?.equal === true).length,
     scopedEmitEqual: results.filter((result) => result.emit?.scope === "project-tree" && result.emit.scopedEqual).length,
     coherentScopedMatches: results.filter((result) => result.status === "diagnostics-and-emit" && result.process?.sameExit === true &&
-      result.diagnostics?.equal === true && result.emit?.scopedEqual === true).length,
+      result.diagnostics?.equal === true && result.emit?.scopedEqual === true && result.fileOutput?.sameFileIdentities !== false && result.fileOutput?.sameRecordedReasons !== false &&
+      result.resolution?.sameResolutions !== false).length,
     textEqual: results.filter((result) => result.text?.equal === true).length,
     cases,
   };

@@ -195,3 +195,81 @@ printf '// changed\\n' > "$lib/lib.d.ts"
     expect(runOne(own, checker, 5_000, proof)).toMatchObject({ status: "uncovered", reason: expect.stringContaining("共享声明库已改变") });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+const outputPaths = {
+  root: "/work/solution", cwd: "/work/solution", libraryRoot: "/work/typescript", libraries: new Set(["lib.d.ts"]),
+  bundledNames: new Set(["lib.dom.d.ts"]), files: new Set(["a.ts", "b.d.ts", "tsconfig.json", "node_modules/@typescript/lib-dom/index.d.ts"]),
+  emitted: new Set(["a.js"]),
+};
+
+const from = "/work/solution/a.ts";
+const start = `======== Resolving module './b' from '${from}'. ========`;
+const step = "File '/work/solution/b.d.ts' exists - use it as a name resolution result.";
+const end = "======== Module name './b' was successfully resolved to '/work/solution/b.d.ts'. ========";
+const note = "a.ts(1,1): error TS2307: Bad import.";
+const explain = "../typescript/lib.d.ts\n   Default library for target 'ES2026'\na.ts\n   Part of 'files' list in tsconfig.json";
+const parseOutput = (text: string) => parseBuildOutput(outputPaths.root, outputPaths.cwd, text, outputPaths);
+
+test("Build keeps repeated multi-project file lists, verified trace frames, and diagnostics separate", () => {
+  const project1 = "[HH:MM:SS AM] Building project 'tsconfig.json'...";
+  const project2 = "[01:02:03 AM] Building project 'other/tsconfig.json'...";
+  const output = [project1, start, step, end, note, "TSFILE: /work/solution/a.js", explain, project2, explain, ""].join("\n");
+  expect(parseOutput(output)).toMatchObject({ status: "ok", actorLines: 2,
+    files: [
+      { kind: "emitted", file: "a.js" }, { kind: "explain", file: "@official-lib/lib.d.ts" }, { kind: "explain", file: "a.ts" },
+      { kind: "explain", file: "@official-lib/lib.d.ts" }, { kind: "explain", file: "a.ts" },
+    ], traces: [{ module: "./b", from: "a.ts", resolved: "b.d.ts", lines: [start, step, end] }],
+    diagnostics: [{ file: "a.ts", code: 2307, continuation: [] }],
+  });
+  expect(parseOutput(`${note}\n  The file is in the program because:\n    Part of 'files' list in tsconfig.json\n`))
+    .toMatchObject({ status: "ok", diagnostics: [{ code: 2307,
+      continuation: ["  The file is in the program because:", "    Part of 'files' list in tsconfig.json"] }] });
+  expect(parseOutput("error TS6053: File '/work/solution/x.ts' not found.")).toMatchObject({
+    status: "ok", diagnostics: [{ code: 6053, message: "File 'x.ts' not found." }],
+  });
+});
+
+test("Build does not discard unknown files, malformed trace frames, fake status, or diagnostics concealed in either block", () => {
+  const synthetic = "/work/solution/__lib_node_modules_lookup_lib.dom.d.ts__.ts";
+  const lib = (directory: string, module: string) => [
+    `======== Resolving module '${module}' from '${directory}'. ========`,
+    `======== Module name '${module}' was successfully resolved to '/work/solution/node_modules/@typescript/lib-dom/index.d.ts'. ========`,
+  ].join("\n");
+  expect(parseOutput(lib(synthetic, "@typescript/lib-dom"))).toMatchObject({ status: "ok", traces: [{ from: synthetic.split("/").at(-1) }] });
+  for (const invalid of [
+    lib(synthetic, "@typescript/lib-es5"), lib(synthetic.replace("/solution/", "/solution/unknown/"), "@typescript/lib-dom"),
+    `${start}\n${step}`, `${start}\n${note}\n${end}`, `${start}\n${step}\n${end.replace("b.d.ts", "missing.d.ts")}`,
+    "TSFILE: /other/a.js", "/other/a.ts\n   Part of 'files' list in tsconfig.json",
+    "a.ts\n   unknown explanation", `a.ts\n   ${note}`, "    * a.json",
+    "[00:00:00 AM] Project 'a.json' is out of date because of an unknown failure",
+  ]) expect(parseOutput(invalid)).toMatchObject({ status: "unsupported" });
+});
+
+test("successful parse without an error cannot explain a failed build; a list-only invocation cannot prove a clean check", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-official-build-no-errors-"));
+  try {
+    const checker = join(root, "tsc");
+    writeFileSync(checker, "#!/bin/sh\nexit 1\n");
+    chmodSync(checker, 0o700);
+    const proof = { fixture: { libHashes: new Map<string, string>(), syntheticLibBytes: 0 },
+      receipts: [{ id: capture.id, pass: "build" as const, sourceFileCount: 1, defaultLibs: [], testLibs: [] }] };
+    expect(runOne({ ...capture, output: "", status: 1 }, checker, 5_000, proof)).toMatchObject({
+      status: "partial", diagnostics: { equal: null, reason: expect.stringContaining("未取得对应的错误诊断") },
+    });
+    writeFileSync(checker, "#!/bin/sh\nexit 0\n");
+    expect(runOne({ ...capture, output: "", args: ["--b", "--listFilesOnly"] }, checker, 5_000, proof)).toMatchObject({
+      status: "partial", diagnostics: { equal: null, reason: expect.stringContaining("不执行完整类型检查") },
+    });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("Build preserves a verified symlink alias in a trace and rejects an escape", () => {
+  const alias = end.replace("/b.d.ts", "/pkg/b.d.ts");
+  const paths = { ...outputPaths, files: new Set([...outputPaths.files, "packages/b.d.ts"]), links: new Map([["pkg", "packages"]]) };
+  expect(parseBuildOutput(paths.root, paths.cwd, `${start}\n${alias}`, paths))
+    .toMatchObject({ status: "ok", traces: [{ resolved: "pkg/b.d.ts" }] });
+  for (const target of ["../packages", "pkg"]) {
+    expect(parseBuildOutput(paths.root, paths.cwd, `${start}\n${alias}`, { ...paths, links: new Map([["pkg", target]]) }))
+      .toMatchObject({ status: "unsupported" });
+  }
+});
