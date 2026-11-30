@@ -1,0 +1,7 @@
+{
+  "light": true,
+  "runners": [
+    "fourslash"
+  ],
+  "runUnitTests": false
+}
