@@ -60,10 +60,12 @@ test.skipIf(!pinnedCheckout)("checks all twelve fixed cases, including diagnosti
   const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
   const root = mkdtempSync(join(tmpdir(), "tsc-overlay-tests-"));
   const output = join(root, "report.json");
   try {
-    execFileSync(process.execPath, ["scripts/official-ts71-config-overlay.ts", pinnedCheckout!, output]);
+    const script = fileURLToPath(new URL("../scripts/official-ts71-config-overlay.ts", import.meta.url));
+    execFileSync(process.execPath, [script, pinnedCheckout!, output]);
     const report = JSON.parse(readFileSync(output, "utf8"));
     expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 12, selected: 12 });
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
