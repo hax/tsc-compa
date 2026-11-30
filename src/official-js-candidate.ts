@@ -227,10 +227,15 @@ export function jsReferenceProjectionGap(ts: JsCompiler, input: OfficialJsProgra
 }
 
 /** Separate Programs with the *same* compiler host, as in compilerImpl.ts. */
-export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput, files: Map<string, string>): JsCandidateRun {
+export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput, files: Map<string, string>,
+  onCandidateStart?: () => void): JsCandidateRun {
   const reason = jsCandidateInputGap(input);
   if (reason !== undefined) return { status: "uncovered", stage: "input", reason };
+  let vfs;
+  try { vfs = officialJsVfs(input, files); }
+  catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   const originalFiles = new Map(files);
+  onCandidateStart?.();
   let prepared;
   try { prepared = candidateProgram(ts, input, files); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
@@ -245,9 +250,6 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   const cwd = input.vfsCwd;
   const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
   const defaultLibLocation = "/.ts";
-  let vfs;
-  try { vfs = officialJsVfs(input, files); }
-  catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   const outputs = new Map<string, string>();
   const sources = new Map<string, ts.SourceFile>();
   const host: ts.CompilerHost = {

@@ -118,6 +118,16 @@ test("the published JS checker parses the original config and its dependencies, 
   expect(executeJsCandidate(compiler, oldCapture, files)).toMatchObject({ status: "uncovered", stage: "input" });
 });
 
+test("candidate invocation starts only after the virtual input is ready", () => {
+  const { input, files } = fixture();
+  let observed = 0;
+  const start = () => observed++;
+  expect(executeJsCandidate(compiler, input, new Map(), start)).toMatchObject({ status: "uncovered", stage: "input" });
+  expect(observed).toBe(0);
+  expect(executeJsCandidate(compiler, input, files, start)).toMatchObject({ status: "executed" });
+  expect(observed).toBe(1);
+});
+
 test("missing, partial and inconsistent phase evidence never erase an official reference", () => {
   const { input, raw } = fixture();
   expect(officialJsPhaseEvidence(undefined, input)).toMatchObject({ status: "uncovered" });
