@@ -4,7 +4,7 @@ import ts6 from "typescript-6-0";
 import { compareCase } from "../src/compare.ts";
 import { executeJsCandidate, jsPhaseDiagnostics, jsReferenceProjectionGap, jsReplayGap, type JsCompiler } from "../src/official-js-candidate.ts";
 import { buildOfficialJsProgramInput, verifyOfficialJsProgramInput, type RawOfficialJsProgramInput } from "../src/official-js-program.ts";
-import { officialJsPhaseEvidence, validateJsPhaseTrace } from "../src/official-js-phases.ts";
+import { combinedJsPhaseVerdict, officialJsPhaseEvidence, validateJsPhaseTrace } from "../src/official-js-phases.ts";
 import { phaseObserver } from "../src/official-js-phase-observer.mjs";
 import { sha256 } from "../src/provenance.ts";
 
@@ -279,6 +279,16 @@ test("config parse errors with a relative AST keep their official fileName and p
   expect(result.actual.some(({ code }) => code === 5023)).toBe(false);
 });
 
+test("candidate invocation starts only after the virtual input is ready", () => {
+  const { input, files } = fixture();
+  let observed = 0;
+  const start = () => observed++;
+  expect(executeJsCandidate(compiler, input, new Map(), start)).toMatchObject({ status: "uncovered", stage: "input" });
+  expect(observed).toBe(0);
+  expect(executeJsCandidate(compiler, input, files, start)).toMatchObject({ status: "executed" });
+  expect(observed).toBe(1);
+});
+
 test("missing, partial and inconsistent phase evidence never erase an official reference", () => {
   const { input, raw } = fixture();
   expect(officialJsPhaseEvidence(undefined, input)).toMatchObject({ status: "uncovered" });
@@ -304,4 +314,36 @@ test("contradictory stage data cannot be used for a verdict", () => {
   const changed = structuredClone(result.phases);
   changed.post.sources.at(-1)!.sha256 = "0".repeat(64);
   expect(jsReplayGap(input, result.phases, changed, files)).toContain("unverified source bytes");
+});
+
+
+test("legacy phase note does not hide either pass or become a compiler diagnostic", () => {
+  const { input, files } = fixture();
+  const result = executeJsCandidate(compiler, input, files);
+  if (result.status !== "executed" || !("phases" in result)) throw new Error(JSON.stringify(result));
+  const trace = structuredClone(result.phases);
+  const pre = trace.pre!;
+  const postError = trace.post.diagnostics.find((d) => d.code === 2322)!;
+  pre.groups.find(({ name }) => name === "semantic")!.diagnostics = [];
+  pre.sorted = pre.sorted.filter(({ code }) => code !== 2322);
+  pre.diagnostics = pre.sorted;
+  const note = { ...postError, file: null, start: null, length: null, code: -1,
+    message: `Pre-emit (${pre.diagnostics.length}) and post-emit (${trace.post.diagnostics.length}) diagnostic counts do not match!`, messageChain: null,
+    related: [{ ...postError, file: null, start: null, length: null, code: -1, message: "The excess diagnostics are:", messageChain: null, related: [] }, postError] };
+  trace.selection = "pre-plus-note";
+  trace.diagnostics = [...pre.diagnostics, note];
+  expect(validateJsPhaseTrace(trace)).toBe(trace);
+  expect(jsReplayGap(input, trace, result.phases, files)).toBeUndefined();
+  expect(jsPhaseDiagnostics(trace, input.vfsCwd, files).some(({ code }) => code === -1 || code === 2322)).toBe(false);
+  expect(jsPhaseDiagnostics(trace.post, input.vfsCwd, files).some(({ code }) => code === 2322)).toBe(true);
+  const bad = structuredClone(trace);
+  bad.diagnostics.at(-1)!.related[1] = { ...postError, code: 1234 };
+  expect(() => validateJsPhaseTrace(bad)).toThrow("not a member of the longer pass");
+});
+
+
+test("post-phase discrepancies cannot be masked by an identical shorter list", () => {
+  expect(combinedJsPhaseVerdict("pass", "pass", "fail")).toBe("fail");
+  expect(combinedJsPhaseVerdict("pass", undefined, "unknown")).toBe("unknown");
+  expect(combinedJsPhaseVerdict("pass", "pass", "pass")).toBe("pass");
 });

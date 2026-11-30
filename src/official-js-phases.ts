@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { OfficialJsProgramDiagnostic, OfficialJsProgramInput } from "./official-js-program.ts";
+import type { Verdict } from "./comparison.ts";
 import type { MessageChain } from "./types.ts";
 
 export interface JsPhaseDiagnostic extends OfficialJsProgramDiagnostic {
@@ -131,10 +132,33 @@ export function validateJsPhaseTrace(value: unknown): JsPhasesObserved {
   const selected = choice === "pre-plus-note" ? a! : b;
   requireEvidence(isDeepStrictEqual(trace.diagnostics.slice(0, selected.length), selected), "selected diagnostics contradict the recorded pass");
   const note = trace.diagnostics[selected.length];
-  requireEvidence(choice === "post" ? note === undefined : trace.diagnostics.length === selected.length + 1 && note?.code === -1 &&
-    note.message.startsWith(`Pre-emit (${a!.length}) and post-emit (${b.length}) diagnostic counts do not match!`) &&
-    note.related[0]?.code === -1 && note.related[0].message === "The excess diagnostics are:", "missing or invalid TS-1 selection note");
+  if (choice === "post") requireEvidence(note === undefined, "unexpected TS-1 selection note");
+  else {
+    requireEvidence(trace.diagnostics.length === selected.length + 1 && note?.code === -1 && note.start === null && note.length === null &&
+      note.message.startsWith(`Pre-emit (${a!.length}) and post-emit (${b.length}) diagnostic counts do not match!`) &&
+      note.related[0]?.code === -1 && note.related[0].file === null && note.related[0].start === null && note.related[0].length === null &&
+      note.related[0].message === "The excess diagnostics are:", "missing or invalid TS-1 selection note");
+    const longer = choice === "pre-plus-note" ? b : a!;
+    // The runner appends the longer pass's excess in its native diagnostic
+    // order. Membership is checked without using the append as a verdict.
+    let cursor = 0;
+    for (const extra of note.related.slice(1)) {
+      requireEvidence(extra.code >= 0, "non-compiler diagnostic in the TS-1 excess list");
+      const index = longer.findIndex((d, i) => i >= cursor && isDeepStrictEqual(d, extra));
+      requireEvidence(index >= 0, "TS-1 excess is not a member of the longer pass");
+      cursor = index + 1;
+    }
+    // Reference membership in the official baseline is also checked by
+    // officialJsPhaseEvidence. Compare complete pre/post lists independently;
+    // the synthetic note cannot hide a real diagnostic missing in either pass.
+  }
   return trace;
+}
+
+/** A difference in either of the official checks cannot be hidden by the shorter selected list. */
+export function combinedJsPhaseVerdict(selected: Verdict, pre: Verdict | undefined, post: Verdict): Verdict {
+  const verdicts = pre === undefined ? [selected, post] : [selected, pre, post];
+  return verdicts.includes("fail") ? "fail" : verdicts.includes("unknown") ? "unknown" : "pass";
 }
 
 /** Invalid optional phase data never discards a verified input or reference. */

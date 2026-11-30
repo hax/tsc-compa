@@ -3,7 +3,7 @@
 //
 // Usage:
 //   bun scripts/official-js-program.ts capture <5.9.3|6.0.3> <runner-root> <output> \
-//     [--inventory=PATH] [--grep=REGEX] [--phases]
+//     [--inventory=PATH] [--grep=REGEX] [--phases] [--shard=INDEX/TOTAL]
 //   bun scripts/official-js-program.ts verify <input.json> [<pinned-checkout> <executed-inventory.json>]
 //
 // Capture loads the pinned bundle from disk, wraps `Compiler.compileFiles` (and
@@ -13,9 +13,8 @@
 // numeric values are release-specific. --phases additionally observes the
 // pinned JS compiler internals in memory and never changes the runner files.
 //
-// Full capture without `--grep` requires `--inventory=` and must reconcile every
-// inventory instance. Any missing record, duplicate, or failed baseline
-// comparison aborts instead of silently shrinking coverage.
+// A full or sharded capture uses the inventory to reconcile each planned ID.
+// Missing records, duplicates, and failed baselines are retained as explicit gaps.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,6 +28,7 @@ import {
   type OfficialJsProgramDiagnostic, type OfficialJsProgramInput, type RawOfficialJsProgramInput,
 } from "../src/official-js-program.ts";
 import { sha256 } from "../src/provenance.ts";
+import { officialJsProgramShard, officialJsProgramSuiteTitle } from "../src/official-js-program-shard.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { decodeCaseText } from "../src/discover.ts";
 import { verifyDocumentsAgainstExecution } from "./reconcile-official-js-program.ts";
@@ -89,12 +89,13 @@ interface InventoryEntry {
   id: string;
   source: string;
   label: string;
+  suite: string;
 }
 
 function inventoryEntries(path: string, version: OfficialJsVersion): InventoryEntry[] {
   const inventory = verifyOfficialJsInventory(JSON.parse(readFileSync(path, "utf8")));
   if (inventory.authority.corpus.version !== version) throw new Error(`inventory ${path} is for ${inventory.authority.corpus.version}, expected ${version}`);
-  return inventory.entries.map((entry) => ({ id: entry.id, source: entry.source, label: entry.configuration.label }));
+  return inventory.entries.map((entry) => ({ id: entry.id, source: entry.source, label: entry.configuration.label, suite: entry.suite }));
 }
 
 function readCapture(path: string, version: OfficialJsVersion): ProgramCapture {
@@ -316,7 +317,7 @@ export function reconcileProgramReference(items: readonly OfficialJsProgramInput
         entry.source !== item.source || entry.configuration.label !== item.label || !entry.configuration.execution?.baselinePassed) {
       throw new Error(`${item.id}: missing, duplicate or mismatched official execution identity`);
     }
-    const title = `${entry.suite} tests for tests/cases/${entry.source}${item.label === "" ? "" : ` (${item.label})`}`;
+    const title = officialJsProgramSuiteTitle({ suite: entry.suite, source: entry.source, label: item.label });
     const source = readFileSync(join(checkout, "tests/cases", entry.source));
     if (item.options.configInput !== undefined && item.options.configInput.sourceSha256 !== sha256(decodeCaseText(source))) {
       stageGaps.push({ id: item.id, reason: "Config parser did not observe the pinned case source" });
@@ -331,9 +332,10 @@ export function reconcileProgramReference(items: readonly OfficialJsProgramInput
     if (entry.reference.path !== null) {
       const bytes = readFileSync(join(checkout, "tests/baselines/reference", entry.reference.path));
       if (sha256(bytes) !== entry.reference.sha256) throw new Error(`${item.id}: official baseline bytes changed`);
-      const baseline = readOfficialDiagnostics(bytes.toString("utf8"));
+      const baseline = readOfficialDiagnostics(bytes.toString("utf8"), undefined, { legacyJsPhaseNote: true });
       if (baseline.status !== "ok") stageGaps.push({ id: item.id, reason: baseline.reason });
-      else if (identity(baseline.diagnostics) !== identity(item.reference.diagnostics)) {
+      else if (identity(baseline.diagnostics) !== identity(item.reference.diagnostics) ||
+          baseline.diagnostics.find(({ code }) => code === -1)?.message !== item.reference.diagnostics.find(({ code }) => code === -1)?.message) {
         throw new Error(`${item.id}: diagnostic codes or categories disagree with the published baseline`);
       }
     }
@@ -373,10 +375,15 @@ function capture(): void {
   const grep = rest.find((arg) => arg.startsWith("--grep="))?.slice("--grep=".length);
   const inventoryPath = rest.find((arg) => arg.startsWith("--inventory="))?.slice("--inventory=".length);
   const phases = rest.includes("--phases");
-  if (phases && !grep) throw new Error("--phases requires a bounded --grep selection");
-  const expected = grep === undefined
+  const shard = rest.find((arg) => arg.startsWith("--shard="))?.slice("--shard=".length);
+  if (shard !== undefined && (!inventoryPath || grep !== undefined || !phases)) {
+    throw new Error("--shard requires --inventory and --phases, without --grep");
+  }
+  if (phases && !grep && shard === undefined) throw new Error("--phases requires --grep or --shard");
+  const inventory = grep === undefined
     ? inventoryEntries(inventoryPath ?? join(".cache", `official-js-inventory-${version}.json`), version)
     : inventoryPath === undefined ? undefined : inventoryEntries(inventoryPath, version);
+  const expected = shard === undefined ? inventory : officialJsProgramShard(inventory!, shard);
   if (grep === undefined && expected === undefined) throw new Error("full program capture requires a verified inventory");
   const commit = checkoutCommit(runnerRoot);
   if (commit !== pin.commit) throw new Error(`runner checkout HEAD ${commit} is not pinned ${pin.commit}`);
@@ -385,9 +392,10 @@ function capture(): void {
   writeFileSync(configPath, JSON.stringify(PROGRAM_CONFIG));
   const capturePath = join(probeDir, "capture.json");
   try {
-    const args = [PROGRAM_CAPTURE_SOURCE, runnerRoot, configPath, capturePath];
-    if (grep !== undefined) args.push(grep);
-    if (phases) args.push("--phases");
+    const selection = join(probeDir, "selection.json");
+    if (shard !== undefined) writeFileSync(selection, JSON.stringify(expected!.map(officialJsProgramSuiteTitle)));
+    const args = [PROGRAM_CAPTURE_SOURCE, runnerRoot, configPath, capturePath, grep ?? "", phases ? "--phases" : ""];
+    if (shard !== undefined) args.push(selection);
     // The opt-in observer uses the Node CommonJS loader at the original bundle path.
     const run = spawnSync(phases ? "node" : process.execPath, args, { cwd: runnerRoot, encoding: "utf8", timeout: phases ? 120_000 : 60 * 60_000 });
     if (run.status !== 0) throw new Error(`official program capture failed (${run.status}): ${run.stderr || run.stdout || run.error}`);
@@ -413,8 +421,8 @@ function capture(): void {
     console.log(JSON.stringify({ output, corpus: version, records: records.length, gaps: converted.gaps.length, phaseCounts,
       ...(converted.gaps.length > 0 ? { gapOutput: gapPath } : {}),
       ...(errors.length > 0 ? { errors: errors.length, errorsOutput: errorsPath } : {}),
-      officialInventoryInstances: expected?.length ?? null,
-      fullCoverage: expected !== undefined && converted.gaps.length === 0 && errors.length === 0 }, null, 2));
+      officialInventoryInstances: inventory?.length ?? null, ...(shard === undefined ? {} : { shard, selectedInstances: expected!.length }),
+      fullInputCapture: shard === undefined && expected !== undefined && converted.gaps.length === 0 && errors.length === 0 }, null, 2));
     if (converted.gaps.length > 0) console.log(converted.gaps.slice(0, 5).map((gap) => `${gap.id}: ${gap.reason}`).join("\n"));
   } finally {
     rmSync(probeDir, { recursive: true, force: true });
