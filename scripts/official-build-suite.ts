@@ -27,7 +27,9 @@ import { isRunnerLibraryPath, rebaseCapturedVfs } from "./official-cli-sibling-i
 import { recoverHistoricalBuildLinks } from "./official-build-link-baselines.ts";
 import { buildTraceIdentity, readBuildFileOutput, type BuildFileObservation, type BuildOutputPaths } from "./official-build-file-output.ts";
 import { separateCliResolutionTrace, type ResolutionTrace } from "./official-cli-resolution-trace.ts";
-import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
+import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
+
+import { BUILD_SEQUENCE_ID, buildSequenceActions, recoverBuildSequence } from "./official-build-sequence.ts";
 
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const defaultLibPrefix = "/home/src/tslibs/TS/Lib/";
@@ -336,6 +338,104 @@ export function parseBuildOutput(root: string, cwd: string, text: string, paths?
 }
 
 
+const diagnosticRecords = (diagnostics: BuildOutputParse["diagnostics"]) => diagnostics.map((d) =>
+  JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.category ?? null, d.code, d.message ?? null, d.continuation]));
+
+interface SequencePhaseResult {
+  phase: number;
+  argv: readonly string[];
+  expectedExit: number;
+  actualExit: number | null;
+  diagnosticsEqual: boolean | null;
+  expectedDiagnostics?: string[];
+  actualDiagnostics?: string[];
+  expectedActions: readonly string[];
+  actualActions: readonly string[];
+  fileOutputEqual: boolean | null;
+  emit: ReturnType<typeof classifyEmit> | null;
+  preservedPreviousBuildInfo: boolean;
+  candidateBuildInfoBefore: Readonly<Record<string, string>>;
+  candidateBuildInfoAfter?: Readonly<Record<string, string>>;
+  output: { stdout: string; stderr: string };
+  gap?: string;
+}
+
+/** Do not set the one-shot verdict from a sequence. Keeping output/cache
+ * state across actual invocations is verified separately; Go-private state
+ * in the baseline (signature and diagnostic caches) has no release receipt. */
+export function runBuildSequence(record: CliInventoryRecord, corpus: string, bin: string, fixture: BuildLibraries, timeoutMs: number): BuildCaseResult {
+  let sequence;
+  try {
+    sequence = recoverBuildSequence(record, corpus);
+    const lib = sequence.fixtureLibrary;
+    if (fixture.libHashes.get(lib.name) !== lib.sha256 || fixture.syntheticLibBytes !== lib.bytes) throw new Error("Published checker fixture libraries disagree with the official build sequence");
+  } catch (error) { return { id: record.id, status: "uncovered", reason: String(error) }; }
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "tsc-compa-build-sequence-")));
+  const executable = resolve(bin);
+  const rows: SequencePhaseResult[] = [];
+  const sequenceEvidence = () => ({ baselineSha256: sequence.baselineSha256, phases: rows,
+    internalStateCompared: false as const, observedPhasesEqual: rows.length === sequence.phases.length && rows.every((row) => row.gap === undefined &&
+      row.actualExit === row.expectedExit && row.diagnosticsEqual === true && row.fileOutputEqual === true && row.emit?.scopedEqual === true &&
+      JSON.stringify(row.expectedActions) === JSON.stringify(row.actualActions) && row.preservedPreviousBuildInfo) });
+  const rel = (path: string) => posix.relative(sequence.cwd, path);
+  const input: ProjectInput = { cwd: ".", invocation: { kind: "cli", args: sequence.phases[0]!.argv },
+    files: sequence.files.map(({ path, content }) => ({ path: rel(path), text: content! })) };
+  const pre = input.files.map((file) => ({ path: file.path, sha256: sha256(file.kind === "symlink" ? file.target : file.text) }));
+  let restored = false, executed = false;
+  try {
+    materializeProjectInput(tmp, input);
+    let before = treeTape(tmp);
+    if (before.size !== pre.length || pre.some(({ path, sha256 }) => before.get(path) !== sha256)) throw new Error("Initial Build sequence tree disagrees with pinned baseline");
+    restored = true;
+    for (const [phase, expected] of sequence.phases.entries()) {
+      const buildInfo = (tape: ReadonlyMap<string, string>) => Object.fromEntries([...tape].filter(([path]) => BUILD_INFO.test(path)).sort());
+      const beforeRun = treeTape(tmp);
+      const candidateBuildInfoBefore = buildInfo(beforeRun);
+      const preservedPreviousBuildInfo = JSON.stringify(candidateBuildInfoBefore) === JSON.stringify(buildInfo(before));
+      if (!preservedPreviousBuildInfo) throw new Error(`Build sequence state changed before phase ${phase}`);
+      const result = spawnSync(executable, [...expected.argv], { cwd: tmp, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL",
+        maxBuffer: 16 << 20, env: { ...process.env, PWD: tmp } });
+      const failure = processFailure(result, 5);
+      executed ||= failure !== undefined || result.error === undefined;
+      const output = { stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+      const actualActions = buildSequenceActions(output.stdout, tmp);
+      const pending = { phase, argv: expected.argv, expectedExit: expected.status, actualExit: result.status, expectedActions: expected.actions,
+        actualActions, output, preservedPreviousBuildInfo, candidateBuildInfoBefore, diagnosticsEqual: null, fileOutputEqual: null, emit: null };
+      if (failure || result.error || result.status === null || result.status > 5) {
+        rows.push({ ...pending, gap: `构建阶段 ${phase} 未正常完成：${JSON.stringify(failure ?? result.error?.message ?? result.signal ?? result.status)}` });
+        return { id: record.id, status: failure ? failure.kind === "deadline" ? "timeout" : "crash" : "partial", restored, executed,
+          reason: rows.at(-1)!.gap, pre, buildSequence: sequenceEvidence() };
+      }
+      const after = treeTape(tmp);
+      // The runner logs file effects and the actual phase result; any internal
+      // TSBuildInfo differences remain explicitly outside the comparison.
+      const emit = classifyEmit(new Map(expected.post), after, before);
+      const official = parseBuildOutput(sequence.cwd, sequence.cwd, expected.output, {
+        root: sequence.cwd, cwd: sequence.cwd, files: new Set([...pre.map(({ path }) => path), ...expected.post.keys()]), emitted: new Set(expected.post.keys()),
+        libraryRoot: defaultLibPrefix, libraries: new Set([sequence.fixtureLibrary.name]),
+      });
+      const actual = parseBuildOutput(tmp, tmp, output.stdout, { root: tmp, cwd: tmp, files: new Set([...before.keys(), ...after.keys()]), emitted: new Set(after.keys()),
+        libraryRoot: dirname(executable), libraries: new Set([sequence.fixtureLibrary.name]) });
+      const err = parseBuildOutput(tmp, tmp, output.stderr);
+      const gap = [official, actual, err].find((comparison) => comparison.status !== "ok")?.reason;
+      const expectedDiagnostics = diagnosticRecords(official.diagnostics);
+      const actualDiagnostics = diagnosticRecords([...actual.diagnostics, ...err.diagnostics]);
+      const reason = gap ?? ((result.status !== 0 && ![...actual.diagnostics, ...err.diagnostics].some(({ severity }) => severity === "error")) ||
+        (expected.status !== 0 && !official.diagnostics.some(({ severity }) => severity === "error"))
+        ? "构建以非零状态退出，但缺少对应错误诊断" : undefined);
+      rows.push({ ...pending, expectedDiagnostics, actualDiagnostics,
+        diagnosticsEqual: reason === undefined ? JSON.stringify(expectedDiagnostics) === JSON.stringify(actualDiagnostics) : null,
+        fileOutputEqual: reason === undefined ? JSON.stringify(official.files) === JSON.stringify(actual.files) : null,
+        candidateBuildInfoAfter: buildInfo(after), emit, ...(reason === undefined ? {} : { gap: reason }) });
+      before = after;
+    }
+    return { id: record.id, status: "partial", restored, executed, pre, buildSequence: sequenceEvidence(),
+      reason: "逐阶段比较发布版可观察的诊断、文件效果和构建动作；未核对官方运行器内部缓存记录" };
+  } catch (error) {
+    return { id: record.id, status: "uncovered", restored, executed, reason: String(error), pre, buildSequence: sequenceEvidence() };
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
 export interface BuildCaseResult {
   id: string;
   restored?: boolean;
@@ -352,6 +452,7 @@ export interface BuildCaseResult {
   emit?: { expectedFiles: number; actualFiles: number } & ReturnType<typeof classifyEmit>;
   text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; stdoutSha256: string; stderrSha256: string; equal: boolean };
   output?: { stdout: string; stderr: string };
+  buildSequence?: { baselineSha256: string; phases: readonly SequencePhaseResult[]; internalStateCompared: false; observedPhasesEqual: boolean };
   /** Orchestrator status lines are presentation, not diagnostics. */
   actor?: { expectedLines: number; actualLines: number };
   fileOutput?: { official: readonly BuildFileObservation[]; candidate: readonly BuildFileObservation[]; sameFileIdentities: boolean; sameRecordedReasons: boolean };
@@ -498,8 +599,8 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
           (result.status !== 0 && ![...actualParsed.diagnostics, ...actualError.diagnostics].some(({ severity }) => severity === "error"))
       ? { equal: null, reason: "构建以非零状态退出，但未取得对应的错误诊断" }
       : (() => {
-          const expectedCodes = officialParsed.diagnostics.map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.category ?? null, d.code, d.message ?? null, d.continuation]));
-          const actualCodes = [...actualParsed.diagnostics, ...actualError.diagnostics].map((d) => JSON.stringify([d.file ?? null, d.line ?? null, d.col ?? null, d.category ?? null, d.code, d.message ?? null, d.continuation]));
+          const expectedCodes = diagnosticRecords(officialParsed.diagnostics);
+          const actualCodes = diagnosticRecords([...actualParsed.diagnostics, ...actualError.diagnostics]);
           return {
             expectedCount: expectedCodes.length, actualCount: actualCodes.length,
             expectedSha256: sha256(JSON.stringify(expectedCodes)), actualSha256: sha256(JSON.stringify(actualCodes)),
@@ -533,6 +634,8 @@ async function main(args: string[]): Promise<void> {
   }
   const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record): BuildCaseResult => {
     const capture = captures.get(record.id);
+    if (capture === undefined && record.id === BUILD_SEQUENCE_ID) return runBuildSequence(record, resolve(corpus), fixture.bin,
+      { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, 120_000);
     if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
     return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes, binarySha256: fixture.manifest.native.copiedSha256 }, receipts: programs.get(record.id) ?? [], corpus: resolve(corpus) });
   });
@@ -547,6 +650,8 @@ async function main(args: string[]): Promise<void> {
     total: results.length,
     restored: cases.filter((row) => row.restored).length,
     executed: cases.filter((row) => row.executed).length,
+    buildSequencesExecuted: results.filter((result) => result.buildSequence !== undefined && result.executed === true).length,
+    buildSequencesMatchingObservedPhases: results.filter((result) => result.buildSequence?.observedPhasesEqual === true).length,
     diagnosticsAndEmit: results.filter((result) => result.status === "diagnostics-and-emit").length,
     partial: results.filter((result) => result.status === "partial").length,
     crashed: results.filter((result) => result.status === "crash").length,

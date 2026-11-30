@@ -1,5 +1,5 @@
-# Replay the fixed TS 7.1 official one-shot `tsc -b` invocations on their exact
-# pre-execution file tree and argv. Build is kept separate from watch, and its
+# Replay fixed TS 7.1 official `tsc -b` invocations on their original file tree
+# and argv, retaining candidate state between commands when independently pinned. Build is kept separate from watch, and its
 # diagnostics / emit / orchestrator-text axes are reported independently.
 name: official-ts71-build
 
@@ -59,6 +59,13 @@ jobs:
             $report.restored == ([$report.cases[] | select(.restored)] | length) and
             $report.executed == ([$report.cases[] | select(.executed)] | length) and
             all($report.cases[]; (.executed != true or .restored == true)) and
+            $report.buildSequencesExecuted == ([$report.cases[] | select(.buildSequence and .executed)] | length) and
+            $report.buildSequencesMatchingObservedPhases == ([$report.cases[] | select(.buildSequence.observedPhasesEqual == true)] | length) and
+            all($report.cases[] | select(.buildSequence != null);
+              .buildSequence.internalStateCompared == false and .status != "diagnostics-and-emit" and
+              (if .buildSequence.observedPhasesEqual then (.buildSequence.phases | length) == 3 and
+                all(.buildSequence.phases[]; .diagnosticsEqual and .fileOutputEqual and .emit.scopedEqual and .preservedPreviousBuildInfo and
+                  .expectedActions == .actualActions and .expectedExit == .actualExit) else true end)) and
             $report.fileEffectsCompared == ([$report.cases[] | select(.emit.scope == "project-tree")] | length) and
             $report.partialFileEffectsCompared == ([$report.cases[] | select(.emit.scope == "observed-files-only")] | length) and
             all($report.cases[] | select(.unobservedPostLinks != null);
@@ -78,6 +85,7 @@ jobs:
               jq -r '"enumerated \(.total); restored \(.restored); executed \(.executed); diagnostics and scoped effects compared \(.diagnosticsAndEmit); partial \(.partial); uncovered \(.uncovered)."' official-build/replay.json
               jq -r '"diagnostics equal \(.diagnosticsEqual)/\(.diagnosticsCompared) compared; scoped effects equal \(.scopedEmitEqual)/\(.fileEffectsCompared) compared; raw text equal \(.textEqual)."' official-build/replay.json
               jq -r '"file list identities equal \(.fileOutputIdentitiesEqual)/\(.fileOutputCompared) compared; module resolution outcomes equal \(.resolutionEqual)/\(.resolutionCompared) compared."' official-build/replay.json
+              jq -r '"multi-command sequences with matching observed phases \(.buildSequencesMatchingObservedPhases)/\(.buildSequencesExecuted) executed; private compiler cache state not compared."' official-build/replay.json
               jq -r '"observed-file subset equal \(.partialFileEffectsEqual)/\(.partialFileEffectsCompared); missing link evidence is excluded from those comparisons."' official-build/replay.json
               echo
               echo 'File lists and resolution outcomes are compared separately from diagnostics. Timing and status messages do not enter the verdict.'
