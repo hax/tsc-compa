@@ -531,6 +531,7 @@ export class Ts7ApiAdapter implements Adapter {
         return api;
       },
       ...this.projectExecution,
+      allowRawByteTransport: this.moduleName === "typescript-7-1/async" && this.tsserverPath === undefined && this.programApiFactory === undefined,
       programRoot: this.programRoot!,
       programCwd: cwd,
       recreateOnTimeout: true,

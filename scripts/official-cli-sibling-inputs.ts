@@ -53,7 +53,7 @@ function commonDirectory(paths: readonly string[]): string {
  * /home/src prevents the runner's reserved library tree from being folded in.
  * Absolute symlink targets are rebased only when they remain inside that root.
  */
-export function rebaseCapturedVfs(cwdValue: string, source: readonly CapturedVfsFile[]): RebasedCapture {
+export function rebaseCapturedVfs(cwdValue: string, source: readonly CapturedVfsFile[], outputLocations: readonly string[] = []): RebasedCapture {
   const cwd = cwdValue.replace(/\/+$/, "");
   if (cwd === "" || !canonicalDirectory(cwd)) return { status: "uncovered", reason: "captured cwd is not a canonical absolute POSIX directory" };
   if (cwd === "/") return { status: "uncovered", reason: "captured cwd is the filesystem root; project-root rebasing is not supported" };
@@ -61,7 +61,9 @@ export function rebaseCapturedVfs(cwdValue: string, source: readonly CapturedVfs
     return { status: "uncovered", reason: "captured cwd is a runner library path, not a case directory" };
   }
 
-  const inputPaths = [...source.map(({ path }) => path)];
+  // An observed build output can be a sibling of the input tree. Use its
+  // location to choose the containment root, but never materialize its bytes.
+  const inputPaths = [...source.map(({ path }) => path), ...outputLocations];
   for (const file of source) {
     if (file.symlink === undefined || !file.symlink.startsWith("/")) continue;
     if (!canonicalDirectory(file.symlink)) {
@@ -74,7 +76,7 @@ export function rebaseCapturedVfs(cwdValue: string, source: readonly CapturedVfs
     inputPaths.push(file.path, file.symlink);
   }
   const paths = [...new Set(inputPaths)];
-  if (source.length === 0) {
+  if (paths.length === 0) {
     // The captured runner may legitimately execute a missing explicit root.
     // Its cwd is then the complete tree root, and the missing file stays absent.
     return { status: "ok", root: cwd, cwd: ".", files: [], paths: new Set() };

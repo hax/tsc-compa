@@ -156,7 +156,11 @@ export interface OfficialCoverageSnapshot {
   producer: OfficialProducerIdentity | null;
   fixture: OfficialFixtureIdentity | null;
   categories: OfficialCoverageCategory[];
+  /** Executable Program instances by suite; never includes exclusions. */
+  executableCategories?: OfficialCoverageCategory[];
   counts: OfficialCoverageCounts;
+  /** Null on legacy snapshots that did not publish the excluded IDs. */
+  runnerExclusions?: { sources: number; configurations: number } | null;
   /** Per-case official output-baseline outcomes; never a candidate comparison. */
   referenceOutcomes: OfficialReferenceOutcomeCounts | null;
   /** TS7's pinned TranspileBaselineRunner source hash; JS uses the built runner hash in source. */
@@ -214,7 +218,7 @@ const exactKeys = (value: Record<string, unknown>, keys: string): boolean => {
   const expected = new Set(keys.split(" "));
   return Object.keys(value).length === expected.size && Object.keys(value).every((key) => expected.has(key));
 };
-const sha256 = (value: Uint8Array): string => createHash("sha256").update(value).digest("hex");
+const sha256 = (value: Uint8Array | string): string => createHash("sha256").update(value).digest("hex");
 const timestamp = (value: unknown, field: string): string => {
   const result = text(value, field);
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(result) || !Number.isFinite(Date.parse(result))) {
@@ -490,10 +494,90 @@ function parseFixture(value: unknown, kind: OfficialCoverageKind): OfficialFixtu
   };
 }
 
+function parseRunnerExclusions(value: unknown, kind: OfficialCoverageKind): OfficialCoverageSnapshot["runnerExclusions"] {
+  if (value === undefined || value === null) return null;
+  if (kind !== "ts7-program") fail("runnerExclusions is only valid for TS7 Program");
+  const metadata = object(value, "runnerExclusions");
+  if (!exactKeys(metadata, "sources configurations")) fail("runnerExclusions metadata has unexpected fields");
+  return { sources: count(metadata.sources, "runnerExclusions.sources"),
+    configurations: count(metadata.configurations, "runnerExclusions.configurations") };
+}
+
+// SHA-256 projections of the version-locked official Program inventory
+// (config/evidence/ts71/program.json.gz), independently reproduced in tests.
+export const OFFICIAL_TS71_PROGRAM_IDS = "772abf4025748e446c118daa889b1d5aded6bb4b926ce8c128f657f268172b1d";
+export const OFFICIAL_TS71_PROGRAM_EXCLUSIONS = "2cb1dafc5368c044c513f24875bf24001a5bf9462e747c90b09bed277b2e7487";
+
+export function verifyPinnedProgramScope(exclusions: readonly unknown[], executable: readonly unknown[], categories: readonly OfficialCoverageCategory[]) {
+  const counts = verifyProgramExclusions(exclusions, executable, categories);
+  const ids = executable.map((entry) => object(entry, "Program outcome").id as string).sort();
+  const entries = exclusions.map((entry) => object(entry, "official exclusion")).sort((a, b) =>
+    String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+  if (sha256(JSON.stringify(ids)) !== OFFICIAL_TS71_PROGRAM_IDS ||
+      sha256(JSON.stringify(entries.map(({ id, suite, source, kind, gate, reason }) => [id, suite, source, kind, gate ?? null, reason]))) !== OFFICIAL_TS71_PROGRAM_EXCLUSIONS) {
+    fail("official Program outcomes and exclusions do not match the fixed runner inventory");
+  }
+  return counts;
+}
+
+/** Validate the exclusion records independently of execution counts. */
+export function verifyProgramExclusions(exclusions: readonly unknown[], executable: readonly unknown[], categories: readonly OfficialCoverageCategory[]) {
+  const ids = new Set<string>();
+  const usedSources = new Set<string>();
+  const skippedSources = new Set<string>();
+  const bySuite = new Map<string, number>();
+  const executableBySuite = new Map<string, number>();
+  const sourceOf = (id: string) => id.slice(0, id.lastIndexOf("#"));
+  const validSource = (source: string) => /^(?:compiler|conformance)\/[A-Za-z0-9_.@+/-]+\.tsx?$/.test(source) &&
+    !source.split("/").some((name) => name === "" || name === "." || name === "..");
+  function addConfiguration(source: string) {
+    const suite = source.split("/", 1)[0]!;
+    bySuite.set(suite, (bySuite.get(suite) ?? 0) + 1);
+    usedSources.add(source);
+  }
+  for (const entry of executable) {
+    const id = text(object(entry, "Program outcome").id, "Program outcome id");
+    const source = sourceOf(id);
+    if (!ROW_ID.test(id) || !validSource(source) || id.slice(source.length + 1) === "" || id.endsWith("#runner-skip") || ids.has(id)) fail(`invalid executable Program ID: ${id}`);
+    ids.add(id);
+    addConfiguration(source);
+    const suite = source.split("/", 1)[0]!;
+    executableBySuite.set(suite, (executableBySuite.get(suite) ?? 0) + 1);
+  }
+  let configurations = 0;
+  for (const entry of exclusions) {
+    const row = object(entry, "official exclusion");
+    const id = text(row.id, "official exclusion ID");
+    const source = text(row.source, `${id}.source`);
+    const reason = text(row.reason, `${id}.reason`);
+    if (!ROW_ID.test(id) || !validSource(source) || source !== sourceOf(id) || row.suite !== source.split("/", 1)[0] || ids.has(id)) fail(`invalid or duplicate official exclusion: ${id}`);
+    if (!reason.trim() || reason.length > 240 || /[\u0000-\u001f]/.test(reason)) fail(`${id} has no safe official exclusion reason`);
+    ids.add(id);
+    if (row.kind === "source") {
+      if (!exactKeys(row, "id suite source kind reason") || id !== `${source}#runner-skip`) fail(`${id} is not a source exclusion`);
+      skippedSources.add(source);
+    } else if (row.kind === "configuration") {
+      if (!exactKeys(row, "id suite source kind gate reason") ||
+          (row.gate !== "skip-unsupported-option" && row.gate !== "fatal-unsupported-option") ||
+          id.slice(source.length + 1) === "" || id.endsWith("#runner-skip")) fail(`${id} is not a configuration exclusion`);
+      configurations++;
+      addConfiguration(source);
+    } else fail(`${id} has an unknown official exclusion kind`);
+  }
+  for (const source of skippedSources) if (usedSources.has(source)) fail(`${source} is both source-excluded and enumerated`);
+  if ([...bySuite.keys()].some((name) => !categories.some((category) => category.name === name)) ||
+      categories.some(({ name, instances }) => (bySuite.get(name) ?? 0) !== instances)) {
+    fail("official Program outcomes and exclusions do not reconcile by category");
+  }
+  return { sources: skippedSources.size, configurations,
+    executableCategories: categories.map(({ name }) => ({ name, instances: executableBySuite.get(name) ?? 0 })) };
+}
+
 function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot {
   const snapshot = object(value, `snapshots[${index}]`);
-  const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}${Object.hasOwn(snapshot, "referenceOutcomes") ? " referenceOutcomes" : ""}${Object.hasOwn(snapshot, "transpileSourceSha256") ? " transpileSourceSha256" : ""}${Object.hasOwn(snapshot, "release") ? " release" : ""}`;
-  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}`)) {
+  const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}${Object.hasOwn(snapshot, "referenceOutcomes") ? " referenceOutcomes" : ""}${Object.hasOwn(snapshot, "transpileSourceSha256") ? " transpileSourceSha256" : ""}${Object.hasOwn(snapshot, "release") ? " release" : ""}${Object.hasOwn(snapshot, "runnerExclusions") ? " runnerExclusions" : ""}`;
+  const executable = Object.hasOwn(snapshot, "executableCategories") ? " executableCategories" : "";
+  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}${executable}`)) {
     fail(`snapshots[${index}] has unexpected or missing fields`);
   }
   const id = text(snapshot.id, `snapshots[${index}].id`);
@@ -504,6 +588,7 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
   if (!Object.hasOwn(PINS, version)) fail(`snapshots[${index}].version is unknown`);
   const isTs7 = kind === "ts7-program" || kind === "ts7-cli" || kind === "ts7-cli-fixture";
   if (kind !== "transpile-reference" && isTs7 !== (version === "7.1.0-beta")) fail(`snapshots[${index}] has an incompatible kind and version`);
+  if (executable && kind !== "ts7-program") fail("executableCategories is only valid for TS7 Program");
   const label = text(snapshot.label, `snapshots[${index}].label`);
   if (label.length === 0 || label.length > 160) fail(`snapshots[${index}].label must contain 1 through 160 characters`);
   const generatedAt = text(snapshot.generatedAt, `snapshots[${index}].generatedAt`);
@@ -517,7 +602,9 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
     fixture: parseFixture(snapshot.fixture, kind),
     candidate: parseCandidate(snapshot.candidate, kind),
     categories: parseCategories(snapshot.categories),
+    ...(executable ? { executableCategories: parseCategories(snapshot.executableCategories) } : {}),
     counts: parseCounts(snapshot.counts, kind),
+    runnerExclusions: parseRunnerExclusions(snapshot.runnerExclusions, kind),
     referenceOutcomes: parseReferenceOutcomes(snapshot.referenceOutcomes, kind),
     transpileSourceSha256: parseTranspileSourceSha(snapshot.transpileSourceSha256, kind, version),
     release: parseRelease(snapshot.release, kind, version),
@@ -702,7 +789,23 @@ function compareCounts(actual: OfficialCoverageCounts, expected: OfficialCoverag
 }
 
 function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string): Buffer {
-  const { bytes, rows } = readRows(snapshot, sourceDir);
+  const { bytes, rows: evidence } = readRows(snapshot, sourceDir);
+  const rows = evidence.filter((entry) => !Object.hasOwn(object(entry, "evidence row"), "runnerExclusion"));
+  const exclusions = evidence.filter((entry) => Object.hasOwn(object(entry, "evidence row"), "runnerExclusion")).map((entry) => {
+    const row = object(entry, "official exclusion row");
+    if (!exactKeys(row, "runnerExclusion")) fail("official exclusion row must not carry an execution outcome");
+    return row.runnerExclusion;
+  });
+  if (snapshot.runnerExclusions) {
+    const observed = verifyPinnedProgramScope(exclusions, rows, snapshot.categories);
+    if (snapshot.executableCategories !== undefined && JSON.stringify(snapshot.executableCategories) !== JSON.stringify(observed.executableCategories)) {
+      fail(`${snapshot.id} executable categories contradict official Program evidence`);
+    }
+    if (observed.sources !== snapshot.runnerExclusions.sources || observed.configurations !== snapshot.runnerExclusions.configurations ||
+        observed.configurations !== snapshot.counts.executionGatedInstances) fail(`${snapshot.id} official exclusion counts contradict per-case evidence`);
+  } else if (exclusions.length !== 0 || snapshot.executableCategories !== undefined) {
+    fail(`${snapshot.id} official exclusions require declared Program metadata`);
+  }
   const derived = deriveCounts(rows, snapshot.kind);
   if (snapshot.kind === "js-reference") {
     compareCounts(snapshot.counts, derived, "counts");
@@ -1018,7 +1121,9 @@ ${snapshot.release === null ? "" : `<li>缓存参考来源：仓库内 <code>${e
   const stages = stageCounts(snapshot);
   const uncovered = numericCount(snapshot, "uncoveredInstances");
   return `${uncovered > 0 ? "<p><strong>覆盖不完整。</strong> 下面分别列出已还原、已执行、已比较和未覆盖的数量。</p>" : ""}<ul>
-<li>官方枚举 ${numericCount(snapshot, "enumeratedInstances")} 个配置，其中 ${numericCount(snapshot, "executionGatedInstances")} 个由官方运行器选项限制排除；计划 ${numericCount(snapshot, "plannedInstances")} 个。</li>
+${snapshot.kind === "ts7-program"
+    ? `<li><strong>官方可执行 Program 配置：${numericCount(snapshot, "plannedInstances")}。</strong> 官方另排除 ${numericCount(snapshot, "executionGatedInstances")} 个配置${snapshot.runnerExclusions ? `和 ${snapshot.runnerExclusions.sources} 个源用例（ID 与原因见下载中的 <code>runnerExclusion</code> 记录）` : "（此快照未提供逐条排除记录）"}；不计为测试器缺口。</li>`
+    : `<li>官方调用清单：${numericCount(snapshot, "plannedInstances")} 条，包括各类别单独对账的调用。</li>`}
 <li>已还原 ${numericCount(snapshot, "restoredInstances")}，已执行 ${numericCount(snapshot, "executedInstances")}，已比较 ${numericCount(snapshot, "comparedInstances")}（官方自校准）。</li>
 <li>配置拒绝 ${numericCount(snapshot, "configurationRejectedInstances")}，崩溃 ${numericCount(snapshot, "crashedInstances")}，超时 ${numericCount(snapshot, "timedOutInstances")}，测试器未覆盖 ${numericCount(snapshot, "uncoveredInstances")}。</li>
 <li>未覆盖阶段：${STAGES.map((stage) => `${STAGE_LABEL[stage]} ${stages[stage]}`).join("、")}。</li>
@@ -1070,7 +1175,8 @@ function snapshotHtml(snapshot: OfficialCoverageSnapshot): string {
 <dl class="provenance">
 <dt>官方提交</dt><dd><a href="${commitUrl}"><code>${escapeHtml(source.commit)}</code></a></dd>
 <dt>标签</dt><dd>${tag}</dd>
-<dt>官方类别</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
+${snapshot.executableCategories ? `<dt>分项可执行实例</dt><dd>${snapshot.executableCategories.map(({ name, instances }) => `${escapeHtml(name)} ${instances}`).join("、")}</dd>` : ""}
+<dt>${snapshot.kind === "ts7-program" ? "官方枚举类别（含排除配置）" : "官方类别"}</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
 ${source.runnerSha256 === null ? "" : `<dt>官方运行器 SHA-256</dt><dd><code>${escapeHtml(source.runnerSha256)}</code></dd>`}
 ${snapshot.producer === null ? "<dt>生产来源</dt><dd>未记录（无法判断新旧）</dd>" : `<dt>生产来源</dt><dd>run ${snapshot.producer.runId} 第 ${snapshot.producer.runAttempt} 次尝试 · <code>${escapeHtml(snapshot.producer.createdAt)}</code></dd>`}
 </dl>
