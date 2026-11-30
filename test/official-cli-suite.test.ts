@@ -545,3 +545,13 @@ test("prepared argv binding accepts only an actual --explainFiles flag", () => {
   expect(preparedHasExplainFiles({ args: ["--noEmit", "a.ts"] })).toBe(false);
   expect(preparedHasExplainFiles(undefined)).toBe(false);
 });
+
+test("a file listing is never zero type diagnostics even when the CLI exits successfully", async () => {
+  const argv = ["src/main.ts", "--listFilesOnly"];
+  const [listed] = plan([{ ...oneShot, args: argv }], [{ ...capture, args: argv, output: "/work/project/src/main.ts\n", diagnostics: undefined }]);
+  expect(await listed!.restore()).toMatchObject({ status: "ok", input: { invocation: { args: argv } } });
+  expect(await listed!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("independently verify that list and the diagnostics") });
+  const enabled = ["src/main.ts", "--listFilesOnly", "false"];
+  const [checked] = plan([{ ...oneShot, args: enabled }], [{ ...capture, args: enabled }]);
+  expect(await checked!.reference()).toMatchObject({ status: "ok" });
+});
