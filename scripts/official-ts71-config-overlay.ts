@@ -6,9 +6,10 @@ import { join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { API, type Project, type Snapshot } from "typescript-7-1/async";
-import { isIdentifier, isImportDeclaration, isStringLiteral, isVariableStatement } from "typescript-7-1/ast/is";
+import { isIdentifier, isImportDeclaration, isNumericLiteral, isStringLiteral, isVariableStatement } from "typescript-7-1/ast/is";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
 import pin from "../config/official-ts71-reference.json" with { type: "json" };
+import embeddedScope from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
 import { executableEntries, OFFICIAL_REFERENCE_ROOT, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { collectOfficialProgramDiagnostics, officialProgramSource, officialPostProgramSource, sortApiDiagnostics } from "../src/official-program.ts";
 import { virtualProgramPath } from "../src/program-receipt.ts";
@@ -99,8 +100,46 @@ const tripleSlashCases = {
   },
 } satisfies Record<string, { options: Readonly<Record<string, unknown>>; baseline: string; sha256: string; target: string;
   declaration?: { path: string; baseline: string; sha256: string } }>;
+const noEmitCases = {
+  "compiler/noEmitAndComposite.ts#default": {
+    name: "noEmitAndComposite", options: target,
+    types: "ff7a822209dd290f728f17fd01188c738db7aee44145ebbe33ab230266421b64",
+    symbols: "0bf8081a4b6d95eae87a857502084133f69714d217679a809f5042dd26616600",
+  },
+  "compiler/noEmitAndIncremental.ts#default": {
+    name: "noEmitAndIncremental", options: target,
+    types: "82ef1c3cbe76be27987bade943396fbbf770df28702df7ec9c68bba6c8c7a2bc",
+    symbols: "b5cf0801d6ec28835560108b5532ccdebb94c8c2a3783c5ef4e60eee2b3eeaf2",
+  },
+};
 const reviewed = [...variants, { id: emitCase, options: target }, { id: typesCase, options: {} },
-  ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases }).map(([id, { options }]) => ({ id, options }))];
+  ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases, ...noEmitCases }).map(([id, { options }]) => ({ id, options }))];
+
+const directiveNames: Readonly<Record<string, string>> = {
+  allowjs: "allowJs", composite: "composite", declaration: "declaration", incremental: "incremental", jsx: "jsx",
+  libreplacement: "libReplacement", listfilesonly: "listFilesOnly", module: "module", moduleresolution: "moduleResolution",
+  noemit: "noEmit", noimplicitany: "noImplicitAny", nouncheckedsideeffectimports: "noUncheckedSideEffectImports",
+  strict: "strict", target: "target", traceresolution: "traceResolution", types: "types",
+};
+const harnessOnly = new Set(["currentdirectory", "filename", "fullemitpaths", "link", "noimplicitreferences", "notypesandsymbols", "symlink", "typescriptversion"]);
+const overlayEnums = new Set(["jsx", "module", "moduleresolution", "target"]);
+
+// Only translate explicit test directives. The original config is parsed by
+// the candidate; the official receipt is a comparison, not input options.
+export function overlayOptionsFromSettings(settings: Readonly<Record<string, string>>) {
+  const options: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(settings)) {
+    if (harnessOnly.has(name)) continue;
+    if (!Object.hasOwn(directiveNames, name)) throw new Error(`虚拟配置未支持官方指令 @${name}`);
+    let parsed: unknown;
+    if (name === "types") parsed = value.split(",").map((item) => item.trim()).filter(Boolean);
+    else if (overlayEnums.has(name)) parsed = value.toLowerCase();
+    else if (/^(true|false)$/i.test(value)) parsed = value.toLowerCase() === "true";
+    else throw new Error(`官方指令 @${name} 不是布尔值`);
+    options[directiveNames[name]!] = parsed;
+  }
+  return options;
+}
 
 /** Compare observable fields, not transport-only formatting or unknown internals. */
 function diagnosticProjection(d: ApiDiagnosticResponse, libraryAliases: ReadonlyMap<string, string>): unknown {
@@ -129,7 +168,10 @@ async function overlayLibraryAliases(checkout: string) {
 }
 
 export function virtualInheritedConfig(input: ProjectInput, options: Readonly<Record<string, unknown>>) {
-  if (!validateProjectInput(input).ok) throw new Error("原项目文件树不合法");
+  // This is a verified virtual project, not a materialized CLI project. A
+  // drive-rooted path already admitted by restoration stays on that drive.
+  const validation = validateProjectInput(input, { stagedOfficialConfig: true });
+  if (!validation.ok) throw new Error(`原项目文件树不合法：${validation.issues.map(({ message }) => message).join("；")}`);
   if (input.invocation.kind !== "project" || input.program !== undefined) throw new Error("必须提供原始项目配置");
   const originalPath = input.invocation.configPath;
   const original = input.files.find(({ path }) => path === originalPath);
@@ -206,9 +248,11 @@ async function checkTypedBaseline(checkout: string, project: Project, emitted: A
     emit: { path: "/.src/foo.js", sha256: sha256(text) } } as const;
 }
 
-async function runCase(checkout: string, entry: OfficialInventoryEntry, options: Readonly<Record<string, unknown>>) {
+async function runCase(checkout: string, entry: OfficialInventoryEntry, options: Readonly<Record<string, unknown>>,
+  probeOnly: boolean, librariesForRun: () => ReturnType<typeof overlayLibraryAliases>) {
   const restored = officialProjectCase(checkout, entry, { requireRunnerInput: true }).restore();
   const receipt = entry.configuration?.runnerInput;
+  if (!(restored instanceof Promise) && restored.status !== "ok") throw new Error(restored.reason);
   if (restored instanceof Promise || restored.status !== "ok" || !restored.blockedInvocation || !receipt || receipt.compilerOptions.runExternalCode) {
     throw new Error("未核实嵌入配置与原始文件树");
   }
@@ -224,6 +268,10 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
     if (file.kind === "symlink") symlinks[path] = { target: posix.resolve(posix.dirname(path), file.target) };
     else files.push([path, file.text]);
   }
+  let roots: readonly string[] | undefined;
+  let compilerOptionsMatch = false;
+  let diagnosticsExecuted = false;
+  let optionDifferences: { name: string; expected?: unknown; actual?: unknown }[] = [];
   const api = new API({ cwd: receipt.cwd, useCaseSensitiveFileNames: receipt.caseSensitive });
   const snapshots: Snapshot[] = [];
   try {
@@ -232,11 +280,19 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
         fileSystem: createFileSystemWithLib([...files, [activePath, config.text]], { symlinks }) });
       snapshots.push(snapshot);
       const project = snapshot.getConfiguredProject(activePath);
-      if (!project || !isDeepStrictEqual(project.parsedCommandLine.fileNames, receipt.rootFiles)) throw new Error("实际项目入口与官方不同");
+      if (!project) throw new Error("发布版没有打开虚拟继承配置对应的项目");
+      roots = project.parsedCommandLine.fileNames;
+      if (!isDeepStrictEqual(roots, receipt.rootFiles)) throw new Error("实际项目入口与官方不同（含顺序）");
       const { configFilePath, ...actual } = project.program.getCompilerOptions();
       const { configFilePath: original, ...expected } = receipt.compilerOptions;
-      if (original !== virtualProgramPath(post.originalPath) || configFilePath !== activePath ||
-          !isDeepStrictEqual(actual, isPre ? { ...expected, traceResolution: false } : expected)) throw new Error("实际编译选项与官方不同");
+      const expectedOptions = { ...expected, ...(isPre ? { traceResolution: false } : {}), configFilePath: activePath };
+      const actualOptions = { ...actual, configFilePath };
+      optionDifferences = [...new Set([...Object.keys(expectedOptions), ...Object.keys(actualOptions)])].sort().flatMap((name) => {
+        const want = (expectedOptions as Record<string, unknown>)[name], got = (actualOptions as Record<string, unknown>)[name];
+        return isDeepStrictEqual(want, got) ? [] : [{ name, expected: want, actual: got }];
+      });
+      compilerOptionsMatch = original === virtualProgramPath(post.originalPath) && isDeepStrictEqual(actualOptions, expectedOptions);
+      if (!compilerOptionsMatch) throw new Error("实际编译选项与官方不同");
       return project;
     };
     const preProgram = (await open(pre, true)).program;
@@ -247,20 +303,26 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       return officialPostProgramSource(postProject.program as unknown as ApiProgramLike);
     } }, { emitDeclarations: receipt.compilerOptions.declaration === true || receipt.compilerOptions.composite === true,
       captureSuggestions: receipt.captureSuggestions, sortAndDeduplicate: sortApiDiagnostics });
+    diagnosticsExecuted = true;
     if (!postProject || snapshots.length !== 2 || snapshots[0]!.id === snapshots[1]!.id) throw new Error("未获得两个独立的项目快照");
     const postProgram = postProject.program;
     const audited = diagnosticCases[entry.id as keyof typeof diagnosticCases];
     const reference = entry.reference;
     const expected = reference.runnerDiagnostics ?? [];
-    const libraries = entry.id in tripleSlashCases ? await overlayLibraryAliases(checkout) : { aliases: new Map<string, string>(), hashes: {} };
+    const libraries = probeOnly || entry.id in tripleSlashCases ? await librariesForRun() : { aliases: new Map<string, string>(), hashes: {} };
     const actualDiagnostics = diagnostics.selected.map((d) => diagnosticProjection(d, libraries.aliases));
     const expectedDiagnostics = sortApiDiagnostics(expected).map((d) => diagnosticProjection(d, new Map()));
-    if (expected.length !== reference.runnerDiagnosticCount ||
-        (expected.length === 0 ? reference.status !== "official-run-zero" : reference.status !== "baseline-file") ||
-        diagnostics.countMismatch ||
-        !isDeepStrictEqual(actualDiagnostics, expectedDiagnostics)) {
-      throw new Error(`诊断未对上：${diagnostics.selected.map(({ code }) => code).join(", ")}`);
+    const referencePresent = expected.length === reference.runnerDiagnosticCount &&
+      (expected.length === 0 ? reference.status === "official-run-zero" : reference.status === "baseline-file");
+    const diagnosticsMatch = referencePresent && !diagnostics.countMismatch && isDeepStrictEqual(actualDiagnostics, expectedDiagnostics);
+    if (probeOnly) {
+      return { id: entry.id, status: "unverified" as const,
+        reason: !referencePresent ? "缺少可核实官方诊断" : !diagnosticsMatch ? "诊断与官方不同" : "诊断相符；尚未核对本案其他官方断言",
+        original: { path: post.originalPath, sha256: post.originalSha256 }, overlays: { pre, post },
+        roots, compilerOptionsMatch, diagnosticsExecuted: true, diagnosticsMatch,
+        expectedDiagnostics, actualDiagnostics };
     }
+    if (!diagnosticsMatch) throw new Error(`诊断未对上：${diagnostics.selected.map(({ code }) => code).join(", ")}`);
     const emitted = (diagnostics.post.emitResult as Awaited<ReturnType<typeof postProgram.emitToString>>).outputFiles;
     if (audited) {
       if (audited.baseline !== null) {
@@ -313,6 +375,33 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
         checks: { assertion: "triple-slash-resolution", baselineSha256: hash, resolvedFile: resolved.resolvedFileName, declaration, sdkLibrarySha256: libraries.hashes,
           diagnostics: actualDiagnostics } } as const;
     }
+    const noEmitAudit = noEmitCases[entry.id as keyof typeof noEmitCases];
+    if (noEmitAudit) {
+      if (expected.length || emitted.size) throw new Error("noEmit 用例有意外诊断或生成文件");
+      const file = await postProgram.getSourceFile("/a.ts");
+      const statement = file?.statements[0];
+      const declaration = statement && isVariableStatement(statement) ? statement.declarationList.declarations[0] : undefined;
+      if (!file || !declaration || !isIdentifier(declaration.name) || !declaration.initializer || !isNumericLiteral(declaration.initializer)) {
+        throw new Error("未找到 noEmit 用例的已核实标识符和数值节点");
+      }
+      const checker = postProject.checker;
+      const nodes = [declaration.name, declaration.initializer];
+      const types = await Promise.all(nodes.map(async (node) => `>${node.text} : ${await checker.typeToString(await checker.getTypeAtLocation(node), declaration)}`));
+      const symbol = await checker.getSymbolAtLocation(declaration.name);
+      if (!symbol || symbol.declarations.length !== 1) throw new Error("noEmit 用例未返回唯一符号声明");
+      const handle = symbol.declarations[0]!;
+      const target = await handle.resolve(postProject);
+      if (!target || String(handle.path) !== file.fileName) throw new Error("noEmit 用例的符号声明未解析到当前文件");
+      const { line, character } = file.getLineAndCharacterOfPosition(target.pos);
+      const symbols = [`>${declaration.name.text} : Symbol(${symbol.name}, Decl(${posix.basename(file.fileName)}, ${line}, ${character}))`];
+      for (const [kind, actual] of [["types", types], ["symbols", symbols]] as const) {
+        const rows = baseline(checkout, `${noEmitAudit.name}.${kind}`, noEmitAudit[kind]).split(/\r?\n/).filter((line) => line.startsWith(">"));
+        if (!isDeepStrictEqual(rows, actual)) throw new Error(`noEmit 用例的 ${kind} 断言不同`);
+      }
+      return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+        overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0, checks: { assertion: "no-emit-types-symbols", types, symbols,
+          emitted: emitted.size, typesSha256: noEmitAudit.types, symbolsSha256: noEmitAudit.symbols } } as const;
+    }
     const emitAudit = multiEmitCases[entry.id as keyof typeof multiEmitCases];
     if (emitAudit) {
       if (expected.length !== 0) throw new Error("本用例应为零诊断");
@@ -357,34 +446,62 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
     })();
     return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
       overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0, checks } as const;
+  } catch (error) {
+    if (!probeOnly) throw error;
+    return { id: entry.id, status: "unverified" as const, reason: error instanceof Error ? error.message : String(error),
+      original: { path: post.originalPath, sha256: post.originalSha256 }, overlays: { pre, post },
+      roots: roots ?? null, expectedRoots: receipt.rootFiles, compilerOptionsMatch, optionDifferences, diagnosticsExecuted, diagnosticsMatch: null };
   } finally {
     try { await Promise.all(snapshots.map((snapshot) => snapshot.dispose())); } finally { await api.close(); }
   }
 }
 
-async function main([checkout, output, extra]: string[]) {
-  if (!checkout || !output || extra !== undefined) throw new Error("用法：bun scripts/official-ts71-config-overlay.ts <固定 TypeScript 检出> <report.json>");
+async function main([checkout, output, mode, extra]: string[]) {
+  const full = mode === "--all-embedded";
+  if (!checkout || !output || extra !== undefined || (mode !== undefined && !full))
+    throw new Error("用法：bun scripts/official-ts71-config-overlay.ts <固定 TypeScript 检出> <report.json> [--all-embedded]");
   if (execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== pin.typescriptCommit) {
     throw new Error("TypeScript 检出不是锁定提交");
   }
   const raw = gunzipSync(readFileSync(new URL("../config/evidence/ts71/program.json.gz", import.meta.url)), { maxOutputLength: 64 * 1024 * 1024 });
   if (sha256(raw) !== pin.program.inventorySha256) throw new Error("官方清单摘要不同");
   const entries = new Map(executableEntries(verifyOfficialInventory(JSON.parse(raw.toString("utf8")))).map((row) => [row.id, row]));
+  const overlayById = new Map(reviewed.map(({ id, options }) => [id, options]));
+  const scope = [...entries.values()].filter(({ configuration }) => {
+    const options = configuration?.runnerInput?.compilerOptions;
+    return typeof options?.configFilePath === "string" && options.runExternalCode !== true;
+  });
+  const scopeById = new Map(embeddedScope.cases.map((row) => [row.id, row]));
+  if (embeddedScope.inventorySha256 !== pin.program.inventorySha256 || embeddedScope.runnerCommit !== pin.typescriptCommit ||
+      scopeById.size !== embeddedScope.cases.length || scopeById.size !== scope.length || scope.some(({ id }) => !scopeById.has(id)) ||
+      overlayById.size !== reviewed.length || reviewed.some(({ id }) => !scopeById.has(id))) {
+    throw new Error("嵌入配置范围与固定官方清单不符");
+  }
+  const ids = full ? scope.map(({ id }) => id) : reviewed.map(({ id }) => id);
+  let libraries: ReturnType<typeof overlayLibraryAliases> | undefined;
+  const librariesForRun = () => libraries ??= overlayLibraryAliases(checkout);
   const rows = [];
-  for (const { id, options } of reviewed) {
+  for (const id of ids) {
+    const entry = entries.get(id)!;
+    const audited = overlayById.get(id);
+    const baselineKinds = scopeById.get(id)!.officialBaselineKinds;
     try {
-      const entry = entries.get(id);
-      if (!entry) throw new Error("未找到可执行的官方实例");
-      rows.push(await runCase(checkout, entry, options));
+      const result = await runCase(checkout, entry, audited ?? overlayOptionsFromSettings(entry.configuration!.settings), audited === undefined, librariesForRun);
+      rows.push({ ...result, officialBaselineKinds: baselineKinds });
     } catch (error) {
-      rows.push({ id, status: "unverified", reason: error instanceof Error ? error.message : String(error) });
+      rows.push({ id, status: "unverified", reason: error instanceof Error ? error.message : String(error), officialBaselineKinds: baselineKinds });
     }
   }
   const verified = rows.filter(({ status }) => status === "verified-with-overlay").length;
+  const coverageComplete = verified === scope.length;
+  const diagnosticsExecuted = rows.filter((row) => row.status === "verified-with-overlay" || ("diagnosticsExecuted" in row && row.diagnosticsExecuted)).length;
+  const diagnosticsMatched = rows.filter((row) => row.status === "verified-with-overlay" || ("diagnosticsMatch" in row && row.diagnosticsMatch === true)).length;
   writeFileSync(output, JSON.stringify({ mode: "virtual-inherited-config", release, runnerCommit: pin.typescriptCommit,
-    inventorySha256: pin.program.inventorySha256, verified, selected: rows.length, rows }, null, 2) + "\n", { flag: "wx" });
-  console.log(`虚拟继承配置验证 ${verified}/${rows.length}（不计为官方原样执行）`);
-  if (verified !== rows.length) process.exitCode = 1;
+    inventorySha256: pin.program.inventorySha256, officialInstances: scope.length, coverageComplete, originalInvocation: false,
+    verified, selected: rows.length, diagnosticsExecuted, diagnosticsMatched, rows }, null, 2) + "\n", { flag: "wx" });
+  console.log(`${coverageComplete ? "虚拟配置断言已核对" : "覆盖不完整"}｜虚拟继承配置验证 ${verified}/${scope.length}；本次尝试 ${rows.length} 条（不计为官方原样执行）`);
+  // The command succeeds when the ledger is produced and the reviewed assertions still pass, even while coverage is incomplete.
+  if (verified !== reviewed.length) process.exitCode = 1;
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

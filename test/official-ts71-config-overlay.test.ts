@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { API } from "typescript-7-1/async";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
-import { checkEmitSections, virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
+import { checkEmitSections, overlayOptionsFromSettings, virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
 import type { ProjectInput } from "../src/project-input.ts";
 import { sha256 } from "../src/provenance.ts";
+import embeddedScope from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
 
 const original = { path: "project/tsconfig.json", text: '{"compilerOptions":{"strictNullChecks":true},"files":["a.ts"]}' };
 const input: ProjectInput = { cwd: "project", files: [original, { path: "project/a.ts", text: "const v: string = undefined;" }],
@@ -54,8 +55,24 @@ test("duplicate emit basenames stay attached to their expected paths and source 
   expect(() => checkEmitSections(baseline, expected, files)).toThrow("JS 文件路径、源或字节与官方基线不同");
 });
 
+test("explicit harness settings stay distinct from original config options", () => {
+  expect(overlayOptionsFromSettings({ target: "ES2015", module: "Preserve", noimplicitany: "false", types: "*",
+    filename: "/a.ts", notypesandsymbols: "true" })).toEqual({ target: "es2015", module: "preserve", noImplicitAny: false, types: ["*"] });
+  expect(overlayOptionsFromSettings({})).toEqual({});
+  expect(() => overlayOptionsFromSettings({ listfilesonly: "xyz" })).toThrow("不是布尔值");
+  expect(() => overlayOptionsFromSettings({ typo: "true" })).toThrow("未支持官方指令");
+});
+
+test("virtual overlay retains its drive root rather than rebasing it to the host", () => {
+  const drive = "c:/root/tsconfig.json";
+  const result = virtualInheritedConfig({ files: [{ path: drive, text: "{}" }, { path: "c:/root/a.ts", text: "" }],
+    cwd: ".", invocation: { kind: "project", configPath: drive } }, { noEmit: true });
+  expect(result).toMatchObject({ path: "c:/root/tsconfig-cli.json", originalPath: drive });
+  expect(JSON.parse(result.text)).toEqual({ extends: "./tsconfig.json", compilerOptions: { noEmit: true } });
+});
+
 const pinnedCheckout = process.env.TSC_TS71_OVERLAY_CHECKOUT;
-test.skipIf(!pinnedCheckout)("checks all fifteen fixed cases, including diagnostics, types, symbols and multi-file emit", async () => {
+test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 official IDs without promoting probes to full comparisons", async () => {
   const { execFileSync } = await import("node:child_process");
   const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -65,9 +82,12 @@ test.skipIf(!pinnedCheckout)("checks all fifteen fixed cases, including diagnost
   const output = join(root, "report.json");
   try {
     const script = fileURLToPath(new URL("../scripts/official-ts71-config-overlay.ts", import.meta.url));
-    execFileSync(process.execPath, [script, pinnedCheckout!, output]);
+    execFileSync(process.execPath, [script, pinnedCheckout!, output, "--all-embedded"]);
     const report = JSON.parse(readFileSync(output, "utf8"));
-    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 15, selected: 15 });
+    expect(report).toMatchObject({ mode: "virtual-inherited-config", originalInvocation: false, coverageComplete: false,
+      officialInstances: 97, verified: 17, selected: 97, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
+    expect(report.rows.map(({ id }: { id: string }) => id).sort()).toEqual(embeddedScope.cases.map(({ id }) => id).sort());
+    expect(report.rows.filter(({ status }: { status: string }) => status === "verified-with-overlay")).toHaveLength(17);
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
     expect(byId.get("compiler/pathMappingWithoutBaseUrl2.ts#default")).toMatchObject({
       status: "verified-with-overlay", diagnostics: 0,
@@ -100,5 +120,16 @@ test.skipIf(!pinnedCheckout)("checks all fifteen fixed cases, including diagnost
           sdkLibrarySha256: { "bundled:///libs/lib.scripthost.d.ts": "f13f4b465c99041e912db5c44129a94588e1aafee35a50eab51044833f50b4ee" } },
       });
     }
+    for (const kind of ["Composite", "Incremental"]) {
+      expect(byId.get(`compiler/noEmitAnd${kind}.ts#default`)).toMatchObject({ status: "verified-with-overlay", diagnostics: 0,
+        checks: { assertion: "no-emit-types-symbols", emitted: 0, types: [">x : 10", ">10 : 10"], symbols: [">x : Symbol(x, Decl(a.ts, 0, 5))"] } });
+      expect(byId.get(`compiler/noEmitAnd${kind}ListFilesOnly.ts#default`)).toMatchObject({ status: "unverified",
+        diagnosticsExecuted: false, optionDifferences: [{ name: "listFilesOnly", expected: true }] });
+    }
+    expect(byId.get("compiler/pathMappingBasedModuleResolution6_node.ts#default")).toMatchObject({ status: "unverified",
+      diagnosticsMatch: true, overlays: { post: { path: "c:/root/src/tsconfig-cli.json" } } });
+    expect(byId.get("conformance/moduleResolution/bundler/bundlerOptionsCompat.ts#default")).toMatchObject({ status: "unverified",
+      diagnosticsMatch: false, expectedDiagnostics: [{ file: "/tsconfig.json", code: 5095 }, { file: "/tsconfig.json", code: 5109 }],
+      actualDiagnostics: [{ file: "/tsconfig-cli.json", code: 5095 }, { file: "/tsconfig-cli.json", code: 5109 }] });
   } finally { rmSync(root, { recursive: true, force: true }); }
-}, 20_000);
+}, 60_000);
