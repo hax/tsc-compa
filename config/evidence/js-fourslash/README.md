@@ -20,3 +20,22 @@ node scripts/fixtures/capture-js-fourslash-reference.cjs \
 加 `--edit` 可取证第二条用例。
 
 取证脚本只对经过校验的固定运行器在内存中加观察点，原测试体及其断言不变。候选侧重放的是观察到的诊断请求，不宣称重放整个测试驱动器。尚未核实普通 FourSlash 的类型诊断分母，也未重放 Server、复杂编辑、补全或重命名；报告标记覆盖不完整。
+
+## 两版官方登记清单
+
+`*-registration.json.gz` 是固定检出的官方 `run.js` 向自身的 Mocha 注册的测试树，捕获时没有启动 Mocha 执行。普通、Server、生成式三类分开取证，原始记录包含官方提交、运行器摘要和源文件摘要。
+
+| 版本 | 普通测试体 | Server 测试体 | 独立 Server 日志测试 | 生成式（固定检出中登记） |
+| --- | ---: | ---: | ---: | ---: |
+| TS 5.9.3 | 6,300 | 243 | 243 | 0 |
+| TS 6.0.3 | 6,322 | 244 | 244 | 0 |
+
+清单保留每个实际测试的 ID。普通类的 `fourslash.ts` 只是类型声明，未登记测试，不计入。登记总数包含补全等编辑器功能，不能当作类型诊断分母；上面已经重放的两个用例另有各自的执行证据，不用登记记录推断通过。
+
+```sh
+bun scripts/official-js-fourslash-inventory.ts /tmp/js-fourslash-inventory.json
+# 用固定检出中已构建的官方 JS 运行器重新登记一类，不执行测试：
+node scripts/fixtures/capture-js-fourslash-registration.cjs /path/to/clean/pinned/typescript fourslash /tmp/js-fourslash-raw.json
+```
+
+第二条命令也接受 `fourslash-server` 或 `fourslash-generated`。报告只对账这些固定运行器的注册；要确定类型检查范围，仍需逐例核对实际断言。
