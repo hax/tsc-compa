@@ -181,7 +181,7 @@ export function configBytes(root, cwd, requested) {
 // Structural/integrity checks against the pinned checkout. The CLI's verify
 // mode also replays the selected tests so self-reported events are not trusted.
 export function verifyCapture(data, { authority, ids }) {
-  check(data.schema === 'tsc-compa-official-js-project-capture' && data.version === 1 && same(data.authority, authority), 'Unexpected capture schema or authority');
+  check(data.schema === 'tsc-compa-official-js-project-capture' && (data.version === 1 || data.version === 2) && same(data.authority, authority), 'Unexpected capture schema or authority');
   check(data.selection === null || typeof data.selection === 'string', 'Invalid grep');
   const seen = new Set();
   const root = authority.root;
@@ -216,12 +216,29 @@ export function verifyCapture(data, { authority, ids }) {
     } else {
       check(invocation.operation === 'inputFiles' && invocation.config === null && same(invocation.roots, testCase.inputFiles), `Wrong explicit roots: ${id}`);
     }
+    if (data.version === 2) {
+      check(input.defaultLibrary === '/.ts/lib.es5.d.ts' && Array.isArray(input.sources) &&
+        input.sources.every(({ file, sha256 }) => typeof file === 'string' && file.length && typeof sha256 === 'string' && /^[a-f0-9]{64}$/.test(sha256)),
+        `Missing project source and default-library observation: ${id}`);
+    }
     const ref = row.reference;
     check(ref && ref.methodEntered === true && (ref.result === 'passed' || ref.result === 'failed') &&
       (ref.result === 'passed' ? ref.mocha === 'pass' && ref.reason === null : ref.mocha === 'fail' && typeof ref.reason === 'string' && ref.reason.length > 0) &&
       Number.isInteger(ref.diagnostics) && ref.diagnostics >= 0 && typeof ref.baselineCompared === 'boolean' &&
       (!ref.baselineCompared || ref.diagnostics > 0) &&
       (ref.result !== 'passed' || ref.baselineCompared === (ref.diagnostics > 0)), `Diagnostic check did not run or has inconsistent evidence: ${id}`);
+    if (data.version === 2) {
+      const diag = (value) => value && Number.isSafeInteger(value.code) && Number.isSafeInteger(value.category) &&
+        typeof value.message === 'string' && (value.file === null || typeof value.file === 'string') &&
+        [value.start, value.length].every(n => n === null || Number.isSafeInteger(n) && n >= 0) && Array.isArray(value.related) && value.related.every(diag);
+      check(Array.isArray(ref.items) && ref.items.length === ref.diagnostics && ref.items.every(diag), `Invalid recorded diagnostics: ${id}`);
+      if (ref.baselineCompared) {
+        const stem = posix.basename(source, '.json');
+        const baseline = `project/${stem}/${module === 'commonjs' ? 'node' : module}/${stem}.errors.txt`;
+        check(ref.baselinePath === baseline, `Wrong diagnostic baseline path: ${id}`);
+        if (ref.result === 'passed') check(lstatSync(join(root, 'tests/baselines/reference', baseline)).isFile(), `Missing verified baseline: ${id}`);
+      } else check(ref.baselinePath === null, `Unexpected diagnostic baseline path: ${id}`);
+    }
   }
   check(seen.size === ids.size, `Missing official IDs: ${[...ids].filter(id => !seen.has(id)).join(', ')}`);
   return data;
