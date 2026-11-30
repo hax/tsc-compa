@@ -342,6 +342,192 @@
       }
     },
     {
+      "kind": "js-program-calibration",
+      "version": "5.9.3",
+      "label": "TypeScript 5.9.3 · compiler/conformance 两来源自校准",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "c63de15a992d37f0d6cec03ac7631872838602cb",
+        "tag": "v5.9.3",
+        "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+        "workflow": "local-js-program-replay"
+      },
+      "categories": [
+        {
+          "name": "compiler",
+          "instances": 6748
+        },
+        {
+          "name": "conformance",
+          "instances": 6989
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 13737,
+        "executionGatedInstances": 0,
+        "plannedInstances": 13737,
+        "restoredInstances": 13737,
+        "executedInstances": 13737,
+        "comparedInstances": 13737,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 0,
+        "uncoveredByStage": {
+          "input": 0,
+          "invocation": 0,
+          "reference": 0,
+          "diagnostics": 0
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 13737,
+        "fail": 0,
+        "otherFailures": [],
+        "differences": []
+      },
+      "candidate": {
+        "adapter": "js-program-replay",
+        "version": "5.9.3",
+        "compilerSha256": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675"
+      },
+      "fixture": null,
+      "jsProgramCalibrationEvidence": {
+        "inventorySha256": "c1093111784424be28de7b88e787ede84d3b7606dc606f73a8b06521d75e7e64",
+        "idsSha256": "442de03cf81e664501134a41bd953075e78d6f7ea272ffcc24bcd71a0dee7cfa",
+        "historical": {
+          "commit": "f1ce26fac0c36f3cb476ff0b04d87982daf54db6",
+          "batch": "8b4e1c5e8c7e5c7d697591be56c813867336ffbfe2c82ac330c186111ab0f494",
+          "shards": 280,
+          "inventorySha256": "b2380d3d29c195f5229bc46ebe4c0c63f5528a5f074466a3653d122a63a4c0b6",
+          "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+          "compilerSha256": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
+          "compared": 13620,
+          "gaps": 117,
+          "receiptProjectionSha256": "fd6c2bfbf8f120957a660b7070028f4d8458093721d44a51eb13f1bff89eddbd",
+          "detailsProjectionSha256": "1cd6d23bb8e9c62fd9073c3c33476e6fd720cbabfae077261479153aa38e1cc6"
+        },
+        "supplement": {
+          "commit": "72685667f2ef01f0c71d8137f3756365b9dd0ea4",
+          "inventorySha256": "b2380d3d29c195f5229bc46ebe4c0c63f5528a5f074466a3653d122a63a4c0b6",
+          "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+          "compilerSha256": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
+          "compared": 117,
+          "gaps": 0,
+          "evidenceProjectionSha256": "74f36b17ee1b00af1d31a297cc64e6df8530a6c8fb211e5792fc6ce66cefb14a",
+          "detailsProjectionSha256": "9d934b4250cfb65d115479a01887d3787d5aa39cb50223774e34811598b31af4"
+        },
+        "rowsSha256": "69945389cd22451988aa4cdbe0993fcc91a9979f6202c6e82ec7afffd08dda8b"
+      },
+      "producer": null,
+      "id": "js-program-calibration-5.9.3",
+      "generatedAt": "2026-11-30T15:33:01.840Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/js-program-calibration-5.9.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 694066,
+        "records": 13737,
+        "sha256": "3b8e7ffc71fe22bea1cf78bffa9778a5a9b4447712760efce9ca318fda978515"
+      }
+    },
+    {
+      "kind": "js-program-calibration",
+      "version": "6.0.3",
+      "label": "TypeScript 6.0.3 · compiler/conformance 两来源自校准",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "050880ce59e30b356b686bd3144efe24f875ebc8",
+        "tag": "v6.0.3",
+        "runnerSha256": "5f599342d964cb22e339f12f0d5f6310f7eb819646d44ab9ddbeeadb6aa890a1",
+        "workflow": "local-js-program-replay"
+      },
+      "categories": [
+        {
+          "name": "compiler",
+          "instances": 7276
+        },
+        {
+          "name": "conformance",
+          "instances": 7697
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 14973,
+        "executionGatedInstances": 0,
+        "plannedInstances": 14973,
+        "restoredInstances": 14973,
+        "executedInstances": 14973,
+        "comparedInstances": 14973,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 0,
+        "uncoveredByStage": {
+          "input": 0,
+          "invocation": 0,
+          "reference": 0,
+          "diagnostics": 0
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 14973,
+        "fail": 0,
+        "otherFailures": [],
+        "differences": []
+      },
+      "candidate": {
+        "adapter": "js-program-replay",
+        "version": "6.0.3",
+        "compilerSha256": "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39"
+      },
+      "fixture": null,
+      "jsProgramCalibrationEvidence": {
+        "inventorySha256": "02fda36ab3f261ac09e3c652cc5da2fdfb80afd0732953517f045b2f093f79b7",
+        "idsSha256": "581d3b37408aa1ca1e59f2c91f4d3eef1a06cd76bba053f3de8d4bcf061b8848",
+        "historical": {
+          "commit": "f1ce26fac0c36f3cb476ff0b04d87982daf54db6",
+          "batch": "fcc40570dde60af22b43bd943ef8be976a02ffa1c3fa10b13ea526793cdd3ac2",
+          "shards": 300,
+          "inventorySha256": "76b67e9e61e198f811291cb1a971a543b2341b5b664f7501c0adc5eeed5dbff3",
+          "runnerSha256": "5f599342d964cb22e339f12f0d5f6310f7eb819646d44ab9ddbeeadb6aa890a1",
+          "compilerSha256": "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39",
+          "compared": 14950,
+          "gaps": 23,
+          "receiptProjectionSha256": "af52e31f5bd0de9f4443d9ddb10ae4bdb703667e877c91b018c987cffe843d99",
+          "detailsProjectionSha256": "625df5e081ceea4af73e8a11a90ebdf124c47d0dfef26bc654dcfaf24c73cb48"
+        },
+        "supplement": {
+          "commit": "72685667f2ef01f0c71d8137f3756365b9dd0ea4",
+          "inventorySha256": "76b67e9e61e198f811291cb1a971a543b2341b5b664f7501c0adc5eeed5dbff3",
+          "runnerSha256": "5f599342d964cb22e339f12f0d5f6310f7eb819646d44ab9ddbeeadb6aa890a1",
+          "compilerSha256": "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39",
+          "compared": 23,
+          "gaps": 0,
+          "evidenceProjectionSha256": "903944c516b24244d6ec7694d6cd04e6b4ccd73f6c3e1e77fcedaec863e1b497",
+          "detailsProjectionSha256": "5b33e82d7e6243fc7a76f8f158e02dc47b2ae4826269117e68861fe960b5fa5f"
+        },
+        "rowsSha256": "4e65b62c02efc1448ea87b2eef929955602aaa4ce4d44a8d13812a16e86bd24b"
+      },
+      "producer": null,
+      "id": "js-program-calibration-6.0.3",
+      "generatedAt": "2026-11-30T15:33:01.840Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/js-program-calibration-6.0.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 755231,
+        "records": 14973,
+        "sha256": "050b13abdba4f10582e4da34bf77ccfc27417a892bc39d08fe9a2972779b33bb"
+      }
+    },
+    {
       "id": "transpile-5.9.3",
       "kind": "transpile-reference",
       "label": "TypeScript 5.9.3 · 官方 TranspileRunner 输出基线（参考）",
