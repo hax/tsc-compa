@@ -266,7 +266,11 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   } as const) }));
   // Even a flawless compiler/conformance run is not the complete TS type-check suite.
   const coverage = countCoverage(records.map((row) => row.coverage), null);
+  // Published snapshots retain the raw official enumeration for backwards
+  // compatibility. Give the run its own per-category executable denominator.
   coverage.enumeratedCategories = inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances }));
+  const executableCategories = inventory.authority.categories.map(({ name }) =>
+    ({ name, instances: cases.filter(({ suite }) => suite === name).length }));
   // Source exclusions are not configuration instances; keep them separate
   // from gated configurations, candidate outcomes, and restoration gaps.
   const runnerExclusions = inventory.entries.flatMap<RunnerExclusion>(({ id, suite, source, configuration, runnerSkipReason }) => {
@@ -275,15 +279,16 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
     return [{ id, suite, source, kind: "configuration" as const,
       gate: configuration.executionGate, reason: configuration.executionGateReason! }];
   });
-  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors, runnerExclusions,
+  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors, runnerExclusions, executableCategories,
     evidence: { candidateNative: native, parsedInputsSha256: parsedInputs, officialInputsSha256: officialInputs, candidate: candidateEvidence }, records };
 }
 
 /** Known lane denominator is not a claim that the wider TypeScript test scope is known. */
-export function officialProgramHeadline(coverage: CoverageSummary, officialInstances: number): string {
-  const prefix = `覆盖不完整｜本类别官方可执行实例 ${officialInstances}｜`;
-  const stats = coverageHeadline({ ...coverage, official: null });
-  return prefix + stats.replace(/^覆盖不完整｜官方实例总数 尚未核实｜/, "");
+export function officialProgramHeadline(coverage: CoverageSummary, executableCategories: CoverageSummary["enumeratedCategories"]): string {
+  const prefix = `覆盖不完整｜本类别官方可执行实例 ${coverage.records}｜`;
+  const stats = coverageHeadline({ ...coverage, official: null, enumeratedCategories: undefined });
+  const suites = executableCategories?.map(({ name, instances }) => `${name} ${instances}`).join("、");
+  return prefix + stats.replace(/^覆盖不完整｜官方实例总数 尚未核实｜/, "") + (suites ? `｜分项可执行实例：${suites}` : "");
 }
 
 function main(args: string[]) {
@@ -292,7 +297,7 @@ function main(args: string[]) {
   const bytes = readFileSync(path);
   const summary = aggregateOfficialProjects(verifyOfficialInventory(JSON.parse(bytes.toString("utf8"))), sha256(bytes), root, Number(shards), checkout);
   const { coverage, errors } = summary;
-  const lines = ["# TypeScript 官方项目评测", "", `**${officialProgramHeadline(coverage, coverage.records)}**`, "",
+  const lines = ["# TypeScript 官方项目评测", "", `**${officialProgramHeadline(coverage, summary.executableCategories)}**`, "",
     `按官方清单核对 ${summary.matchedIds}/${coverage.records} 个可执行实例；官方预先排除 ${summary.summary.runnerSkippedSources} 个源用例，另有 ${summary.summary.executionGatedInstances} 个配置由运行器选项限制排除。`, "",
     `兼容通过 ${summary.verdicts.pass}，失败 ${summary.verdicts.fail}（含候选崩溃、超时和配置拒绝）。`, "",
     ...Object.entries(coverage.byStage).map(([stage, n]) => `- ${uncoveredStageLabels[stage as keyof typeof uncoveredStageLabels]}：${n}`),

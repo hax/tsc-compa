@@ -74,8 +74,8 @@ test("verified Program denominator is visible without claiming full TypeScript s
   fixture((root, write) => {
     write(1, metaFor(["a", "b", "c"]), [compared("a"), compared("b"), compared("c")]);
     const result = aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1);
-    expect(officialProgramHeadline(result.coverage, result.coverage.records)).toStartWith("覆盖不完整｜本类别官方可执行实例 3｜已还原 3｜已执行 3｜已比较 3");
-    expect(officialProgramHeadline(result.coverage, result.coverage.records)).not.toContain("尚未核实");
+    expect(officialProgramHeadline(result.coverage, result.executableCategories)).toStartWith("覆盖不完整｜本类别官方可执行实例 3｜已还原 3｜已执行 3｜已比较 3");
+    expect(officialProgramHeadline(result.coverage, result.executableCategories)).not.toContain("尚未核实");
   });
 });
 
@@ -348,8 +348,13 @@ test("official exclusions retain their IDs and reasons without changing candidat
     status: "skipped-by-runner", runnerSkipReason: "skippedTests" };
   fixture((root, write) => {
     write(1, metaFor(["c"]), [compared("c")]);
-    const summary = aggregateOfficialProjects({ ...inventory, entries: [gated, skipped, entries[2]!] }, INVENTORY_HASH, root, 1);
+    const authority = { ...inventory.authority, categories: [{ name: "compiler" as const, enumeratedSources: 2, runnerSkippedSources: 1,
+      enumeratedInstances: 2, executionGatedInstances: 1 }] };
+    const summary = aggregateOfficialProjects({ ...inventory, authority, entries: [gated, skipped, entries[2]!] }, INVENTORY_HASH, root, 1);
     expect(summary.errors).toEqual([]);
+    expect(summary.coverage.enumeratedCategories).toEqual([{ name: "compiler", instances: 2 }]);
+    expect(summary.executableCategories).toEqual([{ name: "compiler", instances: 1 }]);
+    expect(officialProgramHeadline(summary.coverage, summary.executableCategories)).toContain("分项可执行实例：compiler 1");
     expect(summary.records.map(({ id }) => id)).toEqual(["c"]);
     expect(summary.coverage).toMatchObject({ restored: 1, executed: 1, compared: 1, uncovered: 0 });
     expect(summary.runnerExclusions).toEqual([
