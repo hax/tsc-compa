@@ -617,13 +617,23 @@ node scripts/fixtures/official-js-project-capture.mjs verify 5.9.3 \
   编译时的工作目录、挂载和 Program 的有序入口。`harnessCompilerOptions` 是 ProjectRunner
   生成的选项（读取配置前）；`effectiveCompilerOptions` 是实际传给 `createProgram` 的选项
   （已应用配置解析结果，但不代表编译器内部推导出的默认值）。选项中的配置文件 AST 不写入 JSON。
+  `sources` 记录实际加载的文件名和文本摘要，`defaultLibrary` 记录运行器交付的默认声明库入口。
 - 探针先确认编译 VFS 继承了 ProjectRunner 实际挂载的只读 VFS，并确认挂载节点的身份未变，
   再用编译 VFS 自身读出的目录列表和文件字节逐项对照原始检出。`hostSha256` 是原始字节哈希，`vfsSha256` 是 VFS
   提供的字节哈希；原始链接和模式与 VFS 模式分开记录。探针不复制测试集，也不修改
   检出目录；本地基线输出转到临时目录，参考基线仍从原检出读取。
 - `reference` 区分官方诊断方法是否进入、是否到达诊断基线的内容比较以及 Mocha 结果。零诊断时
   官方方法可以通过而不比较基线。校验命令重跑诊断，不以证据文件自报的通过状态为准。
+  `items` 保留诊断文件、起点、宽度、类别、编号、消息和关联诊断。
   `gap` 表示未选中、执行准备失败、无法核实输入或缺少诊断运行证据；
   `hostMode: null` 表示宿主没有项目目录，但官方编译 VFS 确实创建并读到了空目录；
   例如 `invalidRootFile.json` 仍会把三个不存在的文件名作为入口交给检查器。
-  这些记录不是候选检查器的通过或失败结果。
+
+同版本校准用发布版 JavaScript 编译器重放捕捉 v2：
+
+```sh
+bun scripts/official-js-project-replay.ts 5.9.3 /path/to/pinned-TypeScript \
+  /tmp/project-5.9.3.json /tmp/project-5.9.3-replay.json
+```
+
+先用固定运行器重新核实参考，再由候选读取原始配置、选择入口并运行 Program 与 emit。仅在已读取的源和库与官方记录相符时比较诊断；崩溃、超时或无法核实的案分别记账。此报告仅包括 ProjectRunner 的诊断测试，不涵盖其独立的模块解析、产物或声明检查。

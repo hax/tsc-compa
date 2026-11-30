@@ -35,6 +35,9 @@ const states = new Map();
 let active, runningDiagnostic;
 const errorText = error => String(error?.message ?? error);
 const jsonOptions = options => JSON.parse(JSON.stringify({ ...options, configFile: undefined }));
+const diagnosticOf = d => ({ file: d.file?.fileName ?? null, start: d.start ?? null, length: d.length ?? null,
+  code: d.code, category: d.category, message: globalThis.ts.flattenDiagnosticMessageText(d.messageText, '\n'),
+  related: (d.relatedInformation ?? []).map(diagnosticOf) });
 const observer = {
   registered(path, text) { cases.set(path, text); return false; },
   mount(vfs, source, target) {
@@ -49,7 +52,7 @@ const observer = {
     if (active) active.config = { requested, text: result.text };
     return false;
   },
-  program(roots, options, host) {
+  program(program, options, host) {
     if (!active || active.captured || active.inputError) return false;
     try {
       const { row } = active;
@@ -77,21 +80,30 @@ const observer = {
         host.getCurrentDirectory() === cwd && vfs.cwd() === cwd, 'Compiler VFS mount identity or cwd did not match');
       const config = active.config ? configBytes(root, cwd, active.config.requested) : null;
       check(config === null || decode(Buffer.from(config.base64, 'base64')) === active.config.text, 'Config bytes do not match the original config read by ProjectRunner');
+      const roots = program.getRootFileNames();
       check(Array.isArray(roots) && active.harnessCompilerOptions, 'Missing actual compile arguments');
       check(config || same(roots, testCase.inputFiles), 'No primary config read or matching explicit inputFiles were observed');
+      const sources = program.getSourceFiles().map(file => ({ file: file.fileName, sha256: bytesOf(Buffer.from(file.text)).sha256 }));
       active.captured = { caseJson: bytesOf(raw), caseOptions: testCase, projectRoot, cwd, mount,
-        caseSensitive: !vfs.ignoreCase, tree: projectTree(root, hostRoot, cwd, vfs),
+        caseSensitive: !vfs.ignoreCase, tree: projectTree(root, hostRoot, cwd, vfs), sources,
+        defaultLibrary: host.getDefaultLibFileName(options),
         invocation: { operation: config ? 'project' : 'inputFiles', config, roots: [...roots], moduleKind: active.moduleKind,
           harnessCompilerOptions: active.harnessCompilerOptions, effectiveCompilerOptions: jsonOptions(options) } };
     } catch (error) { active.inputError = errorText(error); }
     return false;
   },
   compared(name) {
-    if (runningDiagnostic && name.endsWith('.errors.txt')) runningDiagnostic.baselineCompared = true;
+    if (runningDiagnostic && name.endsWith('.errors.txt')) {
+      runningDiagnostic.baselineCompared = true;
+      runningDiagnostic.baselinePath = name;
+    }
     return false;
   },
-  diagnostics(count) {
-    if (runningDiagnostic) runningDiagnostic.diagnostics = count;
+  diagnostics(items) {
+    if (runningDiagnostic) {
+      runningDiagnostic.diagnostics = items.length;
+      runningDiagnostic.items = items.map(diagnosticOf);
+    }
     return false;
   },
 };
@@ -126,12 +138,12 @@ try {
   bind((_, n) => sourceLines[n - 1]?.includes('mountSync(source, target, resolver) {'), 'mount(this, source, target)');
   bind((line, n) => n > projectClass && line.includes('this.sys = new System'), 'options(this.compilerOptions, moduleKind, vfs2)');
   bind((line, n) => n > projectClass && line.includes('configFileSourceFiles.push(result);'), 'config(configFileName, result)');
-  bind((_, n) => n > projectClass && sourceLines[n - 1]?.includes('verifyDiagnostics() {'), 'diagnostics(this.compilerResult.errors.length)');
+  bind((_, n) => n > projectClass && sourceLines[n - 1]?.includes('verifyDiagnostics() {'), 'diagnostics(this.compilerResult.errors)');
   bind(line => line.includes('if (expected !== encodedActual) {'), 'compared(relativeFileName)');
   // Read back the ordered roots of the actual Program without invoking the
   // runner's inputFiles callback a second time.
   bind((_, n) => n > projectClass && sourceLines[n - 1]?.includes('const program = createProgram(getInputFiles()'),
-    'program(program.getRootFileNames(), compilerOptions, compilerHost)');
+    'program(program, compilerOptions, compilerHost)');
   mocha.suite.emit('pre-require', globalThis, entry, mocha);
   process.chdir(root);
   process.argv = [process.execPath, entry, `--config=${config}`];
@@ -208,10 +220,10 @@ try {
       return { ...row, gap: { stage: 'diagnostic', reason: 'Official diagnostic entry, comparison and Mocha result did not reconcile' } };
     }
     return { ...row, input: state.captured, reference: { methodEntered: true, diagnostics: state.diagnostics,
-      baselineCompared: state.baselineCompared === true, mocha: state.mocha,
+      baselineCompared: state.baselineCompared === true, baselinePath: state.baselinePath ?? null, items: state.items, mocha: state.mocha,
       result: state.mocha === 'pass' ? 'passed' : 'failed', reason: state.reason ?? null } };
   });
-  const data = verifyCapture({ schema: 'tsc-compa-official-js-project-capture', version: 1, authority, selection: pattern, records }, { authority, ids });
+  const data = verifyCapture({ schema: 'tsc-compa-official-js-project-capture', version: 2, authority, selection: pattern, records }, { authority, ids });
   if (mode === 'verify') check(same(data, expected), 'Fresh official runner replay did not match capture');
   else writeFileSync(output, `${JSON.stringify(data, null, 2)}\n`, { flag: 'wx' });
   console.log(`${mode}: ${records.filter(row => !row.gap).length} complete, ${records.filter(row => row.gap?.stage === 'selection').length} unselected, ${records.filter(row => row.gap && row.gap.stage !== 'selection').length} selected gaps`);

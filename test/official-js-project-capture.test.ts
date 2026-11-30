@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { projectHostFiles } from '../scripts/official-js-project-replay.ts';
 import { assertCleanWorkingTree, builtTreeHash, bytesOf, expectedIds, pins, projectLocation, projectTree, registration, testsMount, verifyCapture } from '../scripts/official-js-project-capture-schema.mjs';
 
 const withScratch = (run: (root: string) => void) => {
@@ -106,6 +107,26 @@ test('pinned input and reference trees must be clean, so a modified checkout can
   });
 }, 20_000);
 
+test('official project host preserves case and an empty cwd without changing checked-out files', () => {
+  withScratch(root => {
+    const dir = join(root, 'tests/cases/projects/Ex');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'A.ts'), 'export {};');
+    const fs = projectHostFiles(root, '/.src/tests/cases/projects/Ex');
+    expect(fs.read('A.ts')).toBe('export {};');
+    expect(fs.read('a.ts')).toBeUndefined();
+    expect(fs.children('.')).toEqual({ files: ['A.ts'], directories: [] });
+    fs.write('A.ts', 'generated');
+    expect(fs.read('A.ts')).toBe('generated');
+    expect(readFileSync(join(dir, 'A.ts'), 'utf8')).toBe('export {};');
+    const missing = projectLocation(root, 'tests/cases/projects/Missing');
+    expect(projectTree(root, missing.hostRoot, missing.cwd)).toMatchObject([{ kind: 'directory', hostMode: null }]);
+    expect(projectHostFiles(root, missing.cwd).children('.')).toEqual({ files: [], directories: [] });
+    symlinkSync('/private/tmp', join(dir, 'escaped'));
+    expect(() => fs.kind('escaped')).toThrow('escapes its root');
+  });
+});
+
 const probe = fileURLToPath(new URL('../scripts/fixtures/official-js-project-capture.mjs', import.meta.url));
 for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3-git'], ['6.0.3', '/private/tmp/ts-js-runner-source']] as const) {
   const override = process.env[`TSC_PROJECT_RUNNER_${version.replaceAll('.', '_')}`];
@@ -122,6 +143,8 @@ for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3
       expect(run('verify')).toContain(`6 complete, ${official - 6} unselected, 0 selected gaps`);
       const data = JSON.parse(readFileSync(evidence, 'utf8'));
       expect(data.records.length).toBe(official);
+      expect(data.version).toBe(2);
+      expect(data.records.filter((row: any) => row.reference).every((row: any) => row.input.sources.length > 0 && row.reference.items.length === row.reference.diagnostics)).toBeTrue();
       expect(data.authority.runnerSha256).toBe(pins[version][1]);
       const complete = data.records.filter((row: any) => !row.gap);
       expect(complete.map((row: any) => row.id).sort()).toEqual(['declareVariableCollision', 'invalidRootFile', 'projectOptionTest'].flatMap(source =>
@@ -154,8 +177,8 @@ for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3
       }
       if (version === '5.9.3') {
         // This edited result is internally consistent. Only replay against the
-        // pinned runner can reject the invented diagnostic count.
-        complete.find((row: any) => row.id.includes('declareVariableCollision')).reference.diagnostics += 1;
+        // pinned runner can reject the invented diagnostic body.
+        complete.find((row: any) => row.id.includes('declareVariableCollision')).reference.items[0].message += ' forged';
         writeFileSync(evidence, JSON.stringify(data));
         expect(() => run('verify')).toThrow('Fresh official runner replay did not match capture');
       }
