@@ -19,3 +19,6 @@ export function verifyCapture<T>(data: T, context: {
   authority: { root: string; packageVersion: string; commit: string; runnerSha256: string };
   ids: ReadonlySet<string>;
 }): T;
+
+export function decode(bytes: Buffer): string;
+export function authorityOf(root: string, version: '5.9.3' | '6.0.3'): { root: string; packageVersion: string; commit: string; runnerSha256: string };
