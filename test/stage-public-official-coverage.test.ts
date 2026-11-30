@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage, writeMergedOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
+import { readFourSlashPublication } from "../scripts/official-fourslash-public.ts";
 import { overlayPublication, verifyOverlayLedger } from "../scripts/official-ts71-overlay-public.ts";
 import { OFFICIAL_TRANSPILE_IDS, projectTranspileRows, transpileProjectionSha256 } from "../scripts/official-transpile-reference.ts";
 
@@ -66,7 +67,7 @@ const jsCounts = { enumeratedInstances: 3, executedInstances: 3, referenceZero: 
 
 test("empty or absent official-coverage data stages a real, explainable empty page", () => withData((root) => {
   stagePublicOfficialCoverage(root, join(root, "site"));
-  expect(readdirSync(join(root, "site", "official-coverage")).sort()).toEqual(["evidence", "index.html", "index.json", "ts71-cli-typecheck-scope.json", "ts71-program-embedded-config-gaps.json", "ts71-program-embedded-config-overlay.json"]);
+  expect(readdirSync(join(root, "site", "official-coverage")).sort()).toEqual(["evidence", "index.html", "index.json", "js-fourslash-local-replay.json.gz", "js-fourslash-registration.json.gz", "ts71-cli-typecheck-scope.json", "ts71-fourslash-official-reference.json.gz", "ts71-program-embedded-config-gaps.json", "ts71-program-embedded-config-overlay.json"]);
   expect(readdirSync(join(root, "site", "official-coverage", "evidence"))).toEqual([]);
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("尚未发布固定版本官方覆盖快照");
@@ -86,16 +87,16 @@ test("Pages publishes scope annotations separately from official coverage snapsh
   };
   expect(html).toContain("本项目暂缓 48 条非类型检查用例");
   expect(html).toContain("97 个嵌入原始配置的 Program 实例未按官方原调用执行");
-  expect(html).toContain("21/97 条官方断言已核对");
-  expect(html).toContain("54 条仅诊断相符、9 条诊断不同、13 条在诊断前发现输入不等价");
+  expect(html).toContain("29/97 条官方断言已核对");
+  expect(html).toContain("46 条仅诊断相符、9 条诊断不同、13 条在诊断前发现输入不等价");
   expect(html).toContain('href="./ts71-program-embedded-config-overlay.json"');
   const { publication, ...overlay } = JSON.parse(readFileSync(join(output, "ts71-program-embedded-config-overlay.json"), "utf8"));
   expect(publication).toEqual(overlayPublication);
   expect(overlay).toMatchObject({ originalInvocation: false, coverageComplete: false, officialInstances: 97,
-    verified: 21, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
+    verified: 29, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
   expect(overlay.rows.map(({ id }: { id: string }) => id).sort()).toEqual(blocked.cases.map(({ id }) => id).sort());
   const raw = Buffer.from(JSON.stringify(overlay, null, 2) + "\n");
-  expect(verifyOverlayLedger(raw).summary).toEqual({ total: 97, verified: 21, diagnosticsOnly: 54, diagnosticsDifferent: 9, beforeDiagnostics: 13 });
+  expect(verifyOverlayLedger(raw).summary).toEqual({ total: 97, verified: 29, diagnosticsOnly: 46, diagnosticsDifferent: 9, beforeDiagnostics: 13 });
   expect(() => verifyOverlayLedger(Buffer.from(JSON.stringify({ ...overlay, originalInvocation: true })))).toThrow("SHA-256 differs");
   expect(html).toContain("不改变已执行数、比较数或官方排除数");
   expect(html).toContain('href="./ts71-cli-typecheck-scope.json"');
@@ -104,6 +105,28 @@ test("Pages publishes scope annotations separately from official coverage snapsh
   expect(range.cases.filter(({ status }) => status === "typecheck")).toHaveLength(16);
   expect(blocked.cases).toHaveLength(97);
   expect(blocked.cases.every(({ status }) => status === "uncovered")).toBe(true);
+}));
+
+test("FourSlash registration, replay, and TS 7.1 official-only reference are independent downloads", () => withData((root) => {
+  const output = join(root, "site", "official-coverage");
+  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual({ snapshots: 0, records: 0 });
+  const html = readFileSync(join(output, "index.html"), "utf8");
+  expect(html).toContain("登记数不是类型诊断分母");
+  expect(html).toContain("候选执行和比较均为 0");
+  const read = (name: string) => JSON.parse(gunzipSync(readFileSync(join(output, name))).toString("utf8"));
+  const registration = read("js-fourslash-registration.json.gz");
+  const matched = read("js-fourslash-local-replay.json.gz");
+  const reference = read("ts71-fourslash-official-reference.json.gz");
+  expect(registration.inventories.map((i: { version: string; typeDiagnosticDenominatorKnown: boolean; categories: { registered: number }[] }) =>
+    [i.version, i.typeDiagnosticDenominatorKnown, i.categories.map(({ registered }) => registered)]))
+    .toEqual([["5.9.3", false, [6300, 486, 0]], ["6.0.3", false, [6322, 488, 0]]]);
+  expect(matched.rows).toHaveLength(4);
+  expect(matched.scope).toBe("two-native-fourslash-cases-per-version");
+  expect(reference.coverageComplete).toBe(false);
+  expect(reference.totals).toMatchObject({ registered: 4562, subtests: 76, skipped: 413, diagnosticCases: 688, diagnosticRequests: 924,
+    candidateExecuted: 0, compared: 0 });
+  expect(new Set(reference.records.map(({ id }: { id: string }) => id)).size).toBe(4638);
+  expect(() => readFourSlashPublication(Buffer.from("false"))).toThrow("replay SHA-256 differs");
 }));
 
 test("a pinned TS 5.9 reference snapshot validates every row and exposes a gzip download", () => withData((root) => {

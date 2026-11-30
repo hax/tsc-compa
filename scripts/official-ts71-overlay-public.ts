@@ -9,8 +9,8 @@ import { TS71_LOCAL_PROGRAM } from "./official-ts71-local-program-pins.ts";
 export const overlayPublication = {
   platform: TS71_LOCAL_PROGRAM.platform,
   candidate: TS71_LOCAL_PROGRAM.candidate,
-  harnessCommit: "62f2211c1622e48a93d3f9a26b075778da38831b",
-  rawSha256: "812192faa8bd9684616a28d43103b5c212130ce434ae17c429ebf15ca9a172d9",
+  harnessCommit: "b037fb5031e140e48fe761c5de2cf2fe895d6c1d",
+  rawSha256: "412862c191dbe9f21d7792d664b1e9879ebe4f71a1d07f54f92cd309e3461aa3",
 } as const;
 const evidence = new URL("../config/evidence/ts71/embedded-config-overlay-darwin-arm64.json.gz", import.meta.url);
 

@@ -39,3 +39,5 @@ node scripts/fixtures/capture-js-fourslash-registration.cjs /path/to/clean/pinne
 ```
 
 第二条命令也接受 `fourslash-server` 或 `fourslash-generated`。报告只对账这些固定运行器的注册；要确定类型检查范围，仍需逐例核对实际断言。
+
+`local-diagnostic-replay.json.gz` 固定 `b037fb5` 的两版发布包本地对照报告。Pages 将它与两版官方登记、TS 7.1 历史官方参考分别发布，不在部署时启动编译器。
