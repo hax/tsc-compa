@@ -8,7 +8,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import {
   buildOfficialCoverage, writeOfficialCoverage, type OfficialCoverageBuildOptions,
 } from "../scripts/publish-official-coverage.ts";
-import { stagePublicOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
+import { stagePublicOfficialCoverage, verifyProgramExclusions } from "../scripts/stage-public-reports-official.ts";
 import { OFFICIAL_TRANSPILE_IDS } from "../scripts/official-transpile-reference.ts";
 
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
@@ -561,3 +561,62 @@ test("rejects mutated cached TS7 bytes and same-ID projection tampering at inges
     .toThrow("bytes are not the pinned cached member");
   expect(buildOfficialCoverage({ transpile: [{ version: "7.1.0-beta", inventory: worker }] }).index.snapshots).toHaveLength(1);
 }), 20_000);
+
+test("publishes the fixed official Program exclusions separately from executable coverage", () => withRoot((root) => {
+  const sourceBytes = gunzipSync(readFileSync(new URL("../config/evidence/ts71/program.json.gz", import.meta.url)));
+  const inventory = JSON.parse(sourceBytes.toString("utf8"));
+  const records = [], runnerExclusions = [];
+  for (const { id, suite, source, configuration, runnerSkipReason } of inventory.entries) {
+    if (configuration === null) runnerExclusions.push({ id, suite, source, kind: "source", reason: runnerSkipReason });
+    else if (configuration.executionGate !== "runs") runnerExclusions.push({ id, suite, source, kind: "configuration",
+      gate: configuration.executionGate, reason: configuration.executionGateReason });
+    else records.push({ id, coverage: { result: "uncovered", stage: "invocation", reason: "Fixture: no replay", restored: false, executed: false } });
+  }
+  const summary = { records, runnerExclusions, summary: inventory.summary, coverage: { records: records.length,
+    restored: 0, executed: 0, compared: 0, rejected: 0, crashed: 0, timedOut: 0, uncovered: records.length,
+    byStage: { input: 0, invocation: records.length, reference: 0, diagnostics: 0 },
+    enumeratedCategories: inventory.authority.categories.map(({ name, enumeratedInstances }: { name: string; enumeratedInstances: number }) =>
+      ({ name, instances: enumeratedInstances })) } };
+  const file = join(root, "real-program-inventory.json");
+  writeFileSync(file, JSON.stringify(summary));
+  const options = { program: { version: "7.1.0-beta" as const, summary: file } };
+  const built = buildOfficialCoverage(options);
+  const snapshot = built.index.snapshots[0]!;
+  expect(snapshot.runnerExclusions).toEqual({ sources: 42, configurations: 1720 });
+  expect(snapshot.executableCategories).toEqual([{ name: "compiler", instances: 7074 }, { name: "conformance", instances: 6654 }]);
+  expect(snapshot.counts).toMatchObject({ plannedInstances: 13728, executedInstances: 0, comparedInstances: 0, uncoveredInstances: 13728 });
+  expect(snapshot.evidence.records).toBe(15490);
+  expect(built.evidence[0]!.records.trim().split("\n").slice(-1).map((line) => JSON.parse(line))).toEqual([
+    { runnerExclusion: runnerExclusions.at(-1) },
+  ]);
+  writeOfficialCoverage(join(root, "data", "official-coverage"), built);
+  stagePublicOfficialCoverage(join(root, "data"), join(root, "site"));
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("官方可执行 Program 配置：13728");
+  expect(html).toContain("分项可执行实例</dt><dd>compiler 7074、conformance 6654");
+  writeFileSync(file, JSON.stringify({ ...summary, executableCategories: [{ name: "compiler", instances: 13728 }] }));
+  expect(() => buildOfficialCoverage(options)).toThrow("executable categories contradict");
+  expect(html).toContain("官方另排除 1720 个配置和 42 个源用例");
+  expect(html).toContain("测试器未覆盖 13728");
+  // Consistent record counts and a well-formed but invented source exclusion aren't sufficient.
+  const replacement = { ...runnerExclusions[0], id: "compiler/Invented.ts#runner-skip", source: "compiler/Invented.ts" };
+  writeFileSync(file, JSON.stringify({ ...summary, runnerExclusions: [replacement, ...runnerExclusions.slice(1)] }));
+  expect(() => buildOfficialCoverage(options)).toThrow("do not match the fixed runner inventory");
+  const indexFile = join(root, "data", "official-coverage", "index.json");
+  const evidenceFile = join(root, "data", "official-coverage", snapshot.evidence.file);
+  const rows = built.evidence[0]!.records.trimEnd().split("\n");
+  rows[records.length] = JSON.stringify({ runnerExclusion: replacement });
+  const rewritten = gzipSync(Buffer.from(`${rows.join("\n")}\n`));
+  writeFileSync(evidenceFile, rewritten);
+  snapshot.evidence = { ...snapshot.evidence, bytes: rewritten.byteLength, sha256: sha256(rewritten) };
+  writeFileSync(indexFile, JSON.stringify(built.index));
+  expect(() => stagePublicOfficialCoverage(join(root, "data"), join(root, "tampered"))).toThrow("do not match the fixed runner inventory");
+}));
+
+test("rejects overlap or absent reasons on Program exclusion rows", () => {
+  const source = { id: "compiler/A.ts#runner-skip", suite: "compiler", source: "compiler/A.ts", kind: "source", reason: "skippedTests" };
+  const records = [{ id: "compiler/A.ts#default" }];
+  const categories = [{ name: "compiler", instances: 1 }];
+  expect(() => verifyProgramExclusions([source], records, categories)).toThrow("both source-excluded and enumerated");
+  expect(() => verifyProgramExclusions([{ ...source, reason: " " }], records, categories)).toThrow("no safe official exclusion reason");
+});

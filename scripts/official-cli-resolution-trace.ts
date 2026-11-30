@@ -26,21 +26,28 @@ const effects = [
   /^'package\.json' (?:does not have a '[^']+' field|has a '[^']+' field|has '[^']+' field '[^']+' that references '[^']+')\.$/,
   /^Found peerDependency '[^']+' with '[^']+' version\.$/,
   /^Resolving real path for '[^']+', result '[^']+'\.$/,
+  /^Using compiler options of project reference redirect '[^']+'\.$/,
+  /^File name '[^']+' has a '[^']+' extension - stripping it\.$/,
+  /^(?:Entering|Exiting) conditional exports\.$/,
+  /^Matched 'exports' condition '[^']+'\.$/,
+  /^Using 'exports' subpath '[^']+' with target '[^']+'\.$/,
+  /^Resolved under condition '[^']+'\.$/,
 ];
 
-/** A trace, if present, starts stdout and must consist of complete, known
- * module resolution blocks. Keep diagnostics and unknown output untouched. */
-export function separateCliResolutionTrace(lines: readonly string[], root: string):
+/** Read complete module-resolution blocks from the supplied cursor.
+ * Keep diagnostics and unknown output untouched. */
+export function separateCliResolutionTrace(lines: readonly string[], root: string, knownFile?: (absolute: string, role: "from" | "resolved", module: string) => boolean):
   { status: "ok"; next: number; traces: ResolutionTrace[] } | { status: "uncovered"; reason: string } {
   const traces: ResolutionTrace[] = [];
-  const within = (path: string) => path.startsWith(`${root}/`) && posix.normalize(path) === path;
+  const within = (path: string, role: "from" | "resolved", module: string) =>
+    path.startsWith(`${root}/`) && posix.normalize(path) === path && (knownFile?.(path, role, module) ?? true);
   const safe = (line: string) => !/[\x00-\x1f\x7f]/.test(line) && !/\b(?:error|warning|suggestion|message) TS\d+:/i.test(line);
   const gap = (reason: string) => ({ status: "uncovered" as const, reason: `traceResolution: ${reason}` });
   let cursor = 0;
   while (lines[cursor]?.startsWith("======== Resolving module")) {
     const start = cursor;
     const open = begin.exec(lines[cursor++]!);
-    if (!open || !safe(open[0]) || !within(open[2]!)) return gap(`invalid opening frame at line ${start + 1}`);
+    if (!open || !safe(open[0]) || !within(open[2]!, "from", open[1]!)) return gap(`invalid opening frame at line ${start + 1}`);
     while (cursor < lines.length && !lines[cursor]!.startsWith("========")) {
       const line = lines[cursor++]!;
       if (!safe(line) || !effects.some((pattern) => pattern.test(line))) return gap(`unclassified line ${cursor} in trace`);
@@ -48,7 +55,7 @@ export function separateCliResolutionTrace(lines: readonly string[], root: strin
     const line = lines[cursor] ?? "";
     const closed = success.exec(line);
     const notFound = unresolved.exec(line);
-    if ((closed ?? notFound)?.[1] !== open[1] || !safe(line) || (closed && !within(closed[2]!))) {
+    if ((closed ?? notFound)?.[1] !== open[1] || !safe(line) || (closed && !within(closed[2]!, "resolved", open[1]!))) {
       return gap(`invalid or missing closing frame for line ${start + 1}`);
     }
     cursor++;

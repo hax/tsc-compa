@@ -167,6 +167,21 @@ test("an executed official structured reference preserves spans, chains and rela
     expect(await planned.restore()).toMatchObject({ status: "ok" });
     expect(await planned.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ file: ".src/a.ts", line: 0, col: 0, width: 1,
       code: 2322, messageChain: { children: [{ code: 6203 }] }, related: [{ code: 6203 }] }] } });
+    const baselinePath = "compiler/ordinary.errors.txt";
+    const baseline = "a.ts(1,1): error TS2322: Type mismatch.\n";
+    const baselineFile = join(checkout, "tsc/testdata/baselines/reference", baselinePath);
+    mkdirSync(dirname(baselineFile), { recursive: true });
+    writeFileSync(baselineFile, baseline);
+    const fromBaseline = (code: number) => officialProjectCase(checkout, { ...inventoryEntry, reference: { status: "baseline-file", path: baselinePath,
+      sha256: sha256(baseline), reason: null, runnerDiagnosticCount: 1, runnerDiagnostics: [{ ...diagnostic, code }] } });
+    const matching = fromBaseline(2322);
+    expect((await matching.restore()).status).toBe("ok");
+    expect(await matching.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ width: 1, code: 2322, related: [{ code: 6203 }] }] } });
+    const contradicted = fromBaseline(2323);
+    expect((await contradicted.restore()).status).toBe("ok");
+    expect(await contradicted.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("诊断码或类别") });
+    writeFileSync(baselineFile, "tampered");
+    expect(await matching.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("摘要不符") });
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
 
@@ -183,7 +198,7 @@ test("uncovered project rows report the actual unsupported operation as well as 
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
 
-test("byte-exact invalid UTF-8 is a transport gap, not a source hash mismatch or restored replacement text", async () => {
+test("byte-exact invalid UTF-8 is admitted only through the pinned raw-byte Program path", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "tsc-official-invalid-utf8-"));
   try {
     const source = "compiler/invalid-utf8.ts";
@@ -192,8 +207,46 @@ test("byte-exact invalid UTF-8 is a transport gap, not a source hash mismatch or
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]));
     const original = { ...entry(source, {}), sourceSha256: sha256(bytes) };
-    expect(await officialProjectCase(checkout, original).restore()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("无效 UTF-8 字节") });
+    expect(await officialProjectCase(checkout, original).restore()).toMatchObject({
+      status: "uncovered", reason: expect.stringContaining("raw source bytes require the pinned official Program receipt path"),
+    });
     expect(await officialProjectCase(checkout, { ...original, sourceSha256: sha256(bytes.toString("utf8")) }).restore())
       .toMatchObject({ status: "uncovered", reason: expect.stringContaining("摘要不符") });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});
+
+test("an embedded config input preserves secondary configs and does not run a synthetic or CLI substitute", async () => {
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-official-embedded-"));
+  try {
+    const source = "compiler/embedded.ts";
+    const config = '{"extends":"../tsconfig.json"}';
+    const parent = '{"compilerOptions":{"strict":false},"files":["child/a.ts"]}';
+    const ts = 'const a: string = 1;';
+    const text = ["// @currentDirectory: /project", "// @strict: true", "// @runExternalCode: true", "",
+      "// @filename: child/tsconfig.json", config, "// @filename: tsconfig.json", parent, "// @filename: child/a.ts", ts].join("\n");
+    const file = join(checkout, "tsc/testdata/tests/cases", source);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    const base = entry(source, {}, text);
+    const fixtureFiles = { "/project/child/tsconfig.json": sha256(config), "/project/tsconfig.json": sha256(parent), "/project/child/a.ts": sha256(ts) };
+    const recorded = { cwd: "/project", baseDirectory: "/project/child", caseSensitive: true, captureSuggestions: false,
+      rootFiles: ["/project/child/a.ts"], compilerOptions: { configFilePath: "/project/child/tsconfig.json", strict: true, runExternalCode: true },
+      fixtureFiles, fixtureLinks: {} };
+    const plan = (runnerInput = recorded) => officialProjectCase(checkout, { ...base, configuration: { ...base.configuration!, runnerInput } }, { requireRunnerInput: true });
+    const restoration = await plan().restore();
+    const safeRestoration = structuredClone(restoration);
+    expect(safeRestoration).toMatchObject({ status: "ok", input: { cwd: "project", invocation: { kind: "project", configPath: "project/child/tsconfig.json" },
+      files: expect.arrayContaining([{ path: "project/tsconfig.json", text: parent, kind: "file" }, { path: "project/child/tsconfig.json", text: config, kind: "file" }]) },
+      blockedInvocation: { boundary: { kind: "official-config-program", baseDirectory: "/project/child", observedRootFiles: recorded.rootFiles,
+        observedCompilerOptions: recorded.compilerOptions, directives: expect.arrayContaining([{ name: "strict", value: "true" }]) } } });
+    const withDiagnostic: ReferenceEvidence = { status: "ok", outcome: { diagnostics: [{ code: 2322 }], fullText: "TS2322" } };
+    let called = false;
+    const row = await runProjectCase(source, restoration, withDiagnostic, async () => { called = true; throw new Error("not an equivalent entry"); }, undefined, true);
+    expect(called).toBe(false);
+    expect(row).toMatchObject({ coverage: { result: "uncovered", stage: "invocation", restored: true, executed: false, reason: expect.stringContaining("内容映射") },
+      inputEvidence: { blockedBoundary: { kind: "official-config-program" } }, expected: [{ code: 2322 }], expectedOutput: "TS2322" });
+    expect(await plan({ ...recorded, baseDirectory: "/project" }).restore()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("基准目录") });
+    expect(await plan({ ...recorded, fixtureFiles: { ...fixtureFiles, "/project/tsconfig.json": sha256("{}") } }).restore())
+      .toMatchObject({ status: "uncovered", reason: expect.stringContaining("文件和符号链接") });
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
