@@ -6,10 +6,10 @@ import { parseArgs } from "node:util";
 import { processFailure } from "../src/adapters/process-failure.ts";
 import { compareCase, skipRecord, summarize, type CaseRecord } from "../src/compare.ts";
 import { countCoverage, type CaseCoverage, type UncoveredStage } from "../src/coverage.ts";
-import { executeJsCandidate, jsCandidateInputGap, jsCandidates, jsInputFiles, jsPhaseDiagnostics, jsReferenceProjectionGap, jsReplayGap, restoreJsMounts,
-  type JsCandidateRun, type JsCompiler } from "../src/official-js-candidate.ts";
+import { executeJsCandidate, jsCandidateInputGap, jsCandidates, jsInputFiles, jsPhaseDiagnostics, jsReferenceProjectionGap, jsReplayGap, lazyJsMounts, OfficialJsMountError, verifyJsMounts,
+  type JsCandidateRun, type JsCompiler, type JsMountFile } from "../src/official-js-candidate.ts";
 import { verifyOfficialJsInventory, type OfficialJsVersion } from "../src/official-js-inventory.ts";
-import { verifyOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
+import { canonicalJson, verifyOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
 import { officialJsProgramShard } from "../src/official-js-program-shard.ts";
 import { officialJsVfs } from "../src/official-js-vfs.ts";
 import { combinedJsPhaseVerdict, officialJsPhaseEvidence } from "../src/official-js-phases.ts";
@@ -23,8 +23,9 @@ const CANDIDATE_RETURNED = "tsc-compa: candidate returned\n";
 
 export function jsWorkerFailure(run: SpawnSyncReturns<string>) {
   const markers = run.stderr?.split("\n") ?? [];
-  const candidateStarted = markers.includes(CANDIDATE_STARTED.trimEnd());
-  const candidateReturned = candidateStarted && markers.includes(CANDIDATE_RETURNED.trimEnd());
+  const start = markers.indexOf(CANDIDATE_STARTED.trimEnd());
+  const candidateStarted = start !== -1;
+  const candidateReturned = candidateStarted && markers.indexOf(CANDIDATE_RETURNED.trimEnd(), start + 1) !== -1;
   const failure = candidateStarted && !candidateReturned ? processFailure(run, 1) : undefined;
   return { candidateStarted, candidateReturned, failure };
 }
@@ -56,7 +57,7 @@ function identity(version: OfficialJsVersion) {
 // crash/deadline cannot erase prior or later rows. The child loads a pinned JS
 // compiler package, not the reference runner bundle.
 async function worker() {
-  const payload = await Bun.stdin.json() as { input: OfficialJsProgramInput; checkout: string; version: OfficialJsVersion; sha256: string; compareReference: boolean };
+  const payload = await Bun.stdin.json() as { input: OfficialJsProgramInput; mountFiles: JsMountFile[]; version: OfficialJsVersion; sha256: string; compareReference: boolean };
   const candidate = identity(payload.version);
   if (candidate.sha256 !== payload.sha256) throw new Error("candidate package changed before replay");
   const ts: JsCompiler = (await import(candidate.path)).default;
@@ -66,36 +67,33 @@ async function worker() {
   if (referenceParser.version !== input.corpus) throw new Error("wrong reference-version parser");
   const projection = jsReferenceProjectionGap(referenceParser, input);
   if (projection !== undefined) { console.log(JSON.stringify({ status: "uncovered", stage: "input", reason: projection })); return; }
-  let mounts: Map<string, string>;
-  try { mounts = restoreJsMounts(input, payload.checkout); } catch (error) {
-    const gap: JsCandidateRun = { status: "uncovered", stage: "input", reason: String(error) };
-    console.log(JSON.stringify(gap));
-    return;
-  }
-  const files = jsInputFiles(input, mounts);
+  const mounts = lazyJsMounts(payload.mountFiles);
+  const files = jsInputFiles(input, new Map());
   let result: JsCandidateRun;
-  try { result = executeJsCandidate(ts, input, new Map(files), () => writeSync(2, CANDIDATE_STARTED)); }
+  try { result = executeJsCandidate(ts, input, files, () => writeSync(2, CANDIDATE_STARTED), mounts,
+    () => writeSync(2, CANDIDATE_RETURNED)); }
   catch (error) {
+    if (error instanceof OfficialJsMountError) {
+      console.log(JSON.stringify({ status: "uncovered", stage: "input", reason: error.message }));
+      return;
+    }
     console.error(error);
     process.exitCode = 2; // execution failure, distinct from worker setup
     return;
   }
-  // Do not attribute failures in comparison, output serialization or output
-  // transport to an already-returned compiler call.
-  if (result.status === "executed") writeSync(2, CANDIDATE_RETURNED);
   if (result.status !== "executed" || !("phases" in result) || !payload.compareReference) {
     console.log(JSON.stringify(result));
     return;
   }
   const reference = officialJsPhaseEvidence(input.phases, input);
   if (reference.status !== "observed") throw new Error("unverified reference phase passed replay boundary");
-  let reason = jsReplayGap(input, reference, result.phases, files);
+  let reason = jsReplayGap(input, reference, result.phases, files, mounts);
   let expected;
   let additionalPhaseComparison;
   if (!reason) try {
     const config = input.options.configFile && input.options.configDocument
       ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined;
-    const readVirtual = officialJsVfs(input, files).read;
+    const readVirtual = officialJsVfs(input, files, mounts).read;
     const diagnostics = (phase: Parameters<typeof jsPhaseDiagnostics>[0]) => jsPhaseDiagnostics(phase, input.vfsCwd, files, config, readVirtual);
     expected = diagnostics(reference);
     if (reference.selection !== "post" || result.phases.selection !== "post") {
@@ -149,6 +147,8 @@ function main() {
     cases.set(id, { ...skipRecord(id, coverage.result === "uncovered" ? coverage.reason : coverage.result), coverage });
     if (evidenceRow !== undefined) evidence.push({ id, ...evidenceRow });
   }
+  const checkedMounts = new Map<string, JsMountFile[] | string>();
+  const runnerCheckout = realpathSync(checkout);
   for (const input of inputs) {
     const { id } = input;
     const phases = officialJsPhaseEvidence(input.phases, input);
@@ -159,8 +159,19 @@ function main() {
       continue;
     }
     const referenceReason = gap?.reason ?? (phases.status === "uncovered" ? phases.reason : undefined);
+    const mountKey = canonicalJson(input.hostMounts);
+    let mountFiles = checkedMounts.get(mountKey);
+    if (mountFiles === undefined) {
+      try { mountFiles = verifyJsMounts(input.hostMounts, runnerCheckout); }
+      catch (error) { mountFiles = error instanceof Error ? error.message : String(error); }
+      checkedMounts.set(mountKey, mountFiles);
+    }
+    if (typeof mountFiles === "string") {
+      skipped(id, uncovered("input", mountFiles), { reference: input.reference, referencePhases: phases });
+      continue;
+    }
     const run = spawnSync(process.execPath, [import.meta.path, "--worker"], {
-      input: JSON.stringify({ input, checkout: resolve(checkout), version: candidate.version, sha256: candidate.sha256,
+      input: JSON.stringify({ input, mountFiles, version: candidate.version, sha256: candidate.sha256,
         compareReference: referenceReason === undefined }),
       encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024,
     });

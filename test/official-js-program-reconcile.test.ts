@@ -200,13 +200,14 @@ test("missing and changed source/baseline files are isolated to their official i
   const checkout = mkdtempSync(join(tmpdir(), "tsc-js-case-isolation-"));
   try {
     const runGit = (...args: string[]) => {
-      const result = spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" });
+      const result = spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8", timeout: 5_000 });
       if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
       return result.stdout.trim();
     };
     runGit("init", "-q");
-    runGit("-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "fixture");
-    const commit = runGit("rev-parse", "HEAD");
+    const tree = runGit("write-tree");
+    const commit = runGit("-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "fixture");
+    runGit("update-ref", "HEAD", commit);
     const runner = "official runner fixture";
     const runnerSha256 = sha256(runner);
     mkdirSync(join(checkout, "built/local"), { recursive: true });
@@ -238,7 +239,7 @@ test("missing and changed source/baseline files are isolated to their official i
     writeFileSync(join(checkout, "built/local/run.js"), "changed");
     expect(check).toThrow("Independent inventory and pinned runner checkout disagree");
   } finally { rmSync(checkout, { recursive: true, force: true }); }
-});
+}, 20_000);
 
 
 test("worker deadlines count against the candidate only inside the invocation boundary", () => {

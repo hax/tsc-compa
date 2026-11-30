@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type ts from "typescript-6-0";
@@ -7,7 +7,7 @@ import { diagnosticOf, phaseObserver } from "./official-js-phase-observer.mjs";
 import { jsProgramDirname, jsProgramDiskRoot, normalizedAbsolutePath, type OfficialJsProgramInput } from "./official-js-program.ts";
 import { validateJsPhaseTrace, type JsPhaseDiagnostic, type JsPhasesObserved } from "./official-js-phases.ts";
 import { sha256 } from "./provenance.ts";
-import { officialJsVfs } from "./official-js-vfs.ts";
+import { officialJsVfs, type JsVirtualMountFiles } from "./official-js-vfs.ts";
 import type { Diagnostic, RelatedDiagnostic } from "./types.ts";
 
 export type JsCompiler = typeof ts & {
@@ -81,11 +81,29 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
   }
 }
 
-/** Use the reference harness mounts, not the npm candidate's default library bytes. */
-export function restoreJsMounts(input: OfficialJsProgramInput, checkout: string): Map<string, string> {
-  const files = new Map<string, string>();
+export class OfficialJsMountError extends Error {}
+
+const runnerMounts = [["/.ts", "built/local"], ["/.lib", "tests/lib"], ["/.projects", "tests/projects"]] as const;
+export type JsMountFile = { virtualPath: string; hostPath: string; sha256: string };
+
+function readMountFile(path: string): Buffer {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("mount entry is not a plain file");
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
+}
+
+/** Verify the entire shared mount tree once in the shard parent. Workers see
+ * only these names and verify the bytes of every file they actually read. */
+export function verifyJsMounts(mounts: OfficialJsProgramInput["hostMounts"], checkout: string): JsMountFile[] {
+  const files: JsMountFile[] = [];
   function walk(directory: string, prefix = ""): string[] {
-    if (prefix === "" && !existsSync(directory)) return [];
+    if (prefix === "") {
+      const stat = lstatSync(directory, { throwIfNoEntry: false });
+      if (stat === undefined) return [];
+      if (!stat.isDirectory() || realpathSync(directory) !== directory) throw new Error(`mount root is not a plain directory: ${directory}`);
+    }
     return readdirSync(join(directory, prefix), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
       .flatMap((entry) => {
         const name = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -94,24 +112,52 @@ export function restoreJsMounts(input: OfficialJsProgramInput, checkout: string)
         return [name];
       });
   }
-  const expected = [["/.ts", "built/local"], ["/.lib", "tests/lib"], ["/.projects", "tests/projects"]] as const;
-  if (input.hostMounts.length !== expected.length) throw new Error("missing official mount identity");
-  for (const [path, source] of expected) {
-    const mount = input.hostMounts.find((m) => m.path === path && m.source === source);
+  if (mounts.length !== runnerMounts.length) throw new Error("missing official mount identity");
+  for (const [path, source] of runnerMounts) {
+    const mount = mounts.find((m) => m.path === path && m.source === source);
     if (!mount) throw new Error(`missing official mount ${path}`);
     const directory = join(checkout, source);
     const names = walk(directory);
-    // The verifier normalizes membership order; the digest retains the capture's traversal order.
     if (!isDeepStrictEqual([...names].sort(), [...mount.files].sort())) throw new Error(`official mount membership changed: ${path}`);
     const digest = createHash("sha256");
     for (const name of names) {
-      const bytes = readFileSync(join(directory, name));
+      const hostPath = join(directory, name);
+      const bytes = readMountFile(hostPath);
       digest.update(`${name.length}:`).update(name).update(bytes).update("\n");
-      files.set(`${path}/${name}`, bytes.toString("utf8"));
+      files.push({ virtualPath: `${path}/${name}`, hostPath, sha256: sha256(bytes) });
     }
     if ((names.length ? digest.digest("hex") : null) !== mount.treeSha256) throw new Error(`official mount bytes changed: ${path}`);
   }
   return files;
+}
+
+/** Per worker, cache content only after its digest matches the parent receipt. */
+export function lazyJsMounts(files: readonly JsMountFile[]): JsVirtualMountFiles {
+  const entries = new Map(files.map((file) => [file.virtualPath, file]));
+  if (entries.size !== files.length) throw new Error("duplicate virtual mount file");
+  const loaded = new Map<string, string>();
+  return {
+    paths: [...entries.keys()],
+    read(path) {
+      const file = entries.get(path);
+      if (!file) throw new OfficialJsMountError(`unverified mount entry: ${path}`);
+      let text = loaded.get(path);
+      if (text !== undefined) return text;
+      let bytes: Buffer;
+      try {
+        if (realpathSync(file.hostPath) !== file.hostPath) {
+          throw new Error("no longer a plain file at the verified location");
+        }
+        bytes = readMountFile(file.hostPath);
+        if (sha256(bytes) !== file.sha256) throw new Error("byte digest differs");
+      } catch (error) {
+        throw new OfficialJsMountError(`official mount changed after validation: ${path}: ${String(error)}`);
+      }
+      text = bytes.toString("utf8");
+      loaded.set(path, text);
+      return text;
+    },
+  };
 }
 
 export type JsCandidateRun =
@@ -237,11 +283,11 @@ export function jsReferenceProjectionGap(ts: JsCompiler, input: OfficialJsProgra
 
 /** Separate Programs with the *same* compiler host, as in compilerImpl.ts. */
 export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput, files: Map<string, string>,
-  onCandidateStart?: () => void): JsCandidateRun {
+  onCandidateStart?: () => void, mounts?: JsVirtualMountFiles, onCandidateReturn?: () => void): JsCandidateRun {
   const reason = jsCandidateInputGap(input);
   if (reason !== undefined) return { status: "uncovered", stage: "input", reason };
   let vfs;
-  try { vfs = officialJsVfs(input, files); }
+  try { vfs = officialJsVfs(input, files, mounts); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   const originalFiles = new Map(files);
   onCandidateStart?.();
@@ -326,6 +372,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   const emit = program.emit();
   observe.emit(program, emit, [...outputs].map(([file, text]) => ({ file, text })));
   const post = collect(program);
+  onCandidateReturn?.();
   // The note is a harness result, never a compiler diagnostic in the comparator.
   const shorter = pre !== undefined && pre.length < post.length ? pre : post;
   const different = pre !== undefined && pre.length !== post.length;
@@ -340,17 +387,17 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     const phases = validateJsPhaseTrace(observe.finish(pre, post, selected));
     return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles,
       config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined,
-      officialJsVfs(input, originalFiles).read),
+      officialJsVfs(input, originalFiles, mounts).read),
       options, argv, ...(config === undefined ? {} : { config }) };
   } catch (error) { return { status: "executed", reason: `candidate diagnostic evidence incomplete: ${String(error)}` }; }
 }
 
 /** Verify the old-runner phase and input boundary without using diagnostic equality as a gate. */
-export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesObserved, candidate: JsPhasesObserved, files: Map<string, string>): string | undefined {
+export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesObserved, candidate: JsPhasesObserved, files: Map<string, string>, mounts?: JsVirtualMountFiles): string | undefined {
   if (reference.captureSuggestions !== candidate.captureSuggestions || !isDeepStrictEqual(reference.events, candidate.events)) {
     return "different Program/emit/diagnostic sequence";
   }
-  const vfs = officialJsVfs(input, files);
+  const vfs = officialJsVfs(input, files, mounts);
   for (const key of ["pre", "post"] as const) {
     const wanted = reference[key], actual = candidate[key];
     if ((wanted === null) !== (actual === null)) return `${key}: Program presence disagrees`;
