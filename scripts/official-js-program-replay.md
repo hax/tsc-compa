@@ -56,3 +56,14 @@ bun scripts/aggregate-official-js-program.ts "$INVENTORY" "$SHARDS" out/coverage
 
 
 同一分片只遍历并核对共享官方库目录一次；单案进程只读取自己实际用到的文件，每次首次读取仍核对字节摘要。所有源码、链接、编译器实例和输出仍逐案隔离，不共享写入状态。
+
+### 本地连续运行和续跑
+
+显式指定这次最多跑几个**新**分片。从第一个缺少结果的分片开始，已完成的分片会核对文件摘要后复用：
+
+```sh
+bun scripts/run-official-js-program-shards.ts --checkout "$ROOT" --inventory "$INVENTORY" \
+  --out "out/program-$V" --shards "$SHARDS" --count 4
+```
+
+每完成一片就更新 `coverage.json`，未执行的官方 ID 仍逐条记为未覆盖。保留原始捕捉、诊断、阶段和错误记录，体积较大的文件无损压缩。同一输出目录只能续跑相同的清单、运行器、候选、测试器提交和运行环境；输出校验失败时停下，不覆写原始证据。运行前要求至少有 5 GiB 可用磁盘空间。若进程被强制终止，先确认 `.batch-lock` 中的 PID 已退出，再清理该锁；不要把残留的 `.working-*` 当成完成的分片。
