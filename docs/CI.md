@@ -39,6 +39,19 @@ TS 7.1 Program 的分母只包含官方会执行的配置。新快照的逐案�
 
 Pages 同时从仓库附上[逐案范围标注](TS71-TYPECHECK-SCOPE.md)的下载，不重跑评测，也不改变任何已发布快照的统计。
 
+### 在本地暂存 ProjectRunner 诊断自校准
+
+有已核验并固定的两份 ProjectRunner 重放报告时，可在本地生成 Pages 快照和逐案下载，不重新跑检查：
+
+```sh
+bun scripts/publish-official-coverage.ts --out out/data/official-coverage \
+  --js-project-calibration=5.9.3 /path/to/project-5.9.3-replay.json \
+  --js-project-calibration=6.0.3 /path/to/project-6.0.3-replay.json
+bun scripts/stage-public-reports-official.ts out/data out/site
+```
+
+发布器仅接受摘要与仓库固定值一致的原始重放报告，并核对报告引用的官方捕获摘要。Pages 暂存时独立核对逐案覆盖状态和比较结论，不能仅靠重新计算下载文件的摘要来替换结果。页面将两份报告标为本地重放，与官方参考检查分开展示；它们只核对诊断，不覆盖 ProjectRunner 的模块解析、产物或声明断言。现有 CI 自动发布链不收集这两份本地报告。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 PR 只运行 `smoke.yml` 的一份轻量检查：类型检查、单元测试、固定版本差异探针、五个项目输入校准例和稳定的 `compat-gate` 汇总。不上传 PR 工件。分支推送、合并和定时任务不再自动启动六档兼容性矩阵。

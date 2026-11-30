@@ -3,13 +3,15 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   buildOfficialCoverage, writeOfficialCoverage, type OfficialCoverageBuildOptions,
 } from "../scripts/publish-official-coverage.ts";
 import { stagePublicOfficialCoverage, verifyProgramExclusions } from "../scripts/stage-public-reports-official.ts";
 import { OFFICIAL_TRANSPILE_IDS } from "../scripts/official-transpile-reference.ts";
+import { JS_PROJECT_CALIBRATION_PINS } from "../scripts/official-js-project-calibration-pins.ts";
 
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 const HASH = "a".repeat(64);
@@ -561,6 +563,155 @@ test("rejects mutated cached TS7 bytes and same-ID projection tampering at inges
     .toThrow("bytes are not the pinned cached member");
   expect(buildOfficialCoverage({ transpile: [{ version: "7.1.0-beta", inventory: worker }] }).index.snapshots).toHaveLength(1);
 }), 20_000);
+
+const calibrationVersion = "5.9.3";
+const calibrationFixture = {
+  version: calibrationVersion, scope: "official-js-project-runner-diagnostics",
+  authority: { packageVersion: calibrationVersion, commit: pins[calibrationVersion].commit,
+    runnerSha256: "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca" },
+  candidate: { version: calibrationVersion, sha256: "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675" },
+  captureSha256: JS_PROJECT_CALIBRATION_PINS[calibrationVersion].captureSha256,
+  rows: [{ id: "project/truncated.json#module=amd", equal: true, expected: [], actual: [],
+    coverage: { result: "compared", executed: true, restored: true } }],
+};
+
+test("ProjectRunner self-calibration rejects a wrong compiler, forged comparison and truncated official IDs", () => withRoot((root) => {
+  const file = join(root, "replay.json");
+  const build = () => buildOfficialCoverage({ jsProjectCalibration: [{ version: calibrationVersion, file }] });
+  writeFileSync(file, JSON.stringify({ ...calibrationFixture, candidate: { ...calibrationFixture.candidate, sha256: HASH } }));
+  expect(build).toThrow("does not use the pinned runner and npm compiler");
+  writeFileSync(file, JSON.stringify({ ...calibrationFixture, captureSha256: HASH }));
+  expect(build).toThrow("does not identify the pinned official capture");
+  writeFileSync(file, JSON.stringify({ ...calibrationFixture, rows: [{ ...calibrationFixture.rows[0], equal: false }] }));
+  expect(build).toThrow("verdict contradicts its diagnostics");
+  writeFileSync(file, JSON.stringify({ ...calibrationFixture, rows: [{ ...calibrationFixture.rows[0], expected: [null], actual: [null] }] }));
+  expect(build).toThrow("must be an object");
+  writeFileSync(file, JSON.stringify(calibrationFixture));
+  expect(build).toThrow("does not match the fixed official IDs");
+}));
+
+const projectProducer = { runId: 1, runAttempt: 1, createdAt: "2026-11-30T00:00:00Z", headSha: "a".repeat(40),
+  workflow: ".github/workflows/official-coverage-evidence.yml" };
+
+test("ProjectRunner staging rejects missing verdicts and CI attribution", () => withRoot((root) => {
+  const version = calibrationVersion;
+  const pin = JS_PROJECT_CALIBRATION_PINS[version];
+  const dir = join(root, "official-coverage");
+  const id = `js-projects-calibration-${version}`;
+  const file = `evidence/${id}.jsonl.gz`;
+  const bytes = gzipSync(Buffer.from(JSON.stringify({ id: "project/baseline.json#module=commonjs",
+    coverage: { result: "compared", restored: true, executed: true }, verdict: null }) + "\n"));
+  const snapshot = { id, kind: "js-projects-calibration", version, label: "Local replay", generatedAt: projectProducer.createdAt,
+    source: { repository: "microsoft/TypeScript", ...pins[version], runnerSha256: pin.runnerSha256, workflow: "local-projectrunner-replay" },
+    candidate: { adapter: "js-project-runner", version, compilerSha256: pin.compilerSha256 },
+    projectCalibrationEvidence: { captureSha256: pin.captureSha256, replaySha256: pin.replaySha256 },
+    categories: [{ name: "project", instances: 1 }], referenceChecks: null,
+    counts: { enumeratedInstances: 1, executionGatedInstances: 0, plannedInstances: 1, restoredInstances: 1,
+      executedInstances: 1, comparedInstances: 1, configurationRejectedInstances: 0, crashedInstances: 0, timedOutInstances: 0,
+      uncoveredInstances: 0, uncoveredByStage: { input: 0, invocation: 0, reference: 0, diagnostics: 0 } },
+    selfCalibration: { status: "verified", pass: 0, fail: 0, otherFailures: [], differences: [] },
+    evidence: { file, format: "jsonl+gzip", bytes: bytes.length, sha256: sha256(bytes), records: 1 } };
+  mkdirSync(join(dir, "evidence"), { recursive: true });
+  writeFileSync(join(dir, file), bytes);
+  const stage = (value: unknown) => {
+    writeFileSync(join(dir, "index.json"), JSON.stringify({ schemaVersion: 1, snapshots: [value] }));
+    stagePublicOfficialCoverage(root, join(root, "site"));
+  };
+  expect(() => stage(snapshot)).toThrow("ProjectRunner comparison without a verdict");
+  expect(() => stage({ ...snapshot, producer: projectProducer })).toThrow("fixed local evidence, not a CI producer artifact");
+  expect(() => stage({ ...snapshot, projectCalibrationEvidence: { ...snapshot.projectCalibrationEvidence, replaySha256: HASH } }))
+    .toThrow("does not identify the pinned capture and replay");
+  expect(() => buildOfficialCoverage({ producer: projectProducer, jsProjectCalibration: [{ version, file: "unused" }] }))
+    .toThrow("fixed local evidence, not a CI producer artifact");
+}));
+
+const projectReplays = process.env.TSC_PROJECT_CALIBRATION_EVIDENCE;
+const projectCaptures = process.env.TSC_PROJECT_CALIBRATION_CAPTURES;
+test.skipIf(!projectReplays || !projectCaptures)("independently derives ProjectRunner locks from official captures and exact replay diagnostics", () => {
+  for (const version of ["5.9.3", "6.0.3"] as const) {
+    const captureBytes = readFileSync(join(projectCaptures!, `${version}.json`));
+    const replayBytes = readFileSync(join(projectReplays!, `${version}.json`));
+    const capture = JSON.parse(captureBytes.toString("utf8")) as { selection: unknown; records: { id: string;
+      input: { cwd: string; invocation: { roots: string[] }; sources: { file: string }[]; defaultLibrary: string };
+      reference: { result: string; items: unknown[] } }[] };
+    const replay = JSON.parse(replayBytes.toString("utf8")) as { captureSha256: string; rows: { id: string;
+      expected: unknown[]; actual: unknown[]; equal: boolean; coverage: { result: string; restored: boolean; executed: boolean };
+      delivery: { roots: { file: string; path: string; loaded: boolean }[]; defaultLibrary: string } }[] };
+    const pin = JS_PROJECT_CALIBRATION_PINS[version];
+    expect(capture.selection).toBeNull();
+    expect(sha256(captureBytes)).toBe(pin.captureSha256);
+    expect(replay.captureSha256).toBe(pin.captureSha256);
+    expect(sha256(replayBytes)).toBe(pin.replaySha256);
+    expect(replay.rows).toHaveLength(pin.instances);
+    const reference = new Map(capture.records.map((row) => [row.id, row]));
+    const rowsById = new Map(replay.rows.map((row) => [row.id, row]));
+    const ids = [...reference.keys()].sort();
+    expect(ids).toEqual([...rowsById.keys()].sort());
+    expect(sha256(JSON.stringify(ids))).toBe(pin.idsSha256);
+    const projection = ids.map((id) => {
+      const { reference: expected, input } = reference.get(id)!;
+      const row = rowsById.get(id)!;
+      const canonicalPath = (file: string) => posix.resolve(input.cwd, file.replaceAll("\\", "/"));
+      const loaded = new Set(input.sources.map(({ file }) => canonicalPath(file)));
+      const roots = input.invocation.roots.map((file) => ({ file, path: canonicalPath(file), loaded: loaded.has(canonicalPath(file)) }));
+      expect(row.delivery).toEqual({ roots, defaultLibrary: input.defaultLibrary });
+      const equal = isDeepStrictEqual(expected.items, row.actual);
+      if (expected.result !== "passed" || !isDeepStrictEqual(row.expected, expected.items) || row.equal !== equal ||
+          row.coverage.result !== "compared" || !row.coverage.restored || !row.coverage.executed) {
+        throw new Error(`Replay does not match the official capture for ${id}`);
+      }
+      return [id, "compared", true, true, null, null, equal ? "pass" : "fail"];
+    });
+    expect(sha256(JSON.stringify(projection))).toBe(pin.projectionSha256);
+  }
+});
+
+test.skipIf(!projectReplays)("stages both real fixed ProjectRunner diagnostic replays without external candidate results", () => withRoot((root) => {
+  const built = buildOfficialCoverage({ jsProjectCalibration: (["5.9.3", "6.0.3"] as const)
+    .map((version) => ({ version, file: join(projectReplays!, `${version}.json`) })) });
+  expect(built.index.snapshots.map(({ kind, selfCalibration, counts, evidence }) =>
+    [kind, selfCalibration?.pass, counts.uncoveredInstances, evidence.records])).toEqual([
+      ["js-projects-calibration", 634, 0, 634], ["js-projects-calibration", 632, 0, 632],
+  ]);
+  writeOfficialCoverage(join(root, "data", "official-coverage"), built);
+  expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site"))).toEqual({ snapshots: 2, records: 1266 });
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("覆盖不完整");
+  expect(html).toContain("不包括模块解析、产物或声明断言");
+  expect(html).toContain("无第三方候选结果");
+  expect(html).toContain("已核验并固定的本地重放；不是 CI 工件");
+}));
+
+test.skipIf(!projectReplays)("rejects fabricated comparisons and rehashed Pages verdicts for the real ProjectRunner IDs", () => withRoot((root) => {
+  const version = calibrationVersion;
+  const file = join(projectReplays!, `${version}.json`);
+  const report = JSON.parse(readFileSync(file, "utf8"));
+  expect(report.rows.some((row: { expected: unknown[] }) => row.expected.length > 0)).toBeTrue();
+  const forged = join(root, "forged.json");
+  writeFileSync(forged, JSON.stringify({ ...report, rows: report.rows.map((row: object) => ({ ...row, expected: [], actual: [] })) }));
+  expect(() => buildOfficialCoverage({ jsProjectCalibration: [{ version, file: forged }] }))
+    .toThrow("replay bytes do not match the pinned verified report");
+
+  const built = buildOfficialCoverage({ jsProjectCalibration: [{ version, file }] });
+  const snapshot = built.index.snapshots[0]!;
+  const rows = built.evidence[0]!.records.trimEnd().split("\n").map((line) => JSON.parse(line));
+  const dir = join(root, "official-coverage");
+  writeOfficialCoverage(dir, built);
+  const stage = (rows: readonly unknown[], calibration: NonNullable<typeof snapshot.selfCalibration>) => {
+    const bytes = gzipSync(Buffer.from(rows.map((row) => JSON.stringify(row)).join("\n") + "\n"));
+    writeFileSync(join(dir, snapshot.evidence.file), bytes);
+    writeFileSync(join(dir, "index.json"), JSON.stringify({ ...built.index, snapshots: [{ ...snapshot,
+      selfCalibration: calibration, evidence: { ...snapshot.evidence, bytes: bytes.length, sha256: sha256(bytes) } }] }));
+    return stagePublicOfficialCoverage(root, join(root, "site"));
+  };
+  const calibration = snapshot.selfCalibration!;
+  expect(() => stage(rows.map((row) => ({ ...row, verdict: null })), { ...calibration, pass: 0 }))
+    .toThrow("ProjectRunner comparison without a verdict");
+  expect(() => stage([{ ...rows[0], verdict: "fail" }, ...rows.slice(1)],
+    { ...calibration, pass: calibration.pass - 1, fail: 1, differences: [{ id: rows[0].id }] }))
+    .toThrow("does not match the pinned published projection");
+  expect(stage(rows.toReversed(), calibration)).toEqual({ snapshots: 1, records: 634 });
+}));
 
 test("publishes the fixed official Program exclusions separately from executable coverage", () => withRoot((root) => {
   const sourceBytes = gunzipSync(readFileSync(new URL("../config/evidence/ts71/program.json.gz", import.meta.url)));
