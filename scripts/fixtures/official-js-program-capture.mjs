@@ -17,7 +17,7 @@
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { loadPhaseRunner } from "./official-js-phase-instrument.mjs";
@@ -166,7 +166,7 @@ function observedTreeOf(inputFiles, otherFiles, vfs, cwd) {
       // write the VFS returns the first directory entry (`A.ts`), while the
       // Program's source identity is the request (`a.ts`). Only regular
       // documents are read; links are captured separately.
-      const path = posix.resolve(cwd, String(file.unitName));
+      const path = globalThis.ts.getNormalizedAbsolutePath(String(file.unitName), cwd);
       const stats = vfs.statSync(path);
       if (!stats.isFile()) continue;
       const content = String(vfs.readFileSync(path, "utf8"));
@@ -198,7 +198,7 @@ function documentSymlinksOf(inputFiles, otherFiles, cwd) {
   for (const file of [...inputFiles, ...otherFiles]) {
     const raw = file.fileOptions?.symlink ?? file.fileOptions?.Symlink;
     if (typeof raw !== "string" || raw.trim().length === 0) continue;
-    const target = posix.resolve(cwd, String(file.unitName));
+    const target = globalThis.ts.getNormalizedAbsolutePath(String(file.unitName), cwd);
     for (const link of raw.split(",").map((value) => value.trim()).filter((value) => value.length > 0)) {
       links.push({ path: link, target, source: "document-symlink", document: String(file.unitName) });
     }
@@ -209,7 +209,7 @@ function documentSymlinksOf(inputFiles, otherFiles, cwd) {
 /** Use the runner's own virtual listing, not just the @link declarations. */
 function observedLinksOf(vfs) {
   return vfs.getFileListing().split("\n").flatMap((line) => {
-    const match = /^[ *](\/[^\r\n]*?) -> (\/[^\r\n]*)$/.exec(line);
+    const match = /^[ *]((?:[A-Za-z]:)?\/[^\r\n]*?) -> ((?:[A-Za-z]:)?\/[^\r\n]*)$/.exec(line);
     return match === null ? [] : [{ path: match[1], target: match[2] }];
   });
 }
