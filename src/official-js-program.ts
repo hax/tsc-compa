@@ -17,6 +17,7 @@
 // Later candidate execution must consume this record, not re-derive it.
 
 import { sha256 } from "./provenance.ts";
+import { officialJsPhaseEvidence, type JsPhaseEvidence } from "./official-js-phases.ts";
 
 export const OFFICIAL_JS_PROGRAM_SCHEMA = "tsc-compa-official-js-program-input";
 export const OFFICIAL_JS_PROGRAM_VERSION = 1;
@@ -96,6 +97,15 @@ export interface OfficialJsConfigDocument {
   text: string;
 }
 
+/** File names and content digests observed before the runner's config parse
+ * partitions the units into roots and auxiliary files. */
+export interface OfficialJsConfigInput {
+  sourceSha256: string;
+  configName: string;
+  units: readonly { name: string; sha256: string }[];
+  fileNames: readonly string[];
+}
+
 export interface OfficialJsProgramOptions {
   /** Official test-case settings applied after fixed harness defaults. */
   harness: Readonly<Record<string, string>>;
@@ -111,6 +121,7 @@ export interface OfficialJsProgramOptions {
    */
   configFile: { fileName: string; sha256: string; length: number } | null;
   configDocument?: OfficialJsConfigDocument;
+  configInput?: OfficialJsConfigInput;
   /** Effective options reported by the Program (`program.getCompilerOptions()`). */
   effective: Readonly<Record<string, unknown>>;
   /** SHA-256 over a canonical serialization of `effective`. */
@@ -193,10 +204,14 @@ export interface OfficialJsProgramInput {
   tree: readonly OfficialJsProgramTreeEntry[];
   /** Symlinks applied to the VFS, sorted by path. */
   links: readonly OfficialJsProgramLink[];
+  /** Actual final virtual links, as listed by the pinned runner. */
+  observedLinks?: readonly { path: string; target: string }[];
   /** Host mounts the harness added, sorted by path. */
   hostMounts: readonly OfficialJsHostMount[];
   options: OfficialJsProgramOptions;
   reference: OfficialJsProgramReference;
+  /** Optional independent observation of the runner’s actual diagnostic stages. */
+  phases?: JsPhaseEvidence;
   /** True when every input above came from the same runner invocation. */
   complete: true;
 }
@@ -221,6 +236,7 @@ export interface RawOfficialJsProgramInput {
   otherFiles: readonly string[];
   documents: readonly { unitName: string; content: string; fileOptions?: Record<string, string>; partition?: "root" | "other" }[];
   runnerSymlinks: readonly { path: string; target: string }[];
+  observedLinks?: readonly { path: string; target: string }[];
   documentSymlinks: readonly { path: string; target: string }[];
   /**
    * Host-backed mounts the harness added (`/.ts` library, `/.lib` fixtures).
@@ -239,8 +255,10 @@ export interface RawOfficialJsProgramInput {
   effectiveOptions: Record<string, unknown>;
   effectiveConfigFile?: { fileName: string; sha256: string; length: number } | null;
   configDocument?: OfficialJsConfigDocument;
+  configInput?: OfficialJsConfigInput;
   reference: { path: string | null; sha256: string | null; baselineText: string | null; passed: boolean; failure: string | null };
   officialDiagnostics: readonly OfficialJsProgramDiagnostic[];
+  phases?: unknown;
 }
 
 /** Stable JSON: object keys sorted, so hashes do not depend on insertion order. */
@@ -482,6 +500,52 @@ function verifyConfigDocument(value: unknown, config: OfficialJsProgramOptions["
   return { unitName, text: source };
 }
 
+function verifyConfigInput(value: unknown, config: OfficialJsConfigDocument | undefined,
+  documents: readonly OfficialJsProgramDocument[]): OfficialJsConfigInput | undefined {
+  if (value === undefined) return undefined;
+  if (config === undefined) return fail("config input observation without the original document");
+  const observation = object(value, "options.configInput");
+  if (observation.configName !== config.unitName || !Array.isArray(observation.units) || !Array.isArray(observation.fileNames)) {
+    return fail("invalid original config input observation");
+  }
+  const units = observation.units.map((item, index) => {
+    const unit = object(item, `configInput.units[${index}]`);
+    return { name: text(unit.name, "config unit name"), sha256: hash(unit.sha256, "config unit digest") };
+  });
+  const orderedKey = (items: readonly { name: string; sha256: string }[]) => items.map(({ name, sha256 }) => JSON.stringify([name, sha256])).sort();
+  const expected = [{ name: config.unitName, sha256: sha256(config.text) }, ...documents.map(({ unitName, sha256 }) => ({ name: unitName, sha256 }))];
+  if (canonicalJson(orderedKey(units)) !== canonicalJson(orderedKey(expected))) return fail("config parser units disagree with captured documents");
+  const fileNames = observation.fileNames.map((name) => text(name, "config parser selected file"));
+  const selected = new Set(fileNames);
+  const classified = units.filter(({ name }) => name !== config.unitName).map(({ name, sha256 }) => ({
+    name, sha256, partition: selected.has(normalizedAbsolutePath(name, "/.src")) ? "root" : "other",
+  }));
+  const partitionOrder = (partition: "root" | "other") => canonicalJson(classified.filter((unit) => unit.partition === partition));
+  const observedOrder = (part: "root" | "other") => canonicalJson(documents.filter(({ partition }) => partition === part)
+    .map(({ unitName: name, sha256, partition }) => ({ name, sha256, partition })));
+  if (partitionOrder("root") !== observedOrder("root") || partitionOrder("other") !== observedOrder("other")) {
+    return fail("config parser selection or unit order disagrees with the observed compile inputs");
+  }
+  return { configName: config.unitName, sourceSha256: hash(observation.sourceSha256, "config parser source digest"), units, fileNames };
+}
+
+function verifyObservedLinks(value: unknown, links: readonly OfficialJsProgramLink[], cwd: string, caseSensitive: boolean) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return fail("observedLinks must be an array");
+  const observed = value.map((item) => {
+    const link = object(item, "observed link");
+    return { path: text(link.path, "observed link path"), target: text(link.target, "observed link target") };
+  });
+  const compare = (items: readonly { path: string; target: string }[]) => items.map(({ path, target }) => {
+    const p = normalizedAbsolutePath(path, cwd);
+    return JSON.stringify([caseSensitive ? p : p.toLowerCase(), normalizedAbsolutePath(target, cwd)]);
+  }).sort();
+  if (canonicalJson(compare(observed)) !== canonicalJson(compare(links))) {
+    return fail("observed virtual symlinks disagree with the compiler harness declarations");
+  }
+  return observed;
+}
+
 /** Build a validated record from a runner capture. Nothing is inferred. */
 export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): OfficialJsProgramInput {
   const corpus = raw.corpus === "5.9.3" || raw.corpus === "6.0.3" ? raw.corpus : fail(`unknown corpus ${raw.corpus}`);
@@ -545,6 +609,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     seenLinks.add(link.path);
   }
   links.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const observedLinks = verifyObservedLinks(raw.observedLinks, links, raw.vfsCwd, caseSensitive);
   if (raw.reference.passed && raw.reference.failure !== null) fail("reference says passed but carries a failure");
   if (!raw.reference.passed) fail(`official baseline comparison did not pass: ${raw.reference.failure ?? "no detail"}`);
   if (raw.reference.path === null && raw.officialDiagnostics.length > 0) {
@@ -587,7 +652,8 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
   }
   const effective = { ...raw.effectiveOptions };
   const configDocument = verifyConfigDocument(raw.configDocument, configFile);
-  return {
+  const configInput = verifyConfigInput(raw.configInput, configDocument, documents);
+  const input: OfficialJsProgramInput = {
     schema: OFFICIAL_JS_PROGRAM_SCHEMA,
     version: OFFICIAL_JS_PROGRAM_VERSION,
     corpus,
@@ -609,12 +675,13 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     documents,
     tree,
     links,
+    ...(observedLinks === undefined ? {} : { observedLinks }),
     hostMounts: normalizedMounts,
     options: {
       harness: stringMap(raw.harnessSettings, "harnessSettings"),
       raw: raw.rawCompilerOptions === null ? null : { ...raw.rawCompilerOptions },
       configFile,
-      ...(configDocument === undefined ? {} : { configDocument }),
+      ...(configDocument === undefined ? {} : { configDocument }), ...(configInput === undefined ? {} : { configInput }),
       effective,
       effectiveSha256: programOptionsSha256(effective),
     },
@@ -628,6 +695,8 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     },
     complete: true,
   };
+  if (raw.phases !== undefined) input.phases = officialJsPhaseEvidence(raw.phases, input);
+  return input;
 }
 
 /**
@@ -848,6 +917,8 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     if (links[index - 1]!.path >= links[index]!.path) fail("links are not sorted by path");
   }
 
+  const observedLinks = verifyObservedLinks(root.observedLinks, links, vfsCwd, caseSensitive);
+
   const options = object(root.options, "options");
   const harness = stringMap(options.harness, "options.harness");
   const rawOptions = options.raw === null ? null : object(options.raw, "options.raw");
@@ -864,6 +935,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   }
   if (configNormalized !== (configFile !== null)) fail("configNormalized disagrees with the parsed config identity");
   const configDocument = verifyConfigDocument(options.configDocument, configFile);
+  const configInput = verifyConfigInput(options.configInput, configDocument, documents);
   if (programOptionsSha256(effective) !== hash(options.effectiveSha256, "options.effectiveSha256")) {
     fail("effective option hash does not match the recorded options");
   }
@@ -897,8 +969,10 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     const nullableCount = (value: unknown, what: string): number | null => value === null ? null : count(value, what);
     const related = d.related;
     if (!Array.isArray(related)) fail(`reference.diagnostics[${index}].related must be an array`);
+    const legacyNote = d.code === -1 && d.category === 1 && d.file === null && d.start === null && d.length === null &&
+      typeof d.message === "string" && /^Pre-emit \(\d+\) and post-emit \(\d+\) diagnostic counts do not match!/.test(d.message);
     return {
-      code: count(d.code, `reference.diagnostics[${index}].code`),
+      code: legacyNote ? -1 : count(d.code, `reference.diagnostics[${index}].code`),
       category: count(d.category, `reference.diagnostics[${index}].category`),
       file: nullableText(d.file, `reference.diagnostics[${index}].file`),
       start: nullableCount(d.start, `reference.diagnostics[${index}].start`),
@@ -908,7 +982,9 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
         const r = object(item, `reference.diagnostics[${index}].related[${relatedIndex}]`);
         const at = `reference.diagnostics[${index}].related[${relatedIndex}]`;
         return {
-          code: count(r.code, `${at}.code`),
+          code: legacyNote && relatedIndex === 0 && r.code === -1 && r.category === 1 && r.file === null &&
+            r.start === null && r.length === null && r.message === "The excess diagnostics are:"
+            ? -1 : count(r.code, `${at}.code`),
           category: count(r.category, `${at}.category`),
           file: nullableText(r.file, `${at}.file`),
           start: nullableCount(r.start, `${at}.start`),
@@ -923,7 +999,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     fail("reference diagnostic hash does not match");
   }
 
-  return {
+  const input: OfficialJsProgramInput = {
     schema: OFFICIAL_JS_PROGRAM_SCHEMA,
     version: OFFICIAL_JS_PROGRAM_VERSION,
     corpus,
@@ -945,8 +1021,9 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     documents,
     tree,
     links,
+    ...(observedLinks === undefined ? {} : { observedLinks }),
     hostMounts,
-    options: { harness, raw: rawOptions, configFile, ...(configDocument === undefined ? {} : { configDocument }), effective, effectiveSha256: options.effectiveSha256 as string },
+    options: { harness, raw: rawOptions, configFile, ...(configDocument === undefined ? {} : { configDocument }), ...(configInput === undefined ? {} : { configInput }), effective, effectiveSha256: options.effectiveSha256 as string },
     reference: {
       path: referencePath,
       sha256: referenceSha,
@@ -957,4 +1034,6 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     },
     complete: true,
   };
+  if (root.phases !== undefined) input.phases = officialJsPhaseEvidence(root.phases, input);
+  return input;
 }

@@ -1,0 +1,133 @@
+{
+  "schema": "tsc-compa-official-js-program-input",
+  "version": 1,
+  "corpus": "5.9.3",
+  "commit": "c63de15a992d37f0d6cec03ac7631872838602cb",
+  "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+  "id": "compiler/pathsValidation1.ts#default",
+  "source": "compiler/pathsValidation1.ts",
+  "label": "",
+  "suiteTitle": "compiler tests for tests/cases/compiler/pathsValidation1.ts",
+  "currentDirectory": "/.src",
+  "vfsCwd": "/.src",
+  "rootFiles": [
+    "a.ts"
+  ],
+  "programRoots": [
+    "/.src/a.ts"
+  ],
+  "rootTransform": [
+    {
+      "path": "/.src/a.ts",
+      "kind": "config-absolute"
+    }
+  ],
+  "configNormalized": true,
+  "caseSensitive": true,
+  "observedTree": [
+    {
+      "path": "/.src/a.ts",
+      "sha256": "aad7378dfeb851703927a534da47d0d02be7f54cf8c1751a37734d515811dafe"
+    }
+  ],
+  "otherFiles": [],
+  "documents": [
+    {
+      "unitName": "a.ts",
+      "sha256": "aad7378dfeb851703927a534da47d0d02be7f54cf8c1751a37734d515811dafe",
+      "length": 10,
+      "fileOptions": {},
+      "order": 0,
+      "partition": "root"
+    }
+  ],
+  "tree": [
+    {
+      "unitName": "/.src/a.ts",
+      "sha256": "aad7378dfeb851703927a534da47d0d02be7f54cf8c1751a37734d515811dafe",
+      "length": 10,
+      "content": "let x = 1;",
+      "writes": [
+        0
+      ]
+    }
+  ],
+  "links": [],
+  "observedLinks": [],
+  "hostMounts": [],
+  "options": {
+    "harness": {
+      "filename": "a.ts"
+    },
+    "raw": {
+      "baseUrl": "/.src",
+      "configFilePath": "/.src/tsconfig.json",
+      "paths": {
+        "*": "*"
+      },
+      "pathsBasePath": "/.src"
+    },
+    "configFile": {
+      "fileName": "/.src/tsconfig.json",
+      "sha256": "9793202343d7bea963117d39d58422751879f3eeee626bfedeeb19f7d50e3d7e",
+      "length": 108
+    },
+    "configDocument": {
+      "unitName": "tsconfig.json",
+      "text": "{\n    \"compilerOptions\": {\n        \"baseUrl\": \".\",\n        \"paths\": {\n            \"*\": \"*\"\n        }\n    }\n}"
+    },
+    "configInput": {
+      "configName": "tsconfig.json",
+      "sourceSha256": "272c3311320e230ba4b6fcf0f012572f1919f9780407ee2a98cc3bcba3e76a57",
+      "units": [
+        {
+          "name": "tsconfig.json",
+          "sha256": "9793202343d7bea963117d39d58422751879f3eeee626bfedeeb19f7d50e3d7e"
+        },
+        {
+          "name": "a.ts",
+          "sha256": "aad7378dfeb851703927a534da47d0d02be7f54cf8c1751a37734d515811dafe"
+        }
+      ],
+      "fileNames": [
+        "/.src/a.ts"
+      ]
+    },
+    "effective": {
+      "baseUrl": "/.src",
+      "configFilePath": "/.src/tsconfig.json",
+      "fileName": "a.ts",
+      "newLine": 0,
+      "noErrorTruncation": true,
+      "paths": {
+        "*": "*"
+      },
+      "pathsBasePath": "/.src",
+      "skipDefaultLibCheck": true
+    },
+    "effectiveSha256": "8f7fe0f6343abb5e3e020fd71e903589c2ed57fb7a9dc4ffd923cc952f11355c"
+  },
+  "reference": {
+    "path": "pathsValidation1.errors.txt",
+    "sha256": "16a82a17fbd3c1d0f78b51187821f77d31ee1a4e089b2c37970aa02da0153490",
+    "diagnostics": [
+      {
+        "code": 5063,
+        "category": 1,
+        "file": "/.src/tsconfig.json",
+        "start": 87,
+        "length": 3,
+        "message": "Substitutions for pattern '*' should be an array.",
+        "related": []
+      }
+    ],
+    "diagnosticsSha256": "330a5e570c441e12d93fdc4b868e28658492ea30f09981d856ef05b6857bfd35",
+    "passed": true,
+    "failure": null
+  },
+  "complete": true,
+  "phases": {
+    "status": "uncovered",
+    "reason": "unit fixture: only config parser receipt; no host library mount"
+  }
+}

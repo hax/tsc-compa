@@ -1,0 +1,48 @@
+import { expect, test } from "bun:test";
+import { buildOfficialJsProgramInput, verifyOfficialJsProgramInput, type RawOfficialJsProgramInput } from "../src/official-js-program.ts";
+import { officialJsVfs } from "../src/official-js-vfs.ts";
+import { jsCandidateInputGap, jsInputFiles } from "../src/official-js-candidate.ts";
+import { sha256 } from "../src/provenance.ts";
+
+function captured(): RawOfficialJsProgramInput {
+  const handles = [
+    { path: "/.src/node_modules/FOO", target: "/.src/Packages/Foo" },
+    { path: "/.src/Alias", target: "/.src/node_modules/FOO" },
+    { path: "/.src/broken", target: "/.src/doesnotexist" },
+    { path: "/.src/loop", target: "/.src/loop" },
+  ];
+  return {
+    corpus: "6.0.3", commit: "1".repeat(40), runnerSha256: "2".repeat(64), id: "compiler/a.ts#default", source: "compiler/a.ts",
+    label: "", suiteTitle: "compiler tests for tests/cases/compiler/a.ts", currentDirectory: "/.src", vfsCwd: "/.src",
+    rootFiles: ["main.ts"], programRoots: ["main.ts"], rootTransform: [{ path: "main.ts", kind: "verbatim" }],
+    configNormalized: false, caseSensitive: false, otherFiles: ["Packages/Foo/Index.ts", "packages/foo/index.ts"],
+    documents: [{ unitName: "main.ts", content: "" }, { unitName: "Packages/Foo/Index.ts", content: "old", partition: "other" },
+      { unitName: "packages/foo/index.ts", content: "new", partition: "other" }],
+    observedTree: [{ path: "/.src/main.ts", sha256: sha256("") }, { path: "/.src/Packages/Foo/Index.ts", sha256: sha256("new") }],
+    runnerSymlinks: handles, documentSymlinks: [], observedLinks: handles, rawCompilerOptions: null, harnessSettings: {}, effectiveOptions: {},
+    officialDiagnostics: [], reference: { path: null, sha256: null, baselineText: null, passed: true, failure: null },
+  };
+}
+
+test("virtual lookup follows observed aliases and preserves first spelling and the last write", () => {
+  const input = verifyOfficialJsProgramInput(buildOfficialJsProgramInput(captured()));
+  expect(jsCandidateInputGap(input)).toBeUndefined();
+  const vfs = officialJsVfs(input, jsInputFiles(input, new Map()));
+  expect(vfs.realpath("alias/INDEX.ts")).toBe("/.src/Packages/Foo/Index.ts");
+  expect(vfs.read("node_modules/foo/index.ts")).toBe("new");
+  expect(vfs.children("alias")).toEqual({ files: ["Index.ts"], directories: [] });
+  expect(vfs.isFile("broken")).toBe(false);
+  expect(vfs.read("loop")).toBeUndefined();
+  vfs.write("alias/new.d.ts", "hi");
+  expect(vfs.read("packages/foo/NEW.d.TS")).toBe("hi");
+});
+
+test("unobserved, substituted, or missing official link evidence cannot count as restored", () => {
+  const raw = captured();
+  expect(jsCandidateInputGap(buildOfficialJsProgramInput({ ...raw, observedLinks: undefined }))).toContain("missing observation");
+  expect(() => buildOfficialJsProgramInput({ ...raw, observedLinks: [] })).toThrow("observed virtual symlinks disagree");
+  const changed = structuredClone(buildOfficialJsProgramInput(raw));
+  const links = changed.observedLinks as { path: string; target: string }[];
+  links[0]!.target = "/.src/main.ts";
+  expect(() => verifyOfficialJsProgramInput(changed)).toThrow("observed virtual symlinks disagree");
+});

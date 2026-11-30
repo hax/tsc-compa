@@ -1,0 +1,196 @@
+// Local, bounded old-JS Program replay. No TS7 compiler/phase collector is used.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { processFailure } from "../src/adapters/process-failure.ts";
+import { compareCase, skipRecord, summarize, type CaseRecord } from "../src/compare.ts";
+import { countCoverage, type CaseCoverage, type UncoveredStage } from "../src/coverage.ts";
+import { executeJsCandidate, jsCandidateInputGap, jsCandidates, jsInputFiles, jsPhaseDiagnostics, jsReferenceProjectionGap, jsReplayGap, restoreJsMounts,
+  type JsCandidateRun, type JsCompiler } from "../src/official-js-candidate.ts";
+import { verifyOfficialJsInventory, type OfficialJsVersion } from "../src/official-js-inventory.ts";
+import { verifyOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
+import { officialJsVfs } from "../src/official-js-vfs.ts";
+import { officialJsPhaseEvidence } from "../src/official-js-phases.ts";
+import { sha256 } from "../src/provenance.ts";
+import { writeReport } from "../src/report.ts";
+import { reconcileProgramReference } from "./official-js-program.ts";
+import { reconcileOfficialJsProgram } from "./reconcile-official-js-program.ts";
+
+const read = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
+function optional(path: string): unknown {
+  try { return read(path); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+// Digests of lib/typescript.js extracted from the npm archives after
+// checking the archives against their SHA-512 entries in bun.lock.
+const candidateDigests: Record<OfficialJsVersion, string> = {
+  "5.9.3": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
+  "6.0.3": "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39",
+};
+
+function identity(version: OfficialJsVersion) {
+  const module = jsCandidates[version];
+  if (module === undefined) throw new Error(`unsupported JS candidate ${version}`);
+  const path = realpathSync(Bun.resolveSync(module, import.meta.dir));
+  const digest = sha256(readFileSync(path));
+  if (digest !== candidateDigests[version]) throw new Error(`installed TypeScript ${version} does not match the locked release`);
+  return { module, version, path, sha256: digest };
+}
+
+// Each synchronous compiler call runs in its own bounded local process. A
+// crash/deadline cannot erase prior or later rows. The child loads a pinned JS
+// compiler package, not the reference runner bundle.
+async function worker() {
+  const payload = await Bun.stdin.json() as { input: OfficialJsProgramInput; checkout: string; version: OfficialJsVersion; sha256: string };
+  const candidate = identity(payload.version);
+  if (candidate.sha256 !== payload.sha256) throw new Error("candidate package changed before replay");
+  const ts: JsCompiler = (await import(candidate.path)).default;
+  if (ts.version !== candidate.version) throw new Error(`candidate returned version ${ts.version}, wanted ${candidate.version}`);
+  const input = verifyOfficialJsProgramInput(payload.input);
+  const referenceParser: JsCompiler = candidate.version === input.corpus ? ts : (await import(identity(input.corpus).path)).default;
+  if (referenceParser.version !== input.corpus) throw new Error("wrong reference-version parser");
+  const projection = jsReferenceProjectionGap(referenceParser, input);
+  if (projection !== undefined) { console.log(JSON.stringify({ status: "uncovered", stage: "input", reason: projection })); return; }
+  let mounts: Map<string, string>;
+  try { mounts = restoreJsMounts(input, payload.checkout); } catch (error) {
+    const gap: JsCandidateRun = { status: "uncovered", stage: "input", reason: String(error) };
+    console.log(JSON.stringify(gap));
+    return;
+  }
+  const files = jsInputFiles(input, mounts);
+  let result: JsCandidateRun;
+  try { result = executeJsCandidate(ts, input, new Map(files)); }
+  catch (error) {
+    console.error(error);
+    process.exitCode = 2; // execution failure, distinct from worker setup
+    return;
+  }
+  if (result.status !== "executed" || !("phases" in result)) { console.log(JSON.stringify(result)); return; }
+  const reference = officialJsPhaseEvidence(input.phases, input);
+  if (reference.status !== "observed") throw new Error("unverified reference phase passed replay boundary");
+  let reason = jsReplayGap(input, reference, result.phases, files);
+  let expected;
+  if (!reason) try { expected = jsPhaseDiagnostics(reference, input.vfsCwd, files,
+    input.options.configFile && input.options.configDocument ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined,
+    officialJsVfs(input, files).read); }
+  catch (error) { reason = `official diagnostic position unverified: ${String(error)}`; }
+  console.log(JSON.stringify({ ...result, expected, reason }));
+}
+
+function main() {
+  const { values } = parseArgs({ args: process.argv.slice(2), options: {
+    checkout: { type: "string" }, inventory: { type: "string" }, captures: { type: "string" }, out: { type: "string" },
+    candidate: { type: "string" }, limit: { type: "string" }, grep: { type: "string" }, id: { type: "string", multiple: true },
+  } });
+  const { checkout, inventory: inventoryPath, captures, out } = values;
+  const limit = Number(values.limit ?? 10);
+  if (!checkout || !inventoryPath || !captures || !out || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+    throw new Error("usage: official-js-candidate-replay.ts --checkout ROOT --inventory JSON --captures JSON --out DIR [--candidate 5.9.3|6.0.3] [--limit 1..50] [--grep REGEX] [--id ID]...");
+  }
+  const inventory = verifyOfficialJsInventory(read(inventoryPath));
+  const version = inventory.authority.corpus.version as OfficialJsVersion;
+  const candidate = identity((values.candidate ?? version) as OfficialJsVersion);
+  const raw = read(captures);
+  if (!Array.isArray(raw)) throw new Error("expected Program capture array");
+  const reconciliation = reconcileOfficialJsProgram(inventory, raw, optional(`${captures}.gaps.json`), optional(`${captures}.errors.json`));
+  const byId = new Map(raw.filter((row) => row !== null && typeof row === "object").map((row) => [row.id, row]));
+  const grep = values.grep === undefined ? undefined : new RegExp(values.grep);
+  const ids = values.id === undefined ? undefined : new Set(values.id);
+  const selected = reconciliation.records.filter((row) => row.inputCapture === "recorded" &&
+    (grep === undefined || grep.test(row.id)) && (ids === undefined || ids.has(row.id))).slice(0, limit);
+  const inputs = selected.map(({ id }) => verifyOfficialJsProgramInput(byId.get(id)));
+  const reference = reconcileProgramReference(inputs, resolve(checkout), inventory);
+  const referenceGaps = new Map(reference.stageGaps.map(({ id, reason }) => [id, reason]));
+  const cases = new Map<string, CaseRecord & { coverage: CaseCoverage }>();
+  const evidence: ({ id: string } & Record<string, unknown>)[] = [];
+  const uncovered = (stage: UncoveredStage, reason: string, restored = false, executed = false): CaseCoverage =>
+    ({ result: "uncovered", stage, reason, restored, executed });
+  function skipped(id: string, coverage: CaseCoverage, evidenceRow?: object) {
+    cases.set(id, { ...skipRecord(id, coverage.result === "uncovered" ? coverage.reason : coverage.result), coverage });
+    if (evidenceRow !== undefined) evidence.push({ id, ...evidenceRow });
+  }
+  for (const input of inputs) {
+    const { id } = input;
+    const phases = officialJsPhaseEvidence(input.phases, input);
+    const referenceReason = input.reference.diagnostics.some(({ code }) => code === -1)
+      ? "legacy TS-1 count mismatch is retained as reference evidence, not a compiler diagnostic" : referenceGaps.get(id);
+    const inputGap = jsCandidateInputGap(input);
+    if (referenceReason !== undefined || phases.status !== "observed" || inputGap !== undefined) {
+      const coverage = referenceReason !== undefined ? uncovered("reference", referenceReason)
+        : phases.status !== "observed" ? uncovered("reference", phases.reason)
+        : uncovered("input", inputGap!);
+      skipped(id, coverage, { reference: input.reference, referencePhases: phases });
+      continue;
+    }
+    const run = spawnSync(process.execPath, [import.meta.path, "--worker"], {
+      input: JSON.stringify({ input, checkout: resolve(checkout), version: candidate.version, sha256: candidate.sha256 }),
+      encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024,
+    });
+    const failure = processFailure(run, 1);
+    if (run.status !== 0 || run.error !== undefined) {
+      const coverage: CaseCoverage = failure === undefined ? uncovered("invocation", "candidate process did not return usable evidence", true)
+        : { result: failure.kind === "deadline" ? "timeout" : "crash", restored: true, executed: true };
+      skipped(id, coverage, { reference: input.reference, referencePhases: phases,
+        failure: { process: failure, signal: run.signal, exit: run.status, error: run.error?.message, stderr: run.stderr } });
+      continue;
+    }
+    let row: JsCandidateRun & { expected?: Parameters<typeof compareCase>[1]; reason?: string };
+    try { row = JSON.parse(run.stdout); } catch (error) {
+      skipped(id, uncovered("diagnostics", `candidate worker returned no usable evidence: ${String(error)}`, true, true),
+        { reference: input.reference, referencePhases: phases, stderr: run.stderr, stdout: run.stdout.slice(0, 4096) });
+      continue;
+    }
+    evidence.push({ id, reference: input.reference, referencePhases: phases, candidate: row });
+    if (row.status === "uncovered") { skipped(id, uncovered(row.stage, row.reason, row.stage !== "input")); continue; }
+    if (row.reason !== undefined || !("actual" in row) || row.expected === undefined) {
+      skipped(id, uncovered("diagnostics", row.reason ?? "candidate diagnostics missing", true, true));
+      continue;
+    }
+    const compared = compareCase(id, row.expected, row.actual, ["old-js-program"]);
+    cases.set(id, { ...compared, coverage: { restored: true, executed: true, result: "compared" } });
+  }
+  const details = reconciliation.records.map((row) => cases.get(row.id) ?? {
+    ...skipRecord(row.id, row.inputCapture === "uncovered" ? row.reason : "not-selected"),
+    coverage: row.inputCapture === "uncovered" ? uncovered("input", row.reason) : uncovered("invocation", "not-selected"),
+  });
+  const coverage = countCoverage(details.map((row) => row.coverage), reconciliation.officialInstances);
+  const executionFailures = evidence.flatMap(({ id, failure }) => {
+    const outcome = cases.get(id)?.coverage;
+    if (outcome?.result !== "crash" && outcome?.result !== "timeout") return [];
+    return [{ id, side: "candidate" as const, status: outcome.result, reason: JSON.stringify(failure) }];
+  });
+  const metrics = summarize([...cases.values()], { executionFailures, suite: "official-js-program", corpus: version, mode: "official", verdictEligible: false,
+    adapter: "js-program-replay", expectationSource: "official-baseline", tscVersion: version,
+    tscBin: join(resolve(checkout), "built/local/run.js"), selectedCases: inputs.length, generatedAt: new Date().toISOString(), coverage,
+    tools: { runner: process.execPath, platform: `${process.platform}/${process.arch}`, candidate,
+      reference: { version, path: join(resolve(checkout), "built/local/run.js"), sha256: reconciliation.runnerSha256 } },
+  });
+  for (const profile of ["compatibility", "strict"] as const) metrics.comparison[profile].fail += coverage.crashed + coverage.timedOut;
+  const summary = { selected: inputs.length, captured: reconciliation.inputCaptures, missingInput: reconciliation.inputGaps,
+    notSelected: reconciliation.inputCaptures - inputs.length, coverage };
+  mkdirSync(out, { recursive: true });
+  const write = (name: string, value: unknown) => writeFileSync(join(out, name), `${JSON.stringify(value, null, 2)}\n`);
+  write("metrics.json", metrics);
+  write("details.json", [...cases.values()]);
+  write("phases.json", { candidate, referenceRunnerSha256: reconciliation.runnerSha256,
+    evidence: evidence.map((row) => ({ ...row, coverage: cases.get(row.id)?.coverage })) });
+  const references = new Map(inventory.entries.map(({ id, reference, configuration }) => [id,
+    { ...reference, diagnosticCount: configuration.execution?.diagnosticCount ?? null }]));
+  write("scope.json", { ...summary, issues: reconciliation.issues, records: details.map(({ id, coverage }) =>
+    ({ id, coverage, reference: references.get(id) })) });
+  // Keep the human report bounded; the JSON scope/details account for every ID.
+  writeReport({ md: join(out, "report.md") }, { metrics, details: [...cases.values()] }, {
+    notes: [`官方范围 ${coverage.official}；未获输入 ${summary.missingInput}；已对账但未选中 ${summary.notSelected}。逐案见 scope.json。`,
+      "同版本候选用于校准；保留阶段和 emit 记录，只对正式诊断评分，不比较输出流或产物字节。"],
+  });
+  console.log(JSON.stringify(summary, null, 2));
+}
+
+if (import.meta.main) {
+  if (process.argv[2] === "--worker") await worker();
+  else main();
+}
