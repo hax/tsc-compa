@@ -20,11 +20,13 @@ import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
 import { looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "../src/adapters/plain-diagnostics.ts";
 import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
-import { materializeProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
+import { materializeProjectInput, type ProjectInput } from "../src/project-input.ts";
 import { processFailure } from "../src/adapters/process-failure.ts";
 import referenceLock from "../config/official-ts71-reference.json" with { type: "json" };
 import { loadFixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { identifyTool } from "../src/provenance.ts";
+import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
+import { recoverHistoricalBuildLinks } from "./official-build-link-baselines.ts";
 import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
 
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
@@ -77,52 +79,25 @@ function isAbsolute(value: string): boolean {
   return value.startsWith("/") || value.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(value);
 }
 
-interface Prepared {
-  input: ProjectInput;
-  /** pre-execution tree, project-relative, for the tape */
-  pre: { path: string; sha256: string }[];
-}
-
-function filesForCapture(capture: CliCaptureCase): { status: "ok"; prepared: Prepared } | { status: "uncovered"; reason: string } {
-  const cwd = capture.cwd.replace(/\/+$/, "");
-  if (!cwd.startsWith("/") || cwd.includes("\\")) return { status: "uncovered", reason: "captured cwd is not an absolute POSIX directory" };
-  if (cwd === "") return { status: "uncovered", reason: "captured cwd is the filesystem root" };
-  const prefix = `${cwd}/`;
-  const files: ProjectFile[] = [];
-  const pre: { path: string; sha256: string }[] = [];
-  const paths = new Set<string>();
-  for (const file of capture.files) {
-    if (!file.path.startsWith(prefix) || posix.normalize(file.path) !== file.path) {
-      return { status: "uncovered", reason: `pre-execution VFS contains a file outside the captured cwd: ${file.path}` };
-    }
-    const path = file.path.slice(prefix.length);
-    if (path.length === 0 || paths.has(path)) return { status: "uncovered", reason: `captured VFS has an invalid or duplicate path: ${file.path}` };
-    paths.add(path);
-    if (file.symlink === undefined) {
-      files.push({ path, text: file.content! });
-      pre.push({ path, sha256: sha256(file.content!) });
-      continue;
-    }
-    if (file.symlink.startsWith("/")) {
-      if (!file.symlink.startsWith(prefix) || posix.normalize(file.symlink) !== file.symlink) {
-        return { status: "uncovered", reason: `captured symlink target is outside the captured cwd: ${file.path}` };
-      }
-      files.push({ kind: "symlink", path, target: posix.relative(posix.dirname(file.path), file.symlink) });
-    } else {
-      if (file.symlink.startsWith("..")) return { status: "uncovered", reason: `captured symlink target is outside the captured cwd: ${file.path}` };
-      files.push({ kind: "symlink", path, target: file.symlink });
-    }
-  }
+function filesForCapture(capture: CliCaptureCase, corpus?: string) {
+  const recovery = recoverHistoricalBuildLinks(capture, corpus);
+  if (recovery.status !== "ok") return recovery;
+  const rebased = rebaseCapturedVfs(capture.cwd, recovery.files);
+  if (rebased.status !== "ok") return rebased;
   const args = capture.args ?? [];
+  const gap = (reason: string) => ({ status: "uncovered" as const, reason });
   for (const arg of args) {
-    if (isAbsolute(arg)) return { status: "uncovered", reason: `argv contains an absolute path that cannot be preserved after rebasing: ${arg}` };
-    if (arg.includes("\\")) return { status: "uncovered", reason: `argv contains a Windows path separator: ${arg}` };
+    if (isAbsolute(arg) || /^(?:--?[^=]+)=(?:[A-Za-z]:[\\/]|[\\/])/.test(arg)) {
+      return gap(`argv contains an absolute path that cannot be preserved after rebasing: ${arg}`);
+    }
+    if (arg.includes("\\") || arg.startsWith("@")) return gap(`argv contains a Windows separator or unverified response file: ${arg}`);
+    if (["--runexternalcode", "--watch", "-w"].includes(arg.toLowerCase())) return gap(`argv is not a one-shot isolated build: ${arg}`);
   }
-  if (!args.some((arg) => ["-b", "--b", "-build", "--build"].includes(arg.toLowerCase()))) {
-    return { status: "uncovered", reason: "argv is not a build invocation" };
-  }
-  const input: ProjectInput = { files, cwd: ".", invocation: { kind: "cli", args: [...args] } };
-  return { status: "ok", prepared: { input, pre } };
+  if (!args.some((arg) => ["-b", "--b", "-build", "--build"].includes(arg.toLowerCase()))) return gap("argv is not a build invocation");
+  const input: ProjectInput = { files: rebased.files, cwd: rebased.cwd, invocation: { kind: "cli", args: [...args] } };
+  return { status: "ok" as const, input, virtualRoot: rebased.root,
+    missingPostLinks: recovery.missingPostLinks.map((path) => posix.relative(rebased.root, path)),
+    pre: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }) };
 }
 
 /** Walk a materialized tree, excluding nothing, and hash every regular file. */
@@ -142,10 +117,9 @@ function treeTape(root: string): Map<string, string> {
   return result;
 }
 
-function postTape(capture: CliCaptureCase, receipts: readonly CliProgramReceipt[]): Map<string, string> | undefined {
+function postTape(capture: CliCaptureCase, virtualRoot: string, receipts: readonly CliProgramReceipt[]): Map<string, string> | undefined {
   if (capture.postFiles === undefined) return undefined;
-  const cwd = capture.cwd.replace(/\/+$/, "");
-  const prefix = `${cwd}/`;
+  const prefix = `${virtualRoot}/`;
   const result = new Map<string, string>();
   const generatedLibs = new Map(receipts.flatMap(({ defaultLibs }) => defaultLibs.map((lib) => [lib.path, lib.sha256] as const)));
   for (const file of capture.postFiles) {
@@ -155,7 +129,9 @@ function postTape(capture: CliCaptureCase, receipts: readonly CliProgramReceipt[
       if (file.content !== undefined && generatedLibs.get(file.path) === sha256(file.content)) continue;
       return undefined;
     }
+    if (posix.normalize(file.path) !== file.path) return undefined;
     const path = file.path.slice(prefix.length);
+    if (!path || result.has(path)) return undefined;
     const target = file.symlink;
     if (target?.startsWith("/") && !target.startsWith(prefix)) return undefined;
     result.set(path, target === undefined ? sha256(file.content!) : `symlink:${target.startsWith("/") ? posix.relative(posix.dirname(file.path), target) : target}`);
@@ -211,6 +187,8 @@ export interface BuildOutputParse {
 // be followed by one of the orchestrator's standard status messages.
 const BUILD_CLOCK = /^(?:\[(?:HH:MM:SS|\d{2}:\d{2}:\d{2})(?: [AP]M)?\]|\d{1,2}:\d{2}:\d{2}(?: [AP]M)? -)\s*/;
 const BUILD_STATUS = /^(?:Projects in this build:|Project '.+' is (?:out of date|up to date|being forcibly rebuilt|being skipped|up to date with .+)|Building project '.+'|Updating (?:output timestamps|unchanged output timestamps) of project '.+'|A non-dry build would build project '.+'|A non-dry build would update timestamps for project '.+'|A non-dry clean would delete the following files from project '.+')/;
+// Fixed labels and numeric units from tsc/execute/tsc/statistics.go.
+const AGGREGATE_STATS = /^(?:(?:Projects in scope|Projects built|Timestamps only updates|Aggregate (?:Files|Lines|Identifiers|Symbols|Types|Instantiations|Memory allocs)):\s*\d+|Aggregate Memory used:\s*\d+K|Aggregate (?:Config|BuildInfo read|Parse|Bind|Check|Emit|Changes compute|Total) time:\s*\d+(?:\.\d+)?s)\s*$/;
 const BUILD_PROJECT_LIST = /^ {4}\* (?:[^\r\n]+\.json|[^\r\n]+\.tsbuildinfo)$/;
 const BUILD_FILE_LIST = /^TSFILE: [^\r\n]+$|^\S+\.(?:[cm]?[tj]sx?|json|tsbuildinfo)$/;
 const BUILD_TRACE = /^(?:={8} |Module resolution kind is not specified|Resolving in .* mode with conditions|(?:File|Directory) '.*' (?:does not exist|exists)|'package.json' (?:does not have|has)|Loading module |Searching all ancestor node_modules|Found 'package.json' at |Resolving real path for |\s+(?:Imported via|Matched by|Default library for target|Library referenced via|Part of 'files' list|The file is in the program because|File redirects to file|File is output of project reference source|Root file specified for compilation))/;
@@ -228,7 +206,7 @@ export function parseBuildOutput(root: string, cwd: string, text: string): Build
     if (line.trim().length === 0) { kept.push(rawLine); continue; }
     const rest = line.replace(BUILD_CLOCK, "");
     if (!/(?:error|warning|suggestion|message) TS\d+:/i.test(rest)) {
-      if (BUILD_STATUS.test(rest) || BUILD_PROJECT_LIST.test(line)) { actorLines++; continue; }
+      if (BUILD_STATUS.test(rest) || BUILD_PROJECT_LIST.test(line) || AGGREGATE_STATS.test(line)) { actorLines++; continue; }
       if (BUILD_TRACE.test(line) || BUILD_FILE_LIST.test(line)) { traceLines++; continue; }
     }
     kept.push(rawLine);
@@ -279,25 +257,30 @@ export interface BuildCaseResult {
   text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; actualSha256: string; equal: boolean };
   /** Orchestrator status lines and trace prose: counted, never compared. */
   actor?: { expectedLines: number; actualLines: number; expectedTrace: number; actualTrace: number };
-  pre?: readonly { path: string; sha256: string }[];
+  pre?: readonly ({ path: string; sha256: string } | { path: string; target: string })[];
+  emitGap?: string;
+  /** Original link locations missing from the historical post-build capture. */
+  unobservedPostLinks?: readonly string[];
 }
 
-export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, proof?: { fixture: BuildLibraries; receipts: readonly CliProgramReceipt[] }): BuildCaseResult {
+export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, proof?: { fixture: BuildLibraries; receipts: readonly CliProgramReceipt[]; corpus?: string }): BuildCaseResult {
   const id = capture.id;
   const executable = bin.includes("/") ? resolve(bin) : bin;
   if (capture.build !== true) return { id, status: "uncovered", reason: "capture is not a build invocation" };
-  const files = filesForCapture(capture);
+  const files = filesForCapture(capture, proof?.corpus);
   if (files.status !== "ok") return { id, status: "uncovered", reason: files.reason };
   const tmp = realpathSync.native(mkdtempSync(resolve(tmpdir(), "tsc-compa-build-")));
   try {
     let materialized;
     try {
-      materialized = materializeProjectInput(tmp, files.prepared.input);
+      materialized = materializeProjectInput(tmp, files.input);
     } catch (error) {
       return { id, status: "uncovered", reason: `项目无法物化：${error instanceof Error ? error.message : String(error)}` };
     }
-    const preTape = treeTape(tmp);
-    const argv = files.prepared.input.invocation.kind === "cli" ? files.prepared.input.invocation.args : [];
+    let preTape: Map<string, string>;
+    try { preTape = treeTape(tmp); }
+    catch (error) { return { id, status: "uncovered", reason: `构建前文件树无法核实：${String(error)}`, pre: files.pre }; }
+    const argv = files.input.invocation.kind === "cli" ? files.input.invocation.args : [];
     // The inherited PWD would name the harness checkout, not the materialized
     // root; a real shell/CLI sees a consistent cwd. Set it explicitly.
     const result = spawnSync(executable, [...argv], { cwd: materialized.cwd, encoding: "utf8", timeout: timeoutMs,
@@ -328,18 +311,23 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
     }
     const stdout = result.stdout ?? "";
     const stderr = result.stderr ?? "";
-    const actualTape = treeTape(tmp);
+    let actualTape: Map<string, string> | undefined;
+    let actualEmitGap: string | undefined;
+    try { actualTape = treeTape(tmp); }
+    catch (error) { actualEmitGap = `候选构建后文件树无法核实：${String(error)}`; }
     const gap = proof === undefined ? "缺少官方构建环境证明" : environmentGap(proof.receipts, proof.fixture);
-    const expectedTape = postTape(capture, proof?.receipts ?? []);
+    const expectedTape = files.missingPostLinks.length === 0 ? postTape(capture, files.virtualRoot, proof?.receipts ?? []) : undefined;
+    const emitGap = gap ?? actualEmitGap ?? (files.missingPostLinks.length > 0 ? "官方历史捕捉缺少构建后符号链接；不能用构建前链接冒充结果"
+      : expectedTape === undefined ? "缺少可核实的完整构建后文件树" : undefined);
     const text = {
       expectedBytes: Buffer.byteLength(capture.output), actualBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
       expectedSha256: sha256(capture.output), actualSha256: sha256(`${stdout}`),
       equal: capture.output === stdout && stderr.length === 0,
     };
-    const emit = expectedTape === undefined || gap !== undefined ? undefined : {
+    const emit = emitGap !== undefined || expectedTape === undefined || actualTape === undefined ? undefined : {
       expectedFiles: expectedTape.size, actualFiles: actualTape.size, ...classifyEmit(expectedTape, actualTape, preTape),
     };
-    const officialParsed = parseBuildOutput(capture.cwd, capture.cwd, capture.output);
+    const officialParsed = parseBuildOutput(files.virtualRoot, capture.cwd, capture.output);
     const actualParsed = parseBuildOutput(materialized.root, materialized.cwd, `${stdout}\n${stderr}`);
     const actor = { expectedLines: officialParsed.actorLines, actualLines: actualParsed.actorLines,
       expectedTrace: officialParsed.traceLines ?? 0, actualTrace: actualParsed.traceLines ?? 0 };
@@ -361,7 +349,8 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
           };
         })();
     const status = emit !== undefined && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
-    return { id, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.prepared.pre, diagnostics, emit, text, actor };
+    return { id, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap,
+      ...(files.missingPostLinks.length === 0 ? {} : { unobservedPostLinks: files.missingPostLinks }), text, actor };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -386,7 +375,7 @@ async function main(args: string[]): Promise<void> {
   const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record) => {
     const capture = captures.get(record.id);
     if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
-    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, receipts: programs.get(record.id) ?? [] });
+    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, receipts: programs.get(record.id) ?? [], corpus: resolve(corpus) });
   });
   const summary = {
     schema: "tsc-compa-official-build-replay",
@@ -401,6 +390,8 @@ async function main(args: string[]): Promise<void> {
     crashed: results.filter((result) => result.status === "crash").length,
     timedOut: results.filter((result) => result.status === "timeout").length,
     uncovered: results.filter((result) => result.status === "uncovered").length,
+    diagnosticsCompared: results.filter((result) => typeof result.diagnostics?.equal === "boolean").length,
+    fileEffectsCompared: results.filter((result) => result.emit !== undefined).length,
     diagnosticsEqual: results.filter((result) => result.diagnostics?.equal === true).length,
     scopedEmitEqual: results.filter((result) => result.emit?.scopedEqual === true).length,
     coherentScopedMatches: results.filter((result) => result.status === "diagnostics-and-emit" && result.process?.sameExit === true &&

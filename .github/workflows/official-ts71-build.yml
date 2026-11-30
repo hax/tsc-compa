@@ -51,6 +51,9 @@ jobs:
             ($records | map(select(.kind=="build") | .id) | sort) == ($report.cases | map(.id) | sort) and
             $report.total == 193 and $report.total == ($report.cases | length) and
             ($report.diagnosticsAndEmit + $report.partial + $report.uncovered + $report.crashed + $report.timedOut) == $report.total and
+            $report.diagnosticsCompared == ([$report.cases[] | select(.diagnostics.equal | type == "boolean")] | length) and
+            $report.fileEffectsCompared == ([$report.cases[] | select(.emit != null)] | length) and
+            all($report.cases[] | select(.unobservedPostLinks != null); .emit == null and (.emitGap | length) > 0) and
             all($report.cases[]; .id != "" and
               (if .status == "uncovered" or .status == "crash" or .status == "timeout" then (.reason | type == "string" and length > 0) else true end))
           ' official-build/inventory.json official-build/replay.json
@@ -63,7 +66,7 @@ jobs:
             echo
             if [[ -s official-build/replay.json ]]; then
               jq -r '"enumerated \(.total); diagnostics and scoped effects compared \(.diagnosticsAndEmit); partial \(.partial); uncovered \(.uncovered)."' official-build/replay.json
-              jq -r '"diagnostics equal \(.diagnosticsEqual); scoped effects equal \(.scopedEmitEqual); raw text equal \(.textEqual)."' official-build/replay.json
+              jq -r '"diagnostics equal \(.diagnosticsEqual)/\(.diagnosticsCompared) compared; scoped effects equal \(.scopedEmitEqual)/\(.fileEffectsCompared) compared; raw text equal \(.textEqual)."' official-build/replay.json
               echo
               echo 'Orchestrator status lines and `--traceResolution`/`--explainFiles` prose are not compared;'
               echo '`*.tsbuildinfo` existence is checked, not bytes; runner-written `.readable.baseline.txt` is separate.'

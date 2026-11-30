@@ -102,3 +102,26 @@ test("a workflow-relative launch path, fatal exit and changed continuation are n
     expect(runOne(body, executable, 5000)).toMatchObject({ status: "partial", process: { officialExit: 0, actualExit: 5, sameExit: false } });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("build aggregate statistics cannot hide unrecognized output", () => {
+  const stats = "Projects in scope: 1\nProjects built: 1\nAggregate Files: 2\nAggregate Total time: 0.029s\n";
+  expect(parseBuildOutput("/work/solution", "/work/solution", stats)).toMatchObject({ status: "ok", diagnostics: [], actorLines: 4 });
+  expect(parseBuildOutput("/work/solution", "/work/solution", `${stats}Aggregate Errors: 3\n`)).toMatchObject({ status: "unsupported" });
+});
+
+test("build execution keeps sibling configs relative to the original cwd and compares their effects", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-official-build-siblings-"));
+  try {
+    const checker = join(root, "tsc");
+    writeFileSync(checker, `#!/bin/sh\ntest "$1" = "-b" && test -f ../configs/base.json || exit 9\necho generated > a.js\n`);
+    chmodSync(checker, 0o700);
+    const base = { path: "/work/configs/base.json", content: "{}" };
+    const result = runOne({ ...capture, args: ["-b"], output: "", files: [...capture.files, base],
+      postFiles: [...capture.files, base, { path: "/work/solution/a.js", content: "generated\n" }],
+    }, checker, 5_000, { fixture: { libHashes: new Map(), syntheticLibBytes: 0 },
+      receipts: [{ id: capture.id, pass: "build", sourceFileCount: 1, defaultLibs: [], testLibs: [] }] });
+    expect(result).toMatchObject({ status: "diagnostics-and-emit", diagnostics: { equal: true }, emit: { scopedEqual: true },
+      pre: expect.arrayContaining([expect.objectContaining({ path: "configs/base.json" })]) });
+    expect(runOne({ ...capture, args: ["-b", "@flags.rsp"] }, checker, 5_000)).toMatchObject({ status: "uncovered" });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
