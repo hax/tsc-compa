@@ -31,7 +31,16 @@ export function phaseObserver(ts) {
         options: Object.fromEntries(Object.entries(options).filter(([key, value]) => key !== "configFile" && value !== undefined)),
         declarations: ts.getEmitDeclarations(options),
         defaultLib: host.getDefaultLibLocation(),
-        sources: program.getSourceFiles().map((f) => ({ file: f.fileName, sha256: hash(f.text) })), groups: [] });
+        sources: program.getSourceFiles().map((f) => {
+          // An equal package identity can make a SourceFile inherit another
+          // file's parsed text. Retain both the bytes at its own path and the
+          // exact native redirection, rather than guessing from equal hashes.
+          const redirect = f.redirectInfo;
+          return { file: f.fileName, sha256: hash(f.text), ...(redirect ? { redirect: {
+            target: redirect.redirectTarget.fileName, ownFile: redirect.unredirected.fileName,
+            ownSha256: hash(redirect.unredirected.text),
+          } } : {}) };
+        }), groups: [] });
       events.push(name);
     },
     group(program, name, items) {

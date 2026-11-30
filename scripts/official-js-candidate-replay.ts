@@ -95,7 +95,7 @@ async function worker() {
       ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined;
     const readVirtual = officialJsVfs(input, files, mounts).read;
     const diagnostics = (phase: Parameters<typeof jsPhaseDiagnostics>[0]) => jsPhaseDiagnostics(phase, input.vfsCwd, files, config, readVirtual);
-    expected = diagnostics(reference);
+    expected = diagnostics(reference.selection === "pre-plus-note" ? reference.pre! : reference.post);
     if (reference.selection !== "post" || result.phases.selection !== "post") {
       const comparePass = (before: Parameters<typeof jsPhaseDiagnostics>[0], after: Parameters<typeof jsPhaseDiagnostics>[0]) =>
         compareCase(input.id, diagnostics(before), diagnostics(after)).comparison;

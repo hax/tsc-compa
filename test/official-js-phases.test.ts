@@ -229,3 +229,35 @@ test("post-phase discrepancies cannot be masked by an identical shorter list", (
   expect(combinedJsPhaseVerdict("pass", undefined, "unknown")).toBe("unknown");
   expect(combinedJsPhaseVerdict("pass", "pass", "pass")).toBe("pass");
 });
+
+test("native duplicate-package redirection proves the alias bytes and the parsed target independently", () => {
+  const { raw } = fixture();
+  const documents = [
+    { unitName: "/.src/a.ts", content: 'import { a } from "a"; import { b } from "b"; a(b);' },
+    ...["a", "b"].flatMap((pkg) => [
+      { unitName: `/.src/node_modules/${pkg}/index.d.ts`, content: pkg === "a" ? 'import X from "x"; export function a(x: X): void;' : 'import X from "x"; export const b: X;' },
+      { unitName: `/.src/node_modules/${pkg}/node_modules/x/index.d.ts`, content: pkg === "a" ? 'export default class X {\n  private x: number;\n}' : 'not parsed' },
+      { unitName: `/.src/node_modules/${pkg}/node_modules/x/package.json`, content: '{"name":"x","version":"1.2.3"}' },
+    ]),
+  ];
+  const parsed = buildOfficialJsProgramInput({ ...raw, documents,
+    otherFiles: documents.slice(1).map(({ unitName }) => unitName),
+    observedTree: documents.map(({ unitName, content }) => ({ path: unitName, sha256: sha256(content) })) });
+  const files = new Map(documents.map(({ unitName, content }) => [unitName, content]));
+  const result = executeJsCandidate(ts5 as unknown as JsCompiler, parsed, files);
+  if (result.status !== "executed" || !("phases" in result)) throw new Error(JSON.stringify(result));
+  const entry = result.phases.post.sources.find(({ redirect }) => redirect !== undefined)!;
+  expect(entry.redirect?.target).toContain("/a/node_modules/x/");
+  expect(entry.sha256).not.toBe(entry.redirect!.ownSha256);
+  expect(jsReplayGap(parsed, result.phases, result.phases, files)).toBeUndefined();
+  const absentReceipt = structuredClone(result.phases);
+  delete absentReceipt.post.sources.find(({ redirect }) => redirect !== undefined)!.redirect;
+  expect(jsReplayGap(parsed, result.phases, absentReceipt, files)).toContain("unverified source bytes");
+  const corrupt = structuredClone(result.phases);
+  corrupt.post.sources.find(({ redirect }) => redirect !== undefined)!.redirect!.ownSha256 = sha256("not the original bytes");
+  expect(jsReplayGap(parsed, result.phases, corrupt, files)).toContain("unverified source bytes");
+  const diagnostic = { file: entry.file, start: 25, length: 1, code: 1234, category: 1,
+    message: "offset in parsed data", messageChain: null, attributes: {}, related: [] };
+  expect(jsPhaseDiagnostics({ diagnostics: [diagnostic], sources: result.phases.post.sources }, parsed.vfsCwd, files)[0])
+    .toMatchObject({ line: 1 });
+});

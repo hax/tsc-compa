@@ -11,6 +11,7 @@ export interface JsPhaseDiagnostic extends OfficialJsProgramDiagnostic {
 }
 
 interface FileHash { file: string; sha256: string }
+interface ProgramFileHash extends FileHash { redirect?: { target: string; ownFile: string; ownSha256: string } }
 interface JsPhasePass {
   name: "pre" | "post";
   cwd: string;
@@ -20,7 +21,7 @@ interface JsPhasePass {
   declarations: boolean;
   defaultLib: string;
   configSource?: FileHash;
-  sources: FileHash[];
+  sources: ProgramFileHash[];
   groups: { name: string; diagnostics: JsPhaseDiagnostic[] }[];
   sorted: JsPhaseDiagnostic[];
   diagnostics: JsPhaseDiagnostic[];
@@ -86,6 +87,14 @@ function validatePass(pass: JsPhasePass, name: "pre" | "post", suggestions: bool
     fileHashes(pass.emit.files);
   }
   fileHashes(pass.sources);
+  for (const source of pass.sources) {
+    const redirect = source.redirect;
+    if (redirect === undefined) continue;
+    requireEvidence(redirect !== null && typeof redirect.target === "string" && typeof redirect.ownFile === "string" &&
+      redirect.target !== source.file && sha.test(redirect.ownSha256) &&
+      pass.sources.some((target) => target.file === redirect.target && target.redirect === undefined && target.sha256 === source.sha256),
+    "invalid phase package redirection");
+  }
   if (pass.configSource !== undefined) fileHashes([pass.configSource]);
   const plan = ["config", "options", "syntactic", "global", "semantic", ...(pass.declarations ? ["declaration"] : []),
     ...(suggestions ? ["suggestion"] : [])];

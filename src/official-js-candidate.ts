@@ -243,9 +243,19 @@ function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: st
     message: d.message, messageChain: d.messageChain, attributes: d.attributes } as const;
 }
 
-export function jsPhaseDiagnostics(trace: { diagnostics: readonly JsPhaseDiagnostic[] }, cwd: string, files: Map<string, string>,
-  config?: { path: string; text: string }, readVirtual?: (path: string) => string | undefined): Diagnostic[] {
-  const read = (path: string) => config?.path === path ? config.text : readVirtual === undefined ? files.get(path)?.replace(/^\uFEFF/, "") : readVirtual(path);
+export function jsPhaseDiagnostics(trace: { diagnostics: readonly JsPhaseDiagnostic[]; sources?: JsPhasesObserved["post"]["sources"] },
+  cwd: string, files: Map<string, string>, config?: { path: string; text: string }, readVirtual?: (path: string) => string | undefined): Diagnostic[] {
+  const raw = (path: string) => readVirtual === undefined ? files.get(path)?.replace(/^\uFEFF/, "") : readVirtual(path);
+  const redirects = new Map((trace.sources ?? []).flatMap(({ file, sha256: digest, redirect }) => redirect === undefined ? [] :
+    [[normalizedAbsolutePath(file, cwd), { target: normalizedAbsolutePath(redirect.target, cwd), digest }] as const]));
+  const read = (path: string) => {
+    if (config?.path === path) return config.text;
+    const redirect = redirects.get(path);
+    if (redirect === undefined) return raw(path);
+    const text = raw(redirect.target);
+    if (text === undefined || sha256(text) !== redirect.digest) throw new Error(`unverified diagnostic redirection for ${path}`);
+    return text;
+  };
   return trace.diagnostics.filter(({ code }) => code !== -1).map((d) => ({ ...normalizedDiagnostic(d, cwd, read),
     related: d.related.map((item): RelatedDiagnostic => normalizedDiagnostic(item, cwd, read)), raw: d }));
 }
@@ -447,7 +457,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
       ...longer!.filter((d) => !shorter.some((other) => ts.compareDiagnostics(d, other) === 0))] }] : post;
   try {
     const phases = validateJsPhaseTrace(observe.finish(pre, post, selected));
-    return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles,
+    return { status: "executed", phases, actual: jsPhaseDiagnostics(phases.selection === "pre-plus-note" ? phases.pre! : phases.post, cwd, originalFiles,
       config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined,
       officialJsVfs(input, originalFiles, mounts).read),
       options, settings, ...mode, ...(config === undefined ? {} : { config }) };
@@ -475,11 +485,24 @@ export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesOb
     if (!isDeepStrictEqual(wanted.groups.map(({ name }) => name), actual.groups.map(({ name }) => name))) {
       return `${key}: legacy diagnostic groups disagree`;
     }
-    const addresses = (pass: typeof actual) => pass.sources.map(({ file, sha256: hash }) => {
-      const path = normalizedAbsolutePath(file, input.vfsCwd);
+    const verifyBytes = (path: string, hash: string) => {
       const bytes = vfs.read(path);
-      if (bytes === undefined || sha256(bytes) !== hash) throw new Error(`${key}: unverified source bytes for ${file}`);
-      return `${path}:${hash}`;
+      if (bytes === undefined || sha256(bytes) !== hash) throw new Error(`${key}: unverified source bytes for ${path}`);
+    };
+    const addresses = (pass: typeof actual) => pass.sources.map(({ file, sha256: hash, redirect }) => {
+      const path = normalizedAbsolutePath(file, input.vfsCwd);
+      if (redirect === undefined) {
+        verifyBytes(path, hash);
+        return JSON.stringify([path, hash]);
+      }
+      const target = normalizedAbsolutePath(redirect.target, input.vfsCwd);
+      const ownFile = normalizedAbsolutePath(redirect.ownFile, input.vfsCwd);
+      if (vfs.key(ownFile) !== vfs.key(path) || vfs.key(target) === vfs.key(path)) {
+        throw new Error(`${key}: invalid package redirection for ${file}`);
+      }
+      verifyBytes(ownFile, redirect.ownSha256);
+      verifyBytes(target, hash);
+      return JSON.stringify([path, hash, target, redirect.ownSha256]);
     }).sort();
     try {
       if (!isDeepStrictEqual(addresses(wanted), addresses(actual))) return `${key}: loaded source set differs (including libraries)`;
