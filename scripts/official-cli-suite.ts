@@ -11,6 +11,11 @@
 //   external path.
 //
 // Relative `--project`/`-p`/`--p` values and the default argv are supported.
+// Files may also sit beside the captured cwd (for example `${configDir}`
+// extending ../configs or a workspace node_modules). The shared root is
+// materialized and the child cwd remains a subdirectory, so argv and `../`
+// links keep their meaning. Runner libraries under /home/src/tslibs and /.lib
+// are never project files.
 // Absolute project paths, help/build/watch and content-mapper hosts are
 // recorded as uncovered instead of being rewritten into a different call.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -22,12 +27,13 @@ import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_CLI_TS_VERSION } from "../src/official-cli-fixture.ts";
 import { validateProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
-import type { ReferenceEvidence } from "../src/project-runner.ts";
+import type { ProjectRestoration, ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
 import type { CaseOutcome, Diagnostic } from "../src/types.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
+import { rebaseCapturedDiagnosticHeaders, rebaseCapturedVfs, rebaseDiagnosticPathToken, sharedRootOf } from "./official-cli-sibling-inputs.ts";
 
 const HELP_OR_NON_CHECK = new Set([
   "--help", "-h", "--all", "--version", "-v", "--init", "--showconfig",
@@ -58,41 +64,8 @@ function normalizeRelative(value: string): string | undefined {
   return normalized;
 }
 
-function captureCwd(capture: CliCaptureCase): { cwd: string; prefix: string } {
-  const cwd = capture.cwd.replace(/\/+$/, "");
-  return { cwd, prefix: cwd === "" ? "" : `${cwd}/` };
-}
-
-function filesForCapture(capture: CliCaptureCase): { status: "ok"; files: ProjectFile[]; paths: Set<string> } | { status: "uncovered"; reason: string } {
-  if (!capture.cwd.startsWith("/") || capture.cwd.includes("\\")) {
-    return failure("captured cwd is not an absolute POSIX directory");
-  }
-  const { cwd, prefix } = captureCwd(capture);
-  if (cwd === "") return failure("captured cwd is the filesystem root; project-root rebasing is not supported");
-  const files: ProjectFile[] = [];
-  const paths = new Set<string>();
-  for (const file of capture.files) {
-    if (!file.path.startsWith(prefix) || posix.normalize(file.path) !== file.path) {
-      return failure("pre-execution VFS contains a file outside the captured cwd");
-    }
-    const path = file.path.slice(prefix.length);
-    if (path.length === 0 || paths.has(path)) return failure(`captured VFS has an invalid or duplicate path: ${file.path}`);
-    paths.add(path);
-    if (file.symlink === undefined) {
-      files.push({ path, text: file.content! });
-      continue;
-    }
-    if (file.symlink.startsWith("/")) {
-      if (!file.symlink.startsWith(prefix) || posix.normalize(file.symlink) !== file.symlink) {
-        return failure(`captured symlink target is outside the captured cwd: ${file.path}`);
-      }
-      files.push({ kind: "symlink", path, target: posix.relative(posix.dirname(file.path), file.symlink) });
-    } else {
-      if (file.symlink.startsWith("..")) return failure(`captured symlink target is outside the captured cwd: ${file.path}`);
-      files.push({ kind: "symlink", path, target: file.symlink });
-    }
-  }
-  return { status: "ok", files, paths };
+function restoreFiles(capture: CliCaptureCase): { status: "ok"; root: string; cwd: string; files: ProjectFile[]; paths: Set<string> } | { status: "uncovered"; reason: string } {
+  return rebaseCapturedVfs(capture.cwd, capture.files);
 }
 
 function projectValues(args: readonly string[]): { values: string[]; error?: string } {
@@ -178,22 +151,36 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
 }
 
 function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase): { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string } {
-  const files = filesForCapture(capture);
+  // The effective cwd comes from the pre-execution capture. An empty inventory
+  // cwd means the runner chose a default, not that the captured directory is
+  // absent. A non-empty inventory cwd must still match the capture exactly.
+  if (record.cwd !== "" && capture.cwd !== record.cwd) {
+    return failure(`captured cwd ${capture.cwd} does not match inventory cwd ${record.cwd}`);
+  }
+  const files = restoreFiles(capture);
   if (files.status !== "ok") return files;
-  const args = faithfulArgs(record, capture, files.paths);
+  // Explicit roots are checked relative to the captured cwd. The rebased tree
+  // keeps that cwd and argv unchanged; root paths are only its container.
+  const cwdPaths = new Set([...files.paths].flatMap((path) => {
+    const relative = posix.relative(files.cwd, path);
+    return relative.length === 0 || relative === ".." || relative.startsWith("../") ? [] : [relative];
+  }));
+  const args = faithfulArgs(record, capture, cwdPaths);
   if (args.status !== "ok") return args;
   const input: ProjectInput = {
-    cwd: ".",
+    cwd: files.cwd,
     invocation: { kind: "cli", args: capture.args === null ? [] : [...capture.args] },
     files: files.files,
   };
+  // A missing explicit root remains absent: faithfulArgs never fills it and
+  // the Program receipt still gates reference comparability.
   const validation = validateProjectInput(input);
   return validation.ok ? { status: "ok", input } : failure(validation.issues.map(({ message }) => message).join("；"));
 }
 
 // Match an absolute POSIX token only at a real path boundary: the slash in a
 // relative token such as `packages/main/src/index.ts` must never be rebased.
-const ABSOLUTE_TOKEN = /(?<![\w.@+~\-/\\:])\/(?:[A-Za-z0-9._@+~-]+\/)*[A-Za-z0-9._@+~-]+/g;
+const ABSOLUTE_TOKEN = /(?<![\w.@+~\-\\:])\/(?:[A-Za-z0-9._@+~-]+\/)*[A-Za-z0-9._@+~-]+/g;
 const TRAILING_PUNCTUATION = /^(.*?)([.,;:]+)$/;
 
 function replaceAbsoluteTokens(
@@ -216,15 +203,17 @@ function replaceAbsoluteTokens(
     : { status: "unsupported", reason: `absolute path is not traceable to the captured case tree: ${unsafe}` };
 }
 
-/** Rebase the official output against the captured cwd, which is authoritative for every case path. */
-export function normalizeCapturedReferencePaths(text: string, cwd: string): { status: "ok"; text: string } | { status: "unsupported"; reason: string } {
-  const root = cwd.replace(/\/+$/, "");
-  const prefix = root === "" ? "" : `${root}/`;
-  return replaceAbsoluteTokens(text, (token) => {
-    if (root === "" || token === root) return ".";
-    if (token.startsWith(prefix)) return token.slice(prefix.length);
-    return undefined;
-  });
+/**
+ * Rebase the official output to the root used by the restored input. Relative
+ * diagnostic headers are resolved against the captured cwd; absolute siblings
+ * and workspace paths are then made root-relative exactly like candidate
+ * paths. Without an explicit wider root this is the historical cwd behavior.
+ */
+export function normalizeCapturedReferencePaths(text: string, cwd: string, root = cwd.replace(/\/+$/, "")): { status: "ok"; text: string } | { status: "unsupported"; reason: string } {
+  const normalizedCwd = cwd.replace(/\/+$/, "");
+  const normalizedRoot = root.replace(/\/+$/, "");
+  if (normalizedCwd === "" || normalizedRoot === "") return { status: "unsupported", reason: "captured cwd or project root is empty" };
+  return replaceAbsoluteTokens(text, (token) => rebaseDiagnosticPathToken(token, normalizedCwd, normalizedRoot));
 }
 
 // Candidate diagnostics are emitted inside the harness's own materialization
@@ -295,6 +284,44 @@ function referenceFor(capture: CliCaptureCase): ReferenceEvidence {
 }
 
 /**
+ * Reference evidence for a restored input must use the same project-relative
+ * path spelling as the candidate. The shared root is consulted only after a
+ * successful restore, so an ignored or widened tree cannot change diagnosis.
+ */
+function referenceForInput(capture: CliCaptureCase, input: ProjectInput): ReferenceEvidence {
+  const root = sharedRootOf(capture.cwd, capture.files);
+  if (root === undefined) return { status: "uncovered", reason: "captured VFS has no shared project root" };
+  // The restored input is the authority for its own cwd. The shared root must
+  // reproduce that same cwd; otherwise the diagnostic spelling would diverge.
+  const capturedCwdRelative = posix.relative(root.root, root.cwd);
+  if ((capturedCwdRelative === "" ? "." : capturedCwdRelative) !== input.cwd) {
+    return { status: "uncovered", reason: "restored cwd does not match the captured shared root" };
+  }
+  if (capture.output.length === 0) return referenceFor(capture);
+  if (capture.output.includes("\x1b[")) {
+    const parsed = parseProjectPrettyDiagnostics(root.root, root.cwd, capture.output);
+    if (parsed.status !== "ok") return { status: "uncovered", reason: `captured pretty output is not faithfully parseable: ${parsed.reason}` };
+    return { status: "ok", outcome: { diagnostics: parsed.diagnostics.map(withoutRaw), fullText: parsed.rendered,
+      exitCode: capture.status, rawOutput: { stdout: capture.output, stderr: "" } } };
+  }
+  if (capture.output.includes("\r")) return { status: "uncovered", reason: "captured output contains carriage returns; exact line semantics are not established" };
+  const normalizedHeaders = rebaseCapturedDiagnosticHeaders(capture.output, root.cwd, root.root);
+  if (normalizedHeaders.status !== "ok") return { status: "uncovered", reason: normalizedHeaders.reason };
+  const normalized = normalizeCapturedReferencePaths(normalizedHeaders.text, root.cwd, root.root);
+  if (normalized.status !== "ok") return { status: "uncovered", reason: normalized.reason };
+  // Headers are root-relative already; parse them without a second cwd join.
+  const parsed = parsePlainDiagnostics(root.root, root.root, normalized.text, { preserveProject: true });
+  if (parsed.outsideHeaders > 0) return { status: "uncovered", reason: "diagnostic header is outside the captured project root" };
+  if (parsed.unknownLines.length > 0) return { status: "uncovered", reason: "captured output contains lines that are not diagnostics or known summaries" };
+  if (parsed.headerLines + parsed.unpositioned.length === 0) return { status: "uncovered", reason: "captured output has no positioned or unpositioned diagnostics" };
+  const diagnostics = (parsed.projectDiagnostics ?? []).map(withoutRaw);
+  if (diagnostics.length !== parsed.headerLines + parsed.unpositioned.length) {
+    return { status: "uncovered", reason: "strict parser did not preserve every diagnostic" };
+  }
+  return { status: "ok", outcome: { diagnostics, fullText: parsed.rendered, exitCode: capture.status, rawOutput: { stdout: capture.output, stderr: "" } } };
+}
+
+/**
  * A real CLI reads the npm package's bundled libs. The pinned Go runner builds
  * its Program against the synthetic reduced libs in its virtual VFS. Unless the
  * official Program loaded no default lib at all, the two sides do not share a
@@ -347,10 +374,10 @@ function comparabilityGap(receipts: readonly CliProgramReceipt[], fixture?: Fixt
 }
 
 
-function planCapture(record: CliInventoryRecord, capture: CliCaptureCase): { restore: ReturnType<PlannedProjectCase["restore"]>; reference: ReferenceEvidence } {
+function planCapture(record: CliInventoryRecord, capture: CliCaptureCase): { restoration: ProjectRestoration; reference: ReferenceEvidence } {
   const restoration = restoreCapture(record, capture);
-  if (restoration.status !== "ok") return { restore: restoration, reference: { status: "uncovered", reason: restoration.reason } };
-  return { restore: restoration, reference: referenceFor(capture) };
+  if (restoration.status !== "ok") return { restoration, reference: { status: "uncovered", reason: restoration.reason } };
+  return { restoration, reference: referenceFor(capture) };
 }
 
 /**
@@ -407,11 +434,15 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
           const value = planCapture(record, capture);
           const gap = comparabilityGap(programs.get(record.id) ?? [], options.fixture, capture);
           return {
-            restore: () => value.restore,
-            reference: () => gap === undefined ? value.reference : { status: "uncovered" as const, reason: gap },
+            restore: () => value.restoration,
+            reference: () => {
+              if (value.restoration.status !== "ok") return value.reference;
+              return gap === undefined ? referenceForInput(capture, value.restoration.input) : { status: "uncovered" as const, reason: gap };
+            },
           };
         })();
-    return { id: record.id, restore: plan.restore, reference: plan.reference };
+    const planned = { id: record.id, restore: plan.restore, reference: plan.reference } as PlannedProjectCase;
+    return planned;
   });
 }
 

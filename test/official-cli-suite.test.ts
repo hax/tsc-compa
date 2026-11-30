@@ -7,6 +7,7 @@ import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 import { tscProjectParse } from "../src/adapters/tsc-cli.ts";
 import { compareDiagnostics } from "../src/comparison.ts";
+import { runProjectCase } from "../src/project-runner.ts";
 
 const cwd = "/work/project";
 const args = ["--noEmit", "src/main.ts"];
@@ -78,6 +79,54 @@ test("relative project invocations and default argv produce the captured tree", 
   expect(await plan([defaultRecord], [defaultCapture])[0]!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args: [] } } });
 });
 
+test("sibling config directories and workspace links are delivered under a shared root", async () => {
+  const siblingArgs = ["--explainFiles"];
+  const configCwd = "/home/src/projects/myproject";
+  const configRecord = { ...oneShot, id: "TestTscExtends/tsc/configDir_template", baselineId: "tsc/configDir template", cwd: configCwd, args: siblingArgs };
+  const configCapture = { ...capture, id: configRecord.id, baselineId: configRecord.baselineId, cwd: configCwd, args: siblingArgs,
+    files: [
+      { path: "/home/src/projects/configs/first/tsconfig.json", content: '{"extends":"../second/tsconfig.json"}' },
+      { path: "/home/src/projects/configs/second/tsconfig.json", content: '{"files":["${configDir}/main.ts"]}' },
+      { path: `${configCwd}/tsconfig.json`, content: '{"extends":"../configs/first/tsconfig.json"}' },
+      { path: `${configCwd}/main.ts`, content: "export {};" },
+    ], output: "" };
+  const restored = await plan([configRecord], [configCapture])[0]!.restore();
+  expect(restored).toEqual({ status: "ok", input: {
+    cwd: "myproject",
+    invocation: { kind: "cli", args: siblingArgs },
+    files: [
+      { path: "configs/first/tsconfig.json", text: '{"extends":"../second/tsconfig.json"}' },
+      { path: "configs/second/tsconfig.json", text: '{"files":["${configDir}/main.ts"]}' },
+      { path: "myproject/main.ts", text: "export {};" },
+      { path: "myproject/tsconfig.json", text: '{"extends":"../configs/first/tsconfig.json"}' },
+    ],
+  } });
+
+  const workspaceCwd = "/home/src/projects/component-type-checker/packages/app";
+  const workspaceArgs = ["--traceResolution"];
+  const workspaceRecord = { ...oneShot, id: "TestTscModuleResolution/tsc/pnpm_style_layout", baselineId: "tsc/pnpm style layout", cwd: workspaceCwd, args: workspaceArgs };
+  const workspaceCapture = { ...capture, id: workspaceRecord.id, baselineId: workspaceRecord.baselineId, cwd: workspaceCwd, args: workspaceArgs,
+    files: [
+      { path: "/home/src/projects/component-type-checker/node_modules/.pnpm/pkg/package.json", content: "{}" },
+      { path: `${workspaceCwd}/tsconfig.json`, content: '{"files":["src/app.ts"]}' },
+      { path: `${workspaceCwd}/src/app.ts`, content: "export {};" },
+    ], output: "" };
+  expect(await plan([workspaceRecord], [workspaceCapture])[0]!.restore()).toMatchObject({
+    status: "ok", input: { cwd: "packages/app", invocation: { kind: "cli", args: workspaceArgs },
+      files: [
+        { path: "node_modules/.pnpm/pkg/package.json", text: "{}" },
+        { path: "packages/app/src/app.ts", text: "export {};" },
+        { path: "packages/app/tsconfig.json", text: '{"files":["src/app.ts"]}' },
+      ] },
+  });
+});
+
+test("runner library captures cannot silently become project inputs", async () => {
+  const lib = "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts";
+  const [entry] = plan([oneShot], [{ ...capture, files: [...capture.files, { path: lib, content: "declare const lib: true;" }] }]);
+  expect(await entry!.restore()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("runner-provided library") });
+});
+
 test("absolute project paths, escaping file paths and build are not substituted", async () => {
   for (const [id, badArgs] of [
     ["TestProject/tsc/absolute", ["-p", `${cwd}/tsconfig.json`]],
@@ -121,6 +170,61 @@ test("strict plaintext references require positioned and unpositioned diagnostic
   expect(await entry!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [
     { file: "src/main.ts", code: 2322 }, { code: 18003, location: null },
   ] } });
+});
+
+test("expanded root normalizes official and candidate paths against the same project root", async () => {
+  const officialCwd = "/home/src/projects/myproject";
+  const sibling = "/home/src/projects/configs/first/tsconfig.json";
+  const rawArgs = ["-p", "tsconfig.json"];
+  const record = { ...oneShot, id: "TestSiblingRoot/tsc/same_normalization", baselineId: "tsc/same normalization", cwd: officialCwd, args: rawArgs };
+  const siblingCapture = { ...capture, id: record.id, baselineId: record.baselineId, cwd: officialCwd, args: rawArgs,
+    files: [
+      { path: sibling, content: "{}" },
+      { path: `${officialCwd}/tsconfig.json`, content: "{}" },
+    ],
+    output: `${sibling}(1,1): error TS2322: Example.\n`, status: 2, diagnostics: undefined };
+  const [entry] = plan([record], [siblingCapture]);
+  const restored = await entry!.restore();
+  const reference = await entry!.reference();
+  if (restored.status !== "ok" || reference.status !== "ok") {
+    throw new Error(`expected same-root reference, got restore=${JSON.stringify(restored)} reference=${JSON.stringify(reference)}`);
+  }
+  expect(reference.outcome.diagnostics).toMatchObject([{ file: "configs/first/tsconfig.json", code: 2322 }]);
+  expect(normalizeCapturedReferencePaths(`${sibling}(1,1): error TS2322: Example.`, officialCwd, "/home/src/projects"))
+    .toEqual({ status: "ok", text: "configs/first/tsconfig.json(1,1): error TS2322: Example." });
+
+  const host = "/private/tmp/tsc-compa-project-SiblingRoot";
+  const stdout = `${host}/configs/first/tsconfig.json(1,1): error TS2322: Example.\n`;
+  const parsed = tscProjectParse(host, `${host}/myproject`, stdout, "", 2);
+  if (parsed.status !== "ok") throw new Error("candidate fixture did not parse");
+  const normalized = normalizeCandidateOutcome({ id: record.id, ...parsed, rawOutput: { stdout, stderr: "" } }, restored.input, true);
+  expect(normalized.diagnostics.map(({ raw: _raw, ...diagnostic }) => diagnostic)).toEqual(reference.outcome.diagnostics);
+  expect(compareDiagnostics(reference.outcome.diagnostics, normalized.diagnostics, {
+    expectedOutput: reference.outcome.fullText, actualOutput: normalized.fullText,
+  }).fields).toMatchObject({ location: "equal", message: "equal", output: "equal" });
+  const compared = await runProjectCase(record.id, restored, reference, async (id) => ({ ...normalized, id }));
+  expect(compared.coverage).toEqual({ result: "compared", restored: true, executed: true });
+  expect(compared.comparison?.compatibility).toBe("pass");
+});
+
+test("expanded root keeps captured cwd-relative headers under the cwd", async () => {
+  const officialCwd = "/home/src/projects/myproject";
+  const rawArgs = ["-p", "tsconfig.json"];
+  const record = { ...oneShot, id: "TestSiblingRoot/tsc/cwd_relative", baselineId: "tsc/cwd relative", cwd: officialCwd, args: rawArgs };
+  const relativeCapture = { ...capture, id: record.id, baselineId: record.baselineId, cwd: officialCwd, args: rawArgs,
+    files: [
+      { path: "/home/src/projects/configs/first/tsconfig.json", content: "{}" },
+      { path: `${officialCwd}/tsconfig.json`, content: "{}" },
+      { path: `${officialCwd}/main.ts`, content: "export {};" },
+    ],
+    output: "main.ts(1,1): error TS2322: Example.\n", status: 2, diagnostics: undefined };
+  const [entry] = plan([record], [relativeCapture]);
+  const restored = await entry!.restore();
+  const reference = await entry!.reference();
+  if (restored.status !== "ok" || reference.status !== "ok") {
+    throw new Error(`expected cwd-relative reference, got restore=${JSON.stringify(restored)} reference=${JSON.stringify(reference)}`);
+  }
+  expect(reference.outcome.diagnostics).toMatchObject([{ file: "myproject/main.ts", code: 2322 }]);
 });
 
 test("capture and candidate absolute paths are rebased only from their owned roots", () => {
