@@ -29,6 +29,8 @@ import { isDeepStrictEqual } from "node:util";
 import { gzipSync } from "node:zlib";
 import { TS71_LOCAL_PROGRAM, TS71_LOCAL_PROGRAM_KIND, TS71_LOCAL_PROGRAM_SOURCE } from "./official-ts71-local-program-pins.ts";
 import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
+import { JS_PROGRAM_CALIBRATION_KIND, JS_PROGRAM_CALIBRATION_PINS, JS_PROGRAM_CALIBRATION_SOURCE } from "./official-js-program-calibration-pins.ts";
+import { ingestJsProgramCalibration, verifyJsProgramCalibrationRows } from "./official-js-program-calibration.ts";
 import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCandidateIdentity, type OfficialCoverageIndex,
   type OfficialCoverageSnapshot } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
@@ -54,7 +56,7 @@ export interface OfficialProducerInput {
 
 const WORKFLOW = "official-project-coverage";
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
-const KINDS = ["js-reference", "js-projects-reference", "js-projects-calibration", "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture"] as const;
+const KINDS = ["js-reference", "js-projects-reference", "js-projects-calibration", JS_PROGRAM_CALIBRATION_KIND, "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture"] as const;
 type Kind = (typeof KINDS)[number];
 type Version = keyof typeof PINS;
 type Row = Record<string, unknown>;
@@ -800,6 +802,49 @@ function cliSnapshot(inputDir: string, version: Version, generatedAt: string, wo
 const rowsEnumerated = (categories: readonly { instances: number }[]): number =>
   categories.reduce((total, category) => total + category.instances, 0);
 
+type CandidateSnapshot = { kind: Kind; version: Version; label: string; source: ReturnType<typeof sourceFor>;
+  categories: { name: string; instances: number }[]; counts: Record<string, number | Record<string, number>>;
+  referenceChecks: null; selfCalibration: { status: "verified"; pass: number; fail: number;
+    otherFailures: { id: string; result: "timeout" | "crash" | "configuration-rejected" }[]; differences: { id: string }[] };
+  candidate: OfficialCandidateIdentity; fixture: null; rows: unknown[]; generatedAt: string;
+  jsProgramCalibrationEvidence: OfficialCoverageSnapshot["jsProgramCalibrationEvidence"] };
+
+function jsProgramCalibration(input: JsProgramCalibrationIngestInput, generatedAt: string): CandidateSnapshot {
+  const version = input.version as "5.9.3" | "6.0.3";
+  const { evidence, rows } = ingestJsProgramCalibration({ ...input, version });
+  const pin = JS_PROGRAM_CALIBRATION_PINS[version];
+  const failures = rows.filter(({ verdict }) => verdict === "fail").length;
+  const categories = [
+    { name: "compiler", instances: rows.filter(({ id }) => id.startsWith("compiler/")).length },
+    { name: "conformance", instances: rows.filter(({ id }) => id.startsWith("conformance/")).length },
+  ];
+  const counts = {
+    enumeratedInstances: pin.instances,
+    executionGatedInstances: 0,
+    plannedInstances: pin.instances,
+    restoredInstances: rows.length,
+    executedInstances: rows.length,
+    comparedInstances: rows.length,
+    configurationRejectedInstances: 0,
+    crashedInstances: 0,
+    timedOutInstances: 0,
+    uncoveredInstances: 0,
+    uncoveredByStage: { input: 0, invocation: 0, reference: 0, diagnostics: 0 },
+  };
+  return {
+    kind: JS_PROGRAM_CALIBRATION_KIND as Kind, version, label: `TypeScript ${version} · compiler/conformance 两来源自校准`,
+    generatedAt,
+    source: sourceFor(version, pin.historical.runnerSha256, JS_PROGRAM_CALIBRATION_SOURCE),
+    categories, counts, referenceChecks: null,
+    selfCalibration: { status: "verified" as const, pass: rows.length - failures, fail: failures,
+      otherFailures: [],
+      differences: rows.filter(({ verdict }) => verdict === "fail").map(({ id }) => ({ id })).sort((a, b) => a.id.localeCompare(b.id)) },
+    candidate: { adapter: "js-program-replay" as const, version, compilerSha256: pin.supplement.compilerSha256 },
+    fixture: null, rows,
+    jsProgramCalibrationEvidence: evidence,
+  };
+}
+
 /* ---------------------------------- Output ---------------------------------- */
 
 export interface OfficialCoverageGapInput {
@@ -828,6 +873,7 @@ export interface OfficialCoverageBuildOptions {
   jsInventory?: { version: Version; directory: string; workflow?: string }[];
   jsProjects?: { version: Version; file: string; workflow?: string }[];
   jsProjectCalibration?: { version: Version; file: string }[];
+  jsProgramCalibration?: { version: Version; input: JsProgramCalibrationIngestInput }[];
   program?: { version: Version; summary: string; workflow?: string };
   localProgram?: { version: Version; summary: string };
   cli?: { version: Version; directory: string; workflow?: string };
@@ -838,6 +884,7 @@ export interface OfficialCoverageBuildOptions {
   producer?: OfficialProducerInput;
 }
 
+export type JsProgramCalibrationIngestInput = Parameters<typeof ingestJsProgramCalibration>[0];
 export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   index: OfficialCoverageIndex;
   evidence: { id: string; rowCount: number; bytes: Buffer; sha256: string; records: string }[];
@@ -852,6 +899,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
     transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null;
     projectCalibrationEvidence?: OfficialCoverageSnapshot["projectCalibrationEvidence"];
+    jsProgramCalibrationEvidence?: OfficialCoverageSnapshot["jsProgramCalibrationEvidence"];
     runnerExclusions?: { sources: number; configurations: number };
     executableCategories?: { name: string; instances: number }[] };
   const candidates: Candidate[] = [];
@@ -877,6 +925,11 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     if (version === "7.1.0-beta") return fail("JS ProjectRunner calibration requires TS 5.9.3 or 6.0.3");
     if (producer !== null) fail("ProjectRunner calibration is fixed local evidence, not a CI producer artifact");
     candidates.push({ ...jsProjectCalibration(input.file, version, generatedAt), producer: null });
+  }
+  for (const input of options.jsProgramCalibration ?? []) {
+    if (input.version === "7.1.0-beta") fail("JS Program calibration requires TS 5.9.3 or 6.0.3");
+    if (producer !== null) fail("JS Program calibration is fixed local evidence, not a CI producer artifact");
+    candidates.push({ ...jsProgramCalibration(input.input, generatedAt), producer: null });
   }
   if (options.program !== undefined) {
     if (options.program.version !== "7.1.0-beta") fail("Program summary requires TS 7.1.0-beta");
@@ -921,6 +974,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     const id = snapshot.kind === "js-reference" ? `js-${snapshot.version}` :
       snapshot.kind === "js-projects-reference" ? `js-projects-${snapshot.version}` :
       snapshot.kind === "js-projects-calibration" ? `js-projects-calibration-${snapshot.version}` :
+      snapshot.kind === JS_PROGRAM_CALIBRATION_KIND ? `${JS_PROGRAM_CALIBRATION_KIND}-${snapshot.version}` :
       snapshot.kind === "transpile-reference" ? `transpile-${snapshot.version}` :
       (snapshot.kind === "ts7-program" || snapshot.kind === TS71_LOCAL_PROGRAM_KIND) ? snapshot.kind :
       snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" : "ts7-cli";
@@ -1022,6 +1076,16 @@ function main(args: string[]): void {
     if (name === "--js-inventory") options.jsInventory!.push({ version: versionValue, directory: path });
     else if (name === "--js-projects") options.jsProjects!.push({ version: versionValue, file: path });
     else if (name === "--js-project-calibration") (options.jsProjectCalibration ??= []).push({ version: versionValue, file: path });
+    else if (name === "--js-program-calibration") {
+      const [shards, historicalRoot, supplementReconciled, ...roots] = args.slice(valueIndex + 1);
+      if (!shards || !historicalRoot || !supplementReconciled || roots.length === 0) {
+        throw new Error("--js-program-calibration requires version, inventory, shards, historical root, reconciled file and supplement roots");
+      }
+      (options.jsProgramCalibration ??= []).push({ version: versionValue, input: {
+        version: versionValue as "5.9.3" | "6.0.3", inventory: path, shards: Number(shards),
+        historicalRoot, supplementReconciled, supplementRoots: roots } });
+      index = valueIndex + 4 + roots.length;
+    }
     else if (name === "--program") options.program = { version: versionValue, summary: path };
     else if (name === "--local-program") options.localProgram = { version: versionValue, summary: path };
     else if (name === "--cli") options.cli = { version: versionValue, directory: path };

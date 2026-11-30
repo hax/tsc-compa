@@ -68,6 +68,22 @@ bun scripts/stage-public-reports-official.ts out/data out/site
 
 发布器仅接受摘要与仓库固定值一致的原始重放报告，并核对报告引用的官方捕获摘要。Pages 暂存时独立核对逐案覆盖状态和比较结论，不能仅靠重新计算下载文件的摘要来替换结果。页面将两份报告标为本地重放，与官方参考检查分开展示；它们只核对诊断，不覆盖 ProjectRunner 的模块解析、产物或声明断言。现有 CI 自动发布链不收集这两份本地报告。
 
+### 在本地暂存旧版 compiler/conformance 两来源自校准
+
+TS 5.9.3／6.0.3 的 `compiler`／`conformance` 证据来自两个不同提交，必须分开绑定，不能声称为同一提交的一次全量运行：
+
+```sh
+bun scripts/publish-official-coverage.ts --existing-data /path/to/public-report-data \
+  --out /path/to/staged-official-coverage \
+  --js-program-calibration=5.9.3 /path/to/executed-inventory-5.9.3.json 280 \
+    /path/to/historical-5.9.3 /path/to/reconciled-5.9.3.json /path/to/supplement-5.9.3 \
+  --js-program-calibration=6.0.3 /path/to/executed-inventory-6.0.3.json 300 \
+    /path/to/historical-6.0.3 /path/to/reconciled-6.0.3.json /path/to/supplement-6.0.3
+bun scripts/stage-public-reports-official.ts /path/to/staged-data /path/to/site
+```
+
+脚本只读既有证据，不运行候选、编译器或 Actions。历史批次贡献已执行的行和每个分片的 receipt 摘要；补测只贡献历史缺口，并逐条绑定 capture 和 replay details 摘要。两段 ID 必须与固定官方清单相等且互不相交。页面和逐案 JSONL 明确列出历史/补测来源、两个 runner 和逐案 verdict；不得据此推导候选通过率。该快照只覆盖 `compiler/conformance`，不含 ProjectRunner、CLI、构建、watch 或语言服务。
+
 ### 在本地暂存 TS 7.1 Program 诊断自校准
 
 先用官方固定清单和 TypeScript 检出复核本地分片，再把已固定摘要的 `summary.json` 加到发布数据。以下命令只核对已有证据，不执行候选，也不触发 Actions：

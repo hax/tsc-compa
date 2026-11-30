@@ -26,12 +26,16 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import ts71CliScope from "../config/evidence/ts71/cli-typecheck-scope.json" with { type: "json" };
 import ts71ProgramConfigGaps from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
 import { lockedTranspileProjectionSha256, OFFICIAL_TRANSPILE_REFERENCE, transpileProjectionSha256,
   verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 import { TS71_LOCAL_PROGRAM, TS71_LOCAL_PROGRAM_KIND, TS71_LOCAL_PROGRAM_SOURCE, ts71LocalProgramProjectionSha256 } from "./official-ts71-local-program-pins.ts";
+import { JS_PROGRAM_CALIBRATION_KIND, JS_PROGRAM_CALIBRATION_PINS, JS_PROGRAM_CALIBRATION_SOURCE,
+  jsProgramCalibrationRowsSha256, type JsProgramCalibrationEvidence } from "./official-js-program-calibration-pins.ts";
+import { verifyJsProgramCalibrationRows } from "./official-js-program-calibration.ts";
 import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
 
 export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
@@ -57,7 +61,7 @@ const PINS = {
 const TS7_TRANSPILE_SOURCE_SHA256 = "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2";
 
 export type OfficialCoverageVersion = keyof typeof PINS;
-export type OfficialCoverageKind = "js-reference" | "js-projects-reference" | "js-projects-calibration" | "transpile-reference" | "ts7-program" | typeof TS71_LOCAL_PROGRAM_KIND | "ts7-cli" | "ts7-cli-fixture";
+export type OfficialCoverageKind = "js-reference" | "js-projects-reference" | "js-projects-calibration" | typeof JS_PROGRAM_CALIBRATION_KIND | "transpile-reference" | "ts7-program" | typeof TS71_LOCAL_PROGRAM_KIND | "ts7-cli" | "ts7-cli-fixture";
 const isProgramKind = (kind: OfficialCoverageKind) => kind === "ts7-program" || kind === TS71_LOCAL_PROGRAM_KIND;
 export type UncoveredStageCounts = Record<(typeof STAGES)[number], number>;
 
@@ -134,6 +138,10 @@ export type OfficialCandidateIdentity = OfficialNativeCandidateIdentity | {
   adapter: "js-project-runner";
   version: "5.9.3" | "6.0.3";
   compilerSha256: string;
+} | {
+  adapter: "js-program-replay";
+  version: "5.9.3" | "6.0.3";
+  compilerSha256: string;
 };
 
 export interface OfficialOtherFailure {
@@ -180,6 +188,8 @@ export interface OfficialCoverageSnapshot {
   release: OfficialReleaseArtifact | null;
   /** Exact local ProjectRunner artifacts; not a CI producer receipt. */
   projectCalibrationEvidence?: { captureSha256: string; replaySha256: string };
+  /** Locked two-origin JS Program evidence; never a CI producer receipt. */
+  jsProgramCalibrationEvidence?: JsProgramCalibrationEvidence;
   candidate: OfficialCandidateIdentity | null;
   referenceChecks: OfficialReferenceChecks | null;
   selfCalibration: OfficialSelfCalibration | null;
@@ -277,6 +287,9 @@ function parseSource(value: unknown, version: OfficialCoverageVersion, kind: Off
     fail("local Program replay must use the fixed local source");
   }
   if (kind === "js-projects-calibration" && workflow !== JS_PROJECT_CALIBRATION_SOURCE) fail("ProjectRunner calibration must use the fixed local replay source");
+  if (kind === JS_PROGRAM_CALIBRATION_KIND && (workflow !== JS_PROGRAM_CALIBRATION_SOURCE || runnerSha256 === null)) {
+    fail("JS Program calibration must use the fixed local replay source");
+  }
   return { repository: "microsoft/TypeScript", commit: pin.commit, tag: pin.tag, runnerSha256, workflow };
 }
 
@@ -359,6 +372,16 @@ function parseCandidate(value: unknown, kind: OfficialCoverageKind, referenceVer
     }
     return { adapter: "js-project-runner", version: referenceVersion, compilerSha256 };
   }
+  if (kind === JS_PROGRAM_CALIBRATION_KIND) {
+    if (referenceVersion === "7.1.0-beta") return fail("JS Program calibration uses an old JS compiler");
+    const candidate = object(value, "JS Program calibration compiler");
+    const compilerSha256 = JS_PROGRAM_CALIBRATION_PINS[referenceVersion].supplement.compilerSha256;
+    if (!exactKeys(candidate, "adapter version compilerSha256") || candidate.adapter !== "js-program-replay" ||
+        candidate.version !== referenceVersion || candidate.compilerSha256 !== compilerSha256) {
+      fail("JS Program calibration requires the pinned npm compiler");
+    }
+    return { adapter: "js-program-replay", version: referenceVersion, compilerSha256 };
+  }
   if (value === null && kind !== TS71_LOCAL_PROGRAM_KIND) return null;
   if (!isProgramKind(kind) && kind !== "ts7-cli" && kind !== "ts7-cli-fixture") fail("candidate identity is only valid on TS7 snapshots");
   const candidate = object(value, "candidate");
@@ -388,7 +411,7 @@ function parseCandidate(value: unknown, kind: OfficialCoverageKind, referenceVer
 
 function parseSelfCalibration(value: unknown, kind: OfficialCoverageKind): OfficialSelfCalibration | null {
   if (value === null) return null;
-  if (!isProgramKind(kind) && kind !== "ts7-cli" && kind !== "ts7-cli-fixture" && kind !== "js-projects-calibration") fail("selfCalibration is only valid on replay snapshots");
+  if (!isProgramKind(kind) && kind !== "ts7-cli" && kind !== "ts7-cli-fixture" && kind !== "js-projects-calibration" && kind !== JS_PROGRAM_CALIBRATION_KIND) fail("selfCalibration is only valid on replay snapshots");
   const calibration = object(value, "selfCalibration");
   if (!exactKeys(calibration, "status pass fail otherFailures differences")) fail("selfCalibration has unexpected fields");
   const status = text(calibration.status, "selfCalibration.status");
@@ -452,6 +475,24 @@ function parseCounts(value: unknown, kind: OfficialCoverageKind): OfficialCovera
   if (kind === "js-projects-reference") {
     if (!exactKeys(counts, "enumeratedInstances")) fail("js-projects-reference counts have unexpected fields");
     return { enumeratedInstances: count(counts.enumeratedInstances, "counts.enumeratedInstances") };
+  }
+  if (kind === JS_PROGRAM_CALIBRATION_KIND) {
+    if (!exactKeys(counts, "enumeratedInstances executionGatedInstances plannedInstances restoredInstances executedInstances comparedInstances configurationRejectedInstances crashedInstances timedOutInstances uncoveredInstances uncoveredByStage")) fail("js-program-calibration counts have unexpected fields");
+    const rawStages = object(counts.uncoveredByStage, "counts.uncoveredByStage");
+    if (!exactKeys(rawStages, "input invocation reference diagnostics")) fail("counts.uncoveredByStage has unexpected fields");
+    return {
+      enumeratedInstances: count(counts.enumeratedInstances, "counts.enumeratedInstances"),
+      executionGatedInstances: count(counts.executionGatedInstances, "counts.executionGatedInstances"),
+      plannedInstances: count(counts.plannedInstances, "counts.plannedInstances"),
+      restoredInstances: count(counts.restoredInstances, "counts.restoredInstances"),
+      executedInstances: count(counts.executedInstances, "counts.executedInstances"),
+      comparedInstances: count(counts.comparedInstances, "counts.comparedInstances"),
+      configurationRejectedInstances: count(counts.configurationRejectedInstances, "counts.configurationRejectedInstances"),
+      crashedInstances: count(counts.crashedInstances, "counts.crashedInstances"),
+      timedOutInstances: count(counts.timedOutInstances, "counts.timedOutInstances"),
+      uncoveredInstances: count(counts.uncoveredInstances, "counts.uncoveredInstances"),
+      uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage, count(rawStages[stage], `counts.uncoveredByStage.${stage}`)])) as UncoveredStageCounts,
+    };
   }
   if (kind === "transpile-reference") {
     if (!exactKeys(counts, "enumeratedInstances comparedInstances uncoveredInstances")) fail("transpile-reference counts have unexpected fields");
@@ -608,13 +649,14 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
   const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}${Object.hasOwn(snapshot, "referenceOutcomes") ? " referenceOutcomes" : ""}${Object.hasOwn(snapshot, "transpileSourceSha256") ? " transpileSourceSha256" : ""}${Object.hasOwn(snapshot, "release") ? " release" : ""}${Object.hasOwn(snapshot, "runnerExclusions") ? " runnerExclusions" : ""}`;
   const executable = Object.hasOwn(snapshot, "executableCategories") ? " executableCategories" : "";
   const projectCalibration = Object.hasOwn(snapshot, "projectCalibrationEvidence") ? " projectCalibrationEvidence" : "";
-  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}${executable}${projectCalibration}`)) {
+  const jsProgramCalibration = Object.hasOwn(snapshot, "jsProgramCalibrationEvidence") ? " jsProgramCalibrationEvidence" : "";
+  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}${executable}${projectCalibration}${jsProgramCalibration}`)) {
     fail(`snapshots[${index}] has unexpected or missing fields`);
   }
   const id = text(snapshot.id, `snapshots[${index}].id`);
   if (!ID.test(id) || id.includes("..")) fail(`snapshots[${index}].id is not a safe lowercase slug`);
   const kind = text(snapshot.kind, `snapshots[${index}].kind`) as OfficialCoverageKind;
-  if (!["js-reference", "js-projects-reference", "js-projects-calibration", "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture"].includes(kind)) fail(`snapshots[${index}].kind is unknown`);
+  if (!["js-reference", "js-projects-reference", "js-projects-calibration", JS_PROGRAM_CALIBRATION_KIND, "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture"].includes(kind)) fail(`snapshots[${index}].kind is unknown`);
   const version = text(snapshot.version, `snapshots[${index}].version`) as OfficialCoverageVersion;
   if (!Object.hasOwn(PINS, version)) fail(`snapshots[${index}].version is unknown`);
   const isTs7 = isProgramKind(kind) || kind === "ts7-cli" || kind === "ts7-cli-fixture";
@@ -643,11 +685,23 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
     }
     projectCalibrationEvidence = { captureSha256, replaySha256 };
   } else if (projectCalibration) fail("projectCalibrationEvidence is only valid on ProjectRunner calibration snapshots");
+  let jsProgramCalibrationEvidence: OfficialCoverageSnapshot["jsProgramCalibrationEvidence"];
+  if (kind === JS_PROGRAM_CALIBRATION_KIND) {
+    if (producer !== null) fail("JS Program calibration is fixed local evidence, not a CI producer artifact");
+    if (version === "7.1.0-beta" || id !== `${JS_PROGRAM_CALIBRATION_KIND}-${version}`) fail("JS Program calibration has an invalid version or ID");
+    const evidence = object(snapshot.jsProgramCalibrationEvidence, "jsProgramCalibrationEvidence");
+    const pin = JS_PROGRAM_CALIBRATION_PINS[version as "5.9.3" | "6.0.3"];
+    if (evidence.inventorySha256 !== pin.inventorySha256 || evidence.idsSha256 !== pin.idsSha256 ||
+        evidence.rowsSha256 !== pin.rowsSha256 || !isDeepStrictEqual(evidence.historical, pin.historical) ||
+        !isDeepStrictEqual(evidence.supplement, pin.supplement)) fail("JS Program calibration does not identify the pinned two origins");
+    jsProgramCalibrationEvidence = evidence as unknown as JsProgramCalibrationEvidence;
+  } else if (jsProgramCalibration) fail("jsProgramCalibrationEvidence is only valid on JS Program calibration snapshots");
   return {
     id, kind, label, version, generatedAt,
     source: parseSource(snapshot.source, version, kind),
     producer,
     ...(projectCalibrationEvidence === undefined ? {} : { projectCalibrationEvidence }),
+    ...(jsProgramCalibrationEvidence === undefined ? {} : { jsProgramCalibrationEvidence }),
     fixture: parseFixture(snapshot.fixture, kind),
     candidate: parseCandidate(snapshot.candidate, kind, version),
     categories: parseCategories(snapshot.categories),
@@ -733,6 +787,24 @@ function deriveCounts(rows: readonly unknown[], kind: OfficialCoverageKind): Off
       if (check === "passed") referencePassed++;
       else if (check === "failed") referenceFailed++;
       else referenceNotRun++;
+      continue;
+    }
+    if (kind === JS_PROGRAM_CALIBRATION_KIND) {
+      if (!exactKeys(row, "id origin coverage verdict")) fail(`${id} has unexpected fields`);
+      const origin = object(row.origin, `${id}.origin`);
+      if (origin.kind === "historical") {
+        if (!exactKeys(origin, "kind batch shard receiptSha256")) fail(`${id}.origin has unexpected fields`);
+        hash(origin.receiptSha256, `${id}.origin.receiptSha256`);
+      } else if (origin.kind === "supplement") {
+        if (!exactKeys(origin, "kind commit captureSha256 detailsSha256")) fail(`${id}.origin has unexpected fields`);
+        hash(origin.captureSha256, `${id}.origin.captureSha256`);
+        hash(origin.detailsSha256, `${id}.origin.detailsSha256`);
+      } else fail(`${id}.origin.kind is unknown`);
+      const coverage = object(row.coverage, `${id}.coverage`);
+      if (!exactKeys(coverage, "result restored executed") || coverage.result !== "compared" ||
+          coverage.restored !== true || coverage.executed !== true) fail(`${id} is not a completed comparison`);
+      if (row.verdict !== "pass" && row.verdict !== "fail") fail(`${id} has no verdict`);
+      restored++; executed++; compared++;
       continue;
     }
     if (kind === "transpile-reference") {
@@ -984,6 +1056,17 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
       fail(`${snapshot.id} ProjectRunner evidence does not match the pinned published projection`);
     }
   }
+  if (snapshot.kind === JS_PROGRAM_CALIBRATION_KIND) {
+    const version = snapshot.version as "5.9.3" | "6.0.3";
+    const pin = JS_PROGRAM_CALIBRATION_PINS[version];
+    if (gated !== 0 || planned !== pin.instances || enumerated !== pin.instances) {
+      fail("JS Program calibration has an invalid denominator");
+    }
+    if (snapshot.candidate === null || snapshot.candidate.adapter !== "js-program-replay") fail("JS Program calibration requires its local compiler identity");
+    if (snapshot.selfCalibration?.status !== "verified") fail("JS Program calibration requires verified verdicts");
+    const parsed = verifyJsProgramCalibrationRows(version, allRows);
+    if (jsProgramCalibrationRowsSha256(parsed as never) !== pin.rowsSha256) fail("JS Program calibration evidence does not match the pinned two origins");
+  }
   if (snapshot.kind === TS71_LOCAL_PROGRAM_KIND) {
     const projected = allRows.map((row) => ({ id: String(row.id), coverage: object(row.coverage, "coverage"), verdict: row.verdict }));
     if (ts71LocalProgramProjectionSha256(projected) !== TS71_LOCAL_PROGRAM.projectionSha256) {
@@ -1134,16 +1217,18 @@ const SNAPSHOT_ORDER: Record<OfficialCoverageKind, number> = {
   "js-reference": 0,
   "js-projects-reference": 1,
   "js-projects-calibration": 2,
-  "transpile-reference": 3,
-  "ts7-program": 4,
-  [TS71_LOCAL_PROGRAM_KIND]: 5,
-  "ts7-cli": 6,
-  "ts7-cli-fixture": 7,
+  [JS_PROGRAM_CALIBRATION_KIND]: 3,
+  "transpile-reference": 4,
+  "ts7-program": 5,
+  [TS71_LOCAL_PROGRAM_KIND]: 6,
+  "ts7-cli": 7,
+  "ts7-cli-fixture": 8,
 };
 const KIND_LABEL: Record<OfficialCoverageKind, string> = {
   "js-reference": "官方 JS 参考执行",
   "js-projects-reference": "官方 ProjectRunner 参考检查",
   "js-projects-calibration": "ProjectRunner 诊断自校准",
+  [JS_PROGRAM_CALIBRATION_KIND]: "compiler/conformance 两来源自校准",
   "transpile-reference": "官方 TranspileRunner 输出基线（参考）",
   "ts7-program": "Program 自校准与测试器覆盖",
   [TS71_LOCAL_PROGRAM_KIND]: "本地 Program 诊断自校准",
@@ -1202,6 +1287,17 @@ ${snapshot.release === null ? "" : `<li>缓存参考来源：仓库内 <code>${e
   }
   const stages = stageCounts(snapshot);
   const uncovered = numericCount(snapshot, "uncoveredInstances");
+  if (snapshot.kind === JS_PROGRAM_CALIBRATION_KIND) {
+    const evidence = snapshot.jsProgramCalibrationEvidence!;
+    return `<p><strong>这不是一次同一提交的全量运行。</strong> 历史批次和缺口补测分别绑定来源；本快照只公布两段的可核对并集，不把它们改写成一次全量通过。</p><ul>
+<li>官方 ${escapeHtml(snapshot.version)} compiler/conformance 实例：${numericCount(snapshot, "plannedInstances")}。</li>
+<li>历史批次：比较 ${evidence.historical.compared}，缺口 ${evidence.historical.gaps}。</li>
+<li>缺口补测：比较 ${evidence.supplement.compared}，剩余缺口 ${evidence.supplement.gaps}。</li>
+<li>已还原/执行/比较：${numericCount(snapshot, "restoredInstances")} / ${numericCount(snapshot, "executedInstances")} / ${numericCount(snapshot, "comparedInstances")}；逐案 verdict 见下载证据。</li>
+<li>当前逐案结果：通过 ${snapshot.selfCalibration!.pass}，失败 ${snapshot.selfCalibration!.fail}；失败项在下方单列。</li>
+<li><strong>外部候选比较：无。</strong> 这是官方发布版自校准，不是第三方检查器通过率或排名。</li>
+</ul>`;
+  }
   if (snapshot.kind === "js-projects-calibration") {
     const compiler = snapshot.candidate as Extract<OfficialCandidateIdentity, { adapter: "js-project-runner" }>;
     return `<p><strong>${uncovered > 0 ? "ProjectRunner 诊断覆盖不完整。" : "本类别的官方实例均有核实结果。"}</strong> 此快照只核对 ProjectRunner 的诊断，不包括模块解析、产物或声明断言。</p><ul>
@@ -1230,7 +1326,7 @@ function snapshotEvidenceHtml(snapshot: OfficialCoverageSnapshot): string {
 }
 
 function snapshotCalibrationHtml(snapshot: OfficialCoverageSnapshot): string {
-  if (!isProgramKind(snapshot.kind) && snapshot.kind !== "ts7-cli" && snapshot.kind !== "ts7-cli-fixture" && snapshot.kind !== "js-projects-calibration") return "";
+  if (!isProgramKind(snapshot.kind) && snapshot.kind !== "ts7-cli" && snapshot.kind !== "ts7-cli-fixture" && snapshot.kind !== "js-projects-calibration" && snapshot.kind !== JS_PROGRAM_CALIBRATION_KIND) return "";
   let fixtureNotice = "";
   if (snapshot.kind === "ts7-cli-fixture") {
     const fixture = snapshot.fixture!;
@@ -1238,6 +1334,11 @@ function snapshotCalibrationHtml(snapshot: OfficialCoverageSnapshot): string {
 <p>范围：${escapeHtml(fixture.scope)}</p>
 <p>fixture-libs.json 原始 SHA-256：<code>${escapeHtml(fixture.rawManifestSha256)}</code> · 声明的 manifest SHA-256：<code>${escapeHtml(fixture.manifestSha256)}</code></p>
 <p>synthetic lib SHA-256：<code>${escapeHtml(fixture.syntheticLibSha256)}</code> · 交付 ${fixture.delivered} 个库文件</p>`;
+  }
+  if (snapshot.kind === JS_PROGRAM_CALIBRATION_KIND) {
+    const differences = snapshot.selfCalibration?.differences ?? [];
+    return `<h3>两来源自校准</h3><p>历史批次与补测不是同一提交执行；各自来源和逐案 verdict 都保存在下载证据里。下面列出失败项，未比较或来源不可核实的用例不会变成通过。</p>
+${differences.length ? `<ul>${differences.map(({ id }) => `<li><code>${escapeHtml(id)}</code></li>`).join("")}</ul>` : "<p>本次没有诊断比较失败项。</p>"}`;
   }
   if (snapshot.selfCalibration === null) {
     return `<h3>自校准口径</h3><p>本快照未携带逐案自校准 verdict。不能从覆盖数字推导候选通过或失败。</p>`;
@@ -1267,6 +1368,8 @@ function snapshotHtml(snapshot: OfficialCoverageSnapshot): string {
 <dt>官方提交</dt><dd><a href="${commitUrl}"><code>${escapeHtml(source.commit)}</code></a></dd>
 <dt>标签</dt><dd>${tag}</dd>
 ${snapshot.executableCategories ? `<dt>分项可执行实例</dt><dd>${snapshot.executableCategories.map(({ name, instances }) => `${escapeHtml(name)} ${instances}`).join("、")}</dd>` : ""}
+${snapshot.kind === JS_PROGRAM_CALIBRATION_KIND ? `<dt>历史批次</dt><dd><code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.historical.batch)}</code> · ${snapshot.jsProgramCalibrationEvidence!.historical.shards} 片 · runner <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.historical.runnerSha256.slice(0, 16))}…</code></dd>
+<dt>缺口补测</dt><dd>提交 <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.supplement.commit)}</code> · runner <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.supplement.runnerSha256.slice(0, 16))}…</code></dd>` : ""}
 <dt>${isProgramKind(snapshot.kind) ? "官方枚举类别（含排除配置）" : "官方类别"}</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
 ${source.runnerSha256 === null ? "" : `<dt>官方运行器 SHA-256</dt><dd><code>${escapeHtml(source.runnerSha256)}</code></dd>`}
 ${snapshot.kind === TS71_LOCAL_PROGRAM_KIND ? `<dt>生产来源</dt><dd>macOS arm64 本地重放；不是 CI 工件，不替换 Linux/x64 快照。</dd>
