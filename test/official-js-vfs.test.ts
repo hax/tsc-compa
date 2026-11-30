@@ -46,3 +46,31 @@ test("unobserved, substituted, or missing official link evidence cannot count as
   links[0]!.target = "/.src/main.ts";
   expect(() => verifyOfficialJsProgramInput(changed)).toThrow("observed virtual symlinks disagree");
 });
+
+test("separate virtual drives never alias POSIX paths; drive letters keep the first spelling", () => {
+  const orig = captured();
+  const root = "A:/pkg/main.ts";
+  const sources = [
+    { unitName: root, content: "entry", partition: "root" as const },
+    { unitName: "a:/PKG/Main.ts", content: "written last", partition: "root" as const },
+    { unitName: "/A:/pkg/main.ts", content: "not a drive", partition: "other" as const },
+    { unitName: "B:/pkg/main.ts", content: "other drive", partition: "other" as const },
+  ];
+  const links = [{ path: "/.src/from-drive", target: "B:/pkg" }, { path: "A:/pkg/other", target: "/.src/../A:/pkg/main.ts" }];
+  const input = buildOfficialJsProgramInput({ ...orig, rootFiles: sources.slice(0, 2).map(({ unitName }) => unitName),
+    programRoots: sources.slice(0, 2).map(({ unitName }) => unitName),
+    rootTransform: sources.slice(0, 2).map(({ unitName: path }) => ({ path, kind: "verbatim" as const })),
+    otherFiles: sources.slice(2).map(({ unitName }) => unitName), documents: sources,
+    observedTree: [{ path: root, sha256: sha256("written last") }, ...sources.slice(2).map(({ unitName: path, content }) => ({ path, sha256: sha256(content) }))],
+    runnerSymlinks: links, observedLinks: links,
+  });
+  expect(verifyOfficialJsProgramInput(input).tree).toEqual(input.tree);
+  expect(jsCandidateInputGap(input)).toBeUndefined();
+  const vfs = officialJsVfs(input, jsInputFiles(input, new Map()));
+  expect(vfs.realpath("a:/PKG/Main.ts")).toBe(root);
+  expect(vfs.read(root)).toBe("written last");
+  expect(vfs.read("/.src/from-drive/main.ts")).toBe("other drive");
+  expect(vfs.read("A:/pkg/other")).toBe("not a drive");
+  expect(vfs.children("a:/")).toEqual({ files: [], directories: ["pkg"] });
+  expect(vfs.realpath("/.src/from-drive/main.ts")).toBe("B:/pkg/main.ts");
+});

@@ -321,6 +321,23 @@ export function normalizedAbsolutePath(name: string, cwd: string | undefined): s
   return result.length > rootLength ? removeTrailingSeparator(result) : result;
 }
 
+/** The virtual disk root is not a host directory; preserve it in every path. */
+export function jsProgramDiskRoot(path: string): string {
+  return path.slice(0, pathRootLength(path));
+}
+
+export function jsProgramDirname(path: string): string {
+  const root = jsProgramDiskRoot(path);
+  if (path === root) return root;
+  return path.slice(0, Math.max(root.length, path.lastIndexOf("/")));
+}
+
+export function jsProgramAddressKey(path: string, caseSensitive: boolean): string {
+  const root = jsProgramDiskRoot(path);
+  const rest = path.slice(root.length);
+  return root.toLowerCase() + (caseSensitive ? rest : rest.toLowerCase());
+}
+
 const DIRECTORY_SEPARATOR = "/";
 
 /** `ts.normalizeSlashes`: only replaces backslashes; it never collapses `/`. */
@@ -538,7 +555,7 @@ function verifyObservedLinks(value: unknown, links: readonly OfficialJsProgramLi
   });
   const compare = (items: readonly { path: string; target: string }[]) => items.map(({ path, target }) => {
     const p = normalizedAbsolutePath(path, cwd);
-    return JSON.stringify([caseSensitive ? p : p.toLowerCase(), normalizedAbsolutePath(target, cwd)]);
+    return JSON.stringify([jsProgramAddressKey(p, caseSensitive), normalizedAbsolutePath(target, cwd)]);
   }).sort();
   if (canonicalJson(compare(observed)) !== canonicalJson(compare(links))) {
     return fail("observed virtual symlinks disagree with the compiler harness declarations");
@@ -559,7 +576,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
   const vfsPath = (unitName: string): string => normalizedAbsolutePath(unitName, raw.vfsCwd);
   const vfsKey = (unitName: string): string => {
     const absolute = vfsPath(unitName);
-    return caseSensitive ? absolute : absolute.toLowerCase();
+    return jsProgramAddressKey(absolute, caseSensitive);
   };
   // Keyed by canonical VFS address, but the entry keeps the spelling of the
   // first write, which is the name the harness's case-insensitive directory
@@ -775,7 +792,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   const vfsCwd = text(root.vfsCwd, "vfsCwd");
   const vfsKey = (unitName: string): string => {
     const absolute = normalizedAbsolutePath(unitName, vfsCwd);
-    return caseSensitive ? absolute : absolute.toLowerCase();
+    return jsProgramAddressKey(absolute, caseSensitive);
   };
 
   const rawObserved = root.observedTree;
