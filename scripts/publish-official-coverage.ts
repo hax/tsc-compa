@@ -24,7 +24,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { writeMergedOfficialCoverage, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
+import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
 import { OFFICIAL_TRANSPILE_REFERENCE, lockedTranspileProjectionSha256, transpileProjectionSha256,
@@ -533,11 +533,17 @@ function programSnapshot(inputPath: string, version: Version, generatedAt: strin
     uncoveredInstances: count(coverage.uncovered, "coverage.uncovered"),
     uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage, count(stages[stage], `coverage.byStage.${stage}`)])),
   };
-  return ts7Coverage({
+  const runnerExclusions = summary.runnerExclusions === undefined ? null : array(summary.runnerExclusions, "summary.runnerExclusions");
+  const exclusionCounts = runnerExclusions === null ? null : verifyPinnedProgramScope(runnerExclusions, rows, categories);
+  if (exclusionCounts !== null && (exclusionCounts.sources !== count(inventory.runnerSkippedSources, "summary.runnerSkippedSources") ||
+      exclusionCounts.configurations !== counts.executionGatedInstances)) fail("Program exclusion totals contradict the runner summary");
+  const snapshot = ts7Coverage({
     kind: "ts7-program", version, label: "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
     runnerSha256: null, categories, counts, rows, generatedAt, candidate, selfCalibrationStatus,
     workflow: sourceWorkflow(workflowNameOverride, "official-project-coverage"),
   });
+  return exclusionCounts === null ? snapshot : { ...snapshot, runnerExclusions: exclusionCounts,
+    rows: [...snapshot.rows, ...runnerExclusions!.map((runnerExclusion) => ({ runnerExclusion }))] };
 }
 
 function cliIdentity(meta: Record<string, unknown>, fixture: boolean): CandidateIdentity {
@@ -759,7 +765,8 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     fixture: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
       delivered: number; scope: string } | null;
     rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
-    transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null };
+    transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null;
+    runnerExclusions?: { sources: number; configurations: number } };
   const candidates: Candidate[] = [];
   const gaps = validateGaps(options.gaps);
   const generatedAt = options.generatedAt === undefined ? new Date().toISOString() : timestamp(options.generatedAt, "generatedAt");
