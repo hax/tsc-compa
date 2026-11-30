@@ -1,6 +1,6 @@
 // Local, bounded old-JS Program replay. No TS7 compiler/phase collector is used.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { processFailure } from "../src/adapters/process-failure.ts";
@@ -18,6 +18,7 @@ import { writeReport } from "../src/report.ts";
 import { reconcileProgramReference } from "./official-js-program.ts";
 import { reconcileOfficialJsProgram } from "./reconcile-official-js-program.ts";
 
+const CANDIDATE_STARTED = "tsc-compa: candidate input ready\n";
 const read = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 function optional(path: string): unknown {
   try { return read(path); } catch (error) {
@@ -64,7 +65,7 @@ async function worker() {
   }
   const files = jsInputFiles(input, mounts);
   let result: JsCandidateRun;
-  try { result = executeJsCandidate(ts, input, new Map(files)); }
+  try { result = executeJsCandidate(ts, input, new Map(files), () => writeSync(2, CANDIDATE_STARTED)); }
   catch (error) {
     console.error(error);
     process.exitCode = 2; // execution failure, distinct from worker setup
@@ -138,9 +139,11 @@ function main() {
       input: JSON.stringify({ input, checkout: resolve(checkout), version: candidate.version, sha256: candidate.sha256 }),
       encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024,
     });
-    const failure = processFailure(run, 1);
+    const candidateStarted = run.stderr?.startsWith(CANDIDATE_STARTED) === true;
+    const failure = candidateStarted ? processFailure(run, 1) : undefined;
     if (run.status !== 0 || run.error !== undefined) {
-      const coverage: CaseCoverage = failure === undefined ? uncovered("invocation", "candidate process did not return usable evidence", true)
+      const coverage: CaseCoverage = failure === undefined
+        ? uncovered("invocation", candidateStarted ? "candidate worker did not return usable evidence" : "worker stopped before verifying input and invoking the candidate", candidateStarted, candidateStarted)
         : { result: failure.kind === "deadline" ? "timeout" : "crash", restored: true, executed: true };
       skipped(id, coverage, { reference: input.reference, referencePhases: phases,
         failure: { process: failure, signal: run.signal, exit: run.status, error: run.error?.message, stderr: run.stderr } });
@@ -148,7 +151,7 @@ function main() {
     }
     let row: JsCandidateRun & { expected?: Parameters<typeof compareCase>[1]; reason?: string };
     try { row = JSON.parse(run.stdout); } catch (error) {
-      skipped(id, uncovered("diagnostics", `candidate worker returned no usable evidence: ${String(error)}`, true, true),
+      skipped(id, uncovered(candidateStarted ? "diagnostics" : "invocation", `candidate worker returned no usable evidence: ${String(error)}`, candidateStarted, candidateStarted),
         { reference: input.reference, referencePhases: phases, stderr: run.stderr, stdout: run.stdout.slice(0, 4096) });
       continue;
     }

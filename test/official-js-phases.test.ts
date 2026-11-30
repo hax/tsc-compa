@@ -279,6 +279,16 @@ test("config parse errors with a relative AST keep their official fileName and p
   expect(result.actual.some(({ code }) => code === 5023)).toBe(false);
 });
 
+test("candidate invocation starts only after the virtual input is ready", () => {
+  const { input, files } = fixture();
+  let observed = 0;
+  const start = () => observed++;
+  expect(executeJsCandidate(compiler, input, new Map(), start)).toMatchObject({ status: "uncovered", stage: "input" });
+  expect(observed).toBe(0);
+  expect(executeJsCandidate(compiler, input, files, start)).toMatchObject({ status: "executed" });
+  expect(observed).toBe(1);
+});
+
 test("missing, partial and inconsistent phase evidence never erase an official reference", () => {
   const { input, raw } = fixture();
   expect(officialJsPhaseEvidence(undefined, input)).toMatchObject({ status: "uncovered" });
