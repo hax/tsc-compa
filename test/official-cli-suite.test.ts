@@ -78,10 +78,10 @@ test("relative project invocations and default argv produce the captured tree", 
   expect(await plan([defaultRecord], [defaultCapture])[0]!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args: [] } } });
 });
 
-test("absolute project paths and missing explicit files are not guessed", async () => {
+test("absolute project paths, escaping file paths and build are not substituted", async () => {
   for (const [id, badArgs] of [
     ["TestProject/tsc/absolute", ["-p", `${cwd}/tsconfig.json`]],
-    ["TestProject/tsc/missing", ["--noEmit", "missing.ts"]],
+    ["TestProject/tsc/escape", ["--noEmit", "../missing.ts"]],
     ["TestProject/tsc/build", ["--build"]],
   ] as const) {
     const record = { ...oneShot, id, baselineId: `tsc/${id.split("/").at(-1)}`, args: badArgs };
@@ -89,6 +89,20 @@ test("absolute project paths and missing explicit files are not guessed", async 
     expect(await entry!.restore()).toMatchObject({ status: "uncovered" });
     expect(await entry!.reference()).toMatchObject({ status: "uncovered" });
   }
+});
+
+test("a missing explicit root is delivered as original argv, not filled in or skipped", async () => {
+  const rawArgs = ["--noEmit", "missing.ts"];
+  const record = { ...oneShot, args: rawArgs };
+  const missing = { ...capture, args: rawArgs, files: [], diagnostics: undefined, status: 2,
+    output: "error TS6053: File 'missing.ts' not found.\n" };
+  const expectedInput = { cwd: ".", invocation: { kind: "cli" as const, args: rawArgs }, files: [] };
+  const [withReceipt] = plan([record], [missing]);
+  expect(await withReceipt!.restore()).toEqual({ status: "ok", input: expectedInput });
+  expect(await withReceipt!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ code: 6053 }] } });
+  const [withoutReceipt] = plan([record], [missing], []);
+  expect(await withoutReceipt!.restore()).toEqual({ status: "ok", input: expectedInput });
+  expect(await withoutReceipt!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("没有记录 Program") });
 });
 
 test("strict plaintext references require positioned and unpositioned diagnostics to be complete", async () => {
