@@ -1049,6 +1049,14 @@ function normalizeCoverage(value: unknown): CoverageSummary | undefined {
   const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   if (!keys.every((key) => validCount(data[key])) || (data.official !== null && data.official !== data.records) ||
       !uncoveredStages.every((stage) => validCount(obj(data.byStage)[stage]))) return undefined;
+  if (data.officialShard !== undefined) {
+    const shard = obj(data.officialShard);
+    const id = typeof shard.id === "string" ? /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard.id) : null;
+    const total = shard.totalInstances;
+    if (data.official !== null || id === null || !validCount(total) || typeof total !== "number" ||
+        !Number.isSafeInteger(Number(id[2])) || Number(id[1]) > Number(id[2]) || Number(id[2]) > total ||
+        data.records !== Math.floor((total - Number(id[1])) / Number(id[2])) + 1) return undefined;
+  }
   return data as unknown as CoverageSummary;
 }
 
