@@ -12,9 +12,9 @@
 | 只补了配置未设置的选项，没有替换不同值 | 67 |
 | 既不补选项、也不替换不同值（可能重复指定同一值） | 22 |
 
-其余 7 条实际覆盖 `target` 的实例，也没有断言「哪个输入优先」：3 条检查符号链接下的声明生成与类型可移植性，3 条检查缺失 `tslib` 或辅助函数的诊断，1 条检查 JavaScript 包的自引用。
+8 条替换值的用例都检查替换之后的编译结果，而不是设置优先级本身。7 条替换 `target`：3 条检查符号链接下的声明生成或类型可移植性（包括 TS2883），3 条检查 `tslib` 或辅助函数缺失（TS2343／TS2354），1 条检查 JavaScript 包的自引用。另 1 条替换 `moduleResolution`，断言源码的类型错误 TS2339。
 
-三组都有运行器统一加的 `newLine`、`noErrorTruncation`、`skipDefaultLibCheck`，不是编译器默认值。也不只是选项问题：9 条的入口顺序不同；另 1 条（`moduleResolutionWithSymlinks_notInNodeModules`）连入口集合都不同。
+下列运行器统一设置不计入上表的用例级指令差异。三组都有运行器统一加的 `newLine`、`noErrorTruncation`、`skipDefaultLibCheck`，不是编译器默认值。也不只是选项问题：9 条的入口顺序不同；另 1 条（`moduleResolutionWithSymlinks_notInNodeModules`）连入口集合都不同。
 
 实际检查内容以官方断言为准：41 条有预期诊断，另 50 条虽无诊断、却有类型和符号基线。剩余 6 条中，5 条有生成文件基线，1 条用于确保包导入解析不崩溃；不能从没有诊断推断没有运行检查器。
 
