@@ -197,6 +197,14 @@ function documentSymlinksOf(inputFiles, otherFiles, cwd) {
   return links;
 }
 
+/** Use the runner's own virtual listing, not just the @link declarations. */
+function observedLinksOf(vfs) {
+  return vfs.getFileListing().split("\n").flatMap((line) => {
+    const match = /^[ *](\/[^\r\n]*?) -> (\/[^\r\n]*)$/.exec(line);
+    return match === null ? [] : [{ path: match[1], target: match[2] }];
+  });
+}
+
 /** Host-backed mounts the harness adds; they are not part of the case tree. */
 const HOST_MOUNTS = [["/.ts", "built/local"], ["/.lib", "tests/lib"], ["/.projects", "tests/projects"]];
 let hostMountEvidence = null;
@@ -296,6 +304,7 @@ if (loadError === null) {
           : [],
         documents: documentsOf(inputFiles, otherFiles),
         observedTree: observedTreeOf(inputFiles, otherFiles, vfs, vfs.cwd()),
+        ...(phaseRunner === undefined ? {} : { observedLinks: observedLinksOf(vfs) }),
         documentSymlinks: documentSymlinksOf(inputFiles, otherFiles, vfs.cwd()),
         hostMounts: hostMountsOf(runnerRoot),
         effectiveOptions: plainOptions(result.options),

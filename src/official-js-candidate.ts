@@ -7,14 +7,15 @@ import { diagnosticOf, phaseObserver } from "./official-js-phase-observer.mjs";
 import { normalizedAbsolutePath, type OfficialJsProgramInput } from "./official-js-program.ts";
 import { validateJsPhaseTrace, type JsPhaseDiagnostic, type JsPhasesObserved } from "./official-js-phases.ts";
 import { sha256 } from "./provenance.ts";
+import { officialJsVfs } from "./official-js-vfs.ts";
 import type { Diagnostic, RelatedDiagnostic } from "./types.ts";
 
 export type JsCompiler = typeof ts & {
   compareDiagnostics(a: ts.Diagnostic, b: ts.Diagnostic): number;
   getEmitDeclarations(options: ts.CompilerOptions): boolean;
   getNewLineCharacter(options: ts.CompilerOptions): string;
-  matchFiles(path: string, extensions: readonly string[], excludes: readonly string[] | undefined,
-    includes: readonly string[], caseSensitive: boolean, cwd: string, depth: number | undefined,
+  matchFiles(path: string, extensions: readonly string[] | undefined, excludes: readonly string[] | undefined,
+    includes: readonly string[] | undefined, caseSensitive: boolean, cwd: string, depth: number | undefined,
     entries: (path: string) => { files: readonly string[]; directories: readonly string[] }, realpath: (path: string) => string): string[];
   convertToOptionsWithAbsolutePaths(options: ts.CompilerOptions, normalize: (path: string) => string): ts.CompilerOptions;
 };
@@ -24,8 +25,9 @@ export const jsCandidates = { "5.9.3": "typescript-5-9", "6.0.3": "typescript-6-
 // These settings are either already represented in the captured input or do
 // not affect this diagnostic operation. Unrecognized settings go to the
 // candidate parser, never to a permissive conversion/ignore list.
-const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferences", "notypesandsymbols", "fullemitpaths", "reportdiagnostics", "capturesuggestions", "currentdirectory", "usecasesensitivefilenames"]);
-const specialSettings = new Set(["libfiles", "includebuiltfile", "typescriptversion", "project", "link", "symlink"]);
+const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferences", "notypesandsymbols", "fullemitpaths", "reportdiagnostics", "capturesuggestions", "currentdirectory", "usecasesensitivefilenames", "link", "symlink"]);
+const portableVirtualPath = (path: string) => !path.includes("\\") && !path.includes("\0") && !/^[A-Za-z]:|^\/\//.test(path);
+const specialSettings = new Set(["libfiles", "includebuiltfile", "typescriptversion", "project"]);
 
 export function jsCandidateArgv(input: OfficialJsProgramInput) {
   return [...(input.options.configFile === null ? ["--noResolve", "false"] : []),
@@ -47,13 +49,27 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
     }
   }
   if (input.programRoots.length === 0) return "empty-roots: the runner may discover a project";
-  if (!input.caseSensitive) return "case-folded-vfs: not supported in this replay";
-  if (input.links.length !== 0) return "symlink-vfs: not supported in this replay";
   const unsupported = Object.keys(input.options.harness).filter((key) => specialSettings.has(key.toLowerCase()));
   if (unsupported.length !== 0) return `unsupported-invocation: ${unsupported.join(", ")}`;
   const mounts = ["/.ts", "/.lib", "/.projects"];
   const ordinary = (path: string) => path.startsWith("/") && !path.startsWith("//") && !path.includes("\\") && !path.includes("\0") && posix.normalize(path) === path;
-  const mounted = (path: string) => mounts.some((root) => path === root || path.startsWith(`${root}/`));
+  const mounted = (path: string) => {
+    const lookup = input.caseSensitive ? path : path.toLowerCase();
+    return mounts.some((root) => lookup === root || lookup.startsWith(`${root}/`));
+  };
+  if (Object.keys(input.options.harness).some((name) => ["link", "symlink"].includes(name.toLowerCase())) && input.links.length === 0) {
+    return "unrestored-path: runner link directive has no captured virtual link";
+  }
+  if (input.links.length > 0 && input.observedLinks === undefined) return "unrestored-path: missing observation of the official virtual symlinks";
+  if (!input.caseSensitive && [input.vfsCwd, ...input.tree.map(({ unitName }) => unitName),
+    ...input.links.flatMap(({ path, target }) => [path, target])].some((path) => /[^\x20-\x7e]/.test(path))) {
+    return "unrestored-path: non-ASCII paths require the official VFS case folding";
+  }
+  if (input.links.some(({ path, target }) => !ordinary(normalizedAbsolutePath(path, input.vfsCwd)) ||
+    !ordinary(normalizedAbsolutePath(target, input.vfsCwd)) || !portableVirtualPath(path) || !portableVirtualPath(target) ||
+    normalizedAbsolutePath(path, input.vfsCwd) === "/" || mounted(normalizedAbsolutePath(path, input.vfsCwd)))) {
+    return "unrestored-path: unsupported virtual link or link overriding a host mount";
+  }
   if (!ordinary(input.vfsCwd) || mounted(input.vfsCwd) || input.tree.some(({ unitName }) => !ordinary(unitName) || mounted(unitName)) ||
       input.programRoots.some((path) => path.includes("\\") || /^[A-Za-z]:|^\/\//.test(path) || mounted(normalizedAbsolutePath(path, input.vfsCwd)))) {
     return "unrestored-path: unsupported virtual path or explicit host-mount entry";
@@ -117,8 +133,8 @@ function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: st
 }
 
 export function jsPhaseDiagnostics(trace: JsPhasesObserved, cwd: string, files: Map<string, string>,
-  config?: { path: string; text: string }): Diagnostic[] {
-  const read = (path: string) => config?.path === path ? config.text : files.get(path)?.replace(/^\uFEFF/, "");
+  config?: { path: string; text: string }, readVirtual?: (path: string) => string | undefined): Diagnostic[] {
+  const read = (path: string) => config?.path === path ? config.text : readVirtual === undefined ? files.get(path)?.replace(/^\uFEFF/, "") : readVirtual(path);
   return trace.diagnostics.filter(({ code }) => code !== -1).map((d) => ({ ...normalizedDiagnostic(d, cwd, read),
     related: d.related.map((item): RelatedDiagnostic => normalizedDiagnostic(item, cwd, read)), raw: d }));
 }
@@ -229,29 +245,17 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   const cwd = input.vfsCwd;
   const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
   const defaultLibLocation = "/.ts";
-  const read = (path: string) => files.get(absolute(path))?.replace(/^\uFEFF/, "");
-  const directories = new Map<string, Set<string>>();
-  function noteDirectory(path: string) {
-    if (directories.has(path)) return;
-    directories.set(path, new Set());
-    if (path !== "/") {
-      const parent = posix.dirname(path);
-      noteDirectory(parent);
-      directories.get(parent)!.add(posix.basename(path));
-    }
-  }
-  for (const mount of input.hostMounts) noteDirectory(mount.path);
-  noteDirectory("/.src");
-  noteDirectory(cwd);
-  for (const path of files.keys()) noteDirectory(posix.dirname(path));
+  let vfs;
+  try { vfs = officialJsVfs(input, files); }
+  catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   const outputs = new Map<string, string>();
   const sources = new Map<string, ts.SourceFile>();
   const host: ts.CompilerHost = {
     getSourceFile(file, language) {
-      const path = absolute(file);
+      const path = vfs.key(absolute(file));
       const found = sources.get(path);
       if (found) return found;
-      const text = read(path);
+      const text = vfs.read(path);
       if (text === undefined) return undefined;
       const result = ts.createSourceFile(file, text, { ...(typeof language === "number" ? { languageVersion: language } : language),
         jsDocParsingMode: ts.JSDocParsingMode.ParseForTypeErrors }, false);
@@ -261,21 +265,21 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     getDefaultLibLocation: () => defaultLibLocation,
     getDefaultLibFileName: (o) => posix.join(defaultLibLocation, ts.getDefaultLibFileName(o)),
     writeFile(file, text, bom) {
-      const path = absolute(file);
       const bytes = bom ? `\uFEFF${text}` : text;
-      noteDirectory(posix.dirname(path));
-      files.set(path, bytes);
+      vfs.write(file, bytes);
       outputs.set(file, bytes);
     },
     getCurrentDirectory: () => cwd,
-    getCanonicalFileName: (file) => file,
-    useCaseSensitiveFileNames: () => true,
+    getCanonicalFileName: vfs.key,
+    useCaseSensitiveFileNames: () => input.caseSensitive,
     getNewLine: () => ts.getNewLineCharacter(options),
-    fileExists: (file) => files.has(absolute(file)),
-    directoryExists: (path) => directories.has(absolute(path)),
-    getDirectories: (path) => [...(directories.get(absolute(path)) ?? [])].sort(),
-    realpath: (path) => files.has(absolute(path)) || directories.has(absolute(path)) ? absolute(path) : path,
-    readFile: read,
+    fileExists: vfs.isFile,
+    directoryExists: vfs.isDirectory,
+    getDirectories: (path) => vfs.children(path).directories,
+    readDirectory: (path, extensions, exclude, include, depth) =>
+      ts.matchFiles(path, extensions, exclude, include, input.caseSensitive, cwd, depth, vfs.children, vfs.realpath),
+    realpath: vfs.realpath,
+    readFile: vfs.read,
     trace: () => {},
   };
   const observe = phaseObserver(ts);
@@ -324,7 +328,8 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   try {
     const phases = validateJsPhaseTrace(observe.finish(pre, post, selected));
     return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles,
-      config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined),
+      config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined,
+      officialJsVfs(input, originalFiles).read),
       options, argv, ...(config === undefined ? {} : { config }) };
   } catch (error) { return { status: "executed", reason: `candidate diagnostic evidence incomplete: ${String(error)}` }; }
 }
@@ -334,6 +339,7 @@ export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesOb
   if (reference.captureSuggestions !== candidate.captureSuggestions || !isDeepStrictEqual(reference.events, candidate.events)) {
     return "different Program/emit/diagnostic sequence";
   }
+  const vfs = officialJsVfs(input, files);
   // The legacy note is retained as evidence, but not scored as a TS diagnostic.
   if (reference.selection !== "post" || candidate.selection !== "post") return "legacy TS-1 count mismatch is not a compiler diagnostic";
   for (const key of ["pre", "post"] as const) {
@@ -353,7 +359,7 @@ export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesOb
     }
     const addresses = (pass: typeof actual) => pass.sources.map(({ file, sha256: hash }) => {
       const path = normalizedAbsolutePath(file, input.vfsCwd);
-      const bytes = files.get(path)?.replace(/^\uFEFF/, "");
+      const bytes = vfs.read(path);
       if (bytes === undefined || sha256(bytes) !== hash) throw new Error(`${key}: unverified source bytes for ${file}`);
       return `${path}:${hash}`;
     }).sort();

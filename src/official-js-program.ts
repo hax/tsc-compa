@@ -204,6 +204,8 @@ export interface OfficialJsProgramInput {
   tree: readonly OfficialJsProgramTreeEntry[];
   /** Symlinks applied to the VFS, sorted by path. */
   links: readonly OfficialJsProgramLink[];
+  /** Actual final virtual links, as listed by the pinned runner. */
+  observedLinks?: readonly { path: string; target: string }[];
   /** Host mounts the harness added, sorted by path. */
   hostMounts: readonly OfficialJsHostMount[];
   options: OfficialJsProgramOptions;
@@ -234,6 +236,7 @@ export interface RawOfficialJsProgramInput {
   otherFiles: readonly string[];
   documents: readonly { unitName: string; content: string; fileOptions?: Record<string, string>; partition?: "root" | "other" }[];
   runnerSymlinks: readonly { path: string; target: string }[];
+  observedLinks?: readonly { path: string; target: string }[];
   documentSymlinks: readonly { path: string; target: string }[];
   /**
    * Host-backed mounts the harness added (`/.ts` library, `/.lib` fixtures).
@@ -526,6 +529,23 @@ function verifyConfigInput(value: unknown, config: OfficialJsConfigDocument | un
   return { configName: config.unitName, sourceSha256: hash(observation.sourceSha256, "config parser source digest"), units, fileNames };
 }
 
+function verifyObservedLinks(value: unknown, links: readonly OfficialJsProgramLink[], cwd: string, caseSensitive: boolean) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return fail("observedLinks must be an array");
+  const observed = value.map((item) => {
+    const link = object(item, "observed link");
+    return { path: text(link.path, "observed link path"), target: text(link.target, "observed link target") };
+  });
+  const compare = (items: readonly { path: string; target: string }[]) => items.map(({ path, target }) => {
+    const p = normalizedAbsolutePath(path, cwd);
+    return JSON.stringify([caseSensitive ? p : p.toLowerCase(), normalizedAbsolutePath(target, cwd)]);
+  }).sort();
+  if (canonicalJson(compare(observed)) !== canonicalJson(compare(links))) {
+    return fail("observed virtual symlinks disagree with the compiler harness declarations");
+  }
+  return observed;
+}
+
 /** Build a validated record from a runner capture. Nothing is inferred. */
 export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): OfficialJsProgramInput {
   const corpus = raw.corpus === "5.9.3" || raw.corpus === "6.0.3" ? raw.corpus : fail(`unknown corpus ${raw.corpus}`);
@@ -589,6 +609,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     seenLinks.add(link.path);
   }
   links.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const observedLinks = verifyObservedLinks(raw.observedLinks, links, raw.vfsCwd, caseSensitive);
   if (raw.reference.passed && raw.reference.failure !== null) fail("reference says passed but carries a failure");
   if (!raw.reference.passed) fail(`official baseline comparison did not pass: ${raw.reference.failure ?? "no detail"}`);
   if (raw.reference.path === null && raw.officialDiagnostics.length > 0) {
@@ -654,6 +675,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     documents,
     tree,
     links,
+    ...(observedLinks === undefined ? {} : { observedLinks }),
     hostMounts: normalizedMounts,
     options: {
       harness: stringMap(raw.harnessSettings, "harnessSettings"),
@@ -895,6 +917,8 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     if (links[index - 1]!.path >= links[index]!.path) fail("links are not sorted by path");
   }
 
+  const observedLinks = verifyObservedLinks(root.observedLinks, links, vfsCwd, caseSensitive);
+
   const options = object(root.options, "options");
   const harness = stringMap(options.harness, "options.harness");
   const rawOptions = options.raw === null ? null : object(options.raw, "options.raw");
@@ -997,6 +1021,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     documents,
     tree,
     links,
+    ...(observedLinks === undefined ? {} : { observedLinks }),
     hostMounts,
     options: { harness, raw: rawOptions, configFile, ...(configDocument === undefined ? {} : { configDocument }), ...(configInput === undefined ? {} : { configInput }), effective, effectiveSha256: options.effectiveSha256 as string },
     reference: {

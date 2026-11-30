@@ -10,6 +10,7 @@ import { executeJsCandidate, jsCandidateInputGap, jsCandidates, jsInputFiles, js
   type JsCandidateRun, type JsCompiler } from "../src/official-js-candidate.ts";
 import { verifyOfficialJsInventory, type OfficialJsVersion } from "../src/official-js-inventory.ts";
 import { verifyOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
+import { officialJsVfs } from "../src/official-js-vfs.ts";
 import { officialJsPhaseEvidence } from "../src/official-js-phases.ts";
 import { sha256 } from "../src/provenance.ts";
 import { writeReport } from "../src/report.ts";
@@ -74,7 +75,8 @@ async function worker() {
   let reason = jsReplayGap(input, reference, result.phases, files);
   let expected;
   if (!reason) try { expected = jsPhaseDiagnostics(reference, input.vfsCwd, files,
-    input.options.configFile && input.options.configDocument ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined); }
+    input.options.configFile && input.options.configDocument ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined,
+    officialJsVfs(input, files).read); }
   catch (error) { reason = `official diagnostic position unverified: ${String(error)}`; }
   console.log(JSON.stringify({ ...result, expected, reason }));
 }

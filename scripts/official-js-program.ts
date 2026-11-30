@@ -51,6 +51,7 @@ export interface ProgramCompileCall {
   documentSymlinks: { path: string; target: string }[];
   documents: { unitName: string; content: string; fileOptions?: Record<string, string> }[];
   observedTree?: { path: string; sha256: string }[];
+  observedLinks?: { path: string; target: string }[];
   rawConfigFile?: { fileName: string; sha256: string; length: number } | null;
   effectiveConfigFile?: { fileName: string; sha256: string; length: number } | null;
   caseSensitive?: boolean;
@@ -202,6 +203,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
       partition: roots.has(document.unitName) ? "root" as const : "other" as const,
     })),
     observedTree: record.observedTree,
+    ...(record.observedLinks === undefined ? {} : { observedLinks: record.observedLinks }),
     runnerSymlinks: record.runnerSymlinks,
     documentSymlinks: record.documentSymlinks.map((link) => ({ path: link.path, target: link.target })),
     hostMounts: record.hostMounts ?? [],

@@ -6,6 +6,7 @@
 - `--phases` 需要 `--grep`，最多选 50 个实例，用 Node 在内存中为已构建的 `run.js` 加观察点。不改变诊断或基线比较，基线的本地输出重定向到临时目录。若构建产物的关键函数体无法识别，仅保留普通输入和参考证据，并为诊断阶段标记缺口。
 - 候选解析测试设置，不接收参考编译器解析出来的选项。先在同版本检查设置的传递方式没有改写官方选项，再让候选自己解析。解析错误保留原始诊断，不继续建立 Program。两个 Program 和 emit 共享同一个隔离文件系统及同一个宿主；文件树及官方宿主挂载按哈希验证，不从候选的 npm 包换入默认库文件。
 - 有 `tsconfig.json`／`jsconfig.json` 时，额外记录官方配置解析时的原始单元顺序和文件哈希。候选从同一虚拟文件集解析原始配置与继承关系、选出入口，再由适配器按旧版官方运行器规则施加测试设置。解析得到的配置语法树保留给两次 Program；配置仅在解析阶段可见，不伪装成 Program 文件树中的写入。没有原始解析输入的历史捕捉不用于配置重放。
+- 编译阶段的虚拟文件系统按官方大小写规则查找文件，支持虚拟符号链接，不借用真实系统的路径规则。含链接的用例须核对官方虚拟目录中实际出现的链接及其目标；只知道 `@link` 声明不足以判定还原成功。
 - 逐案核对官方运行清单、基线和两侧的阶段及已读取文件。阶段和输入符合后，交给通用诊断比较器。两侧诊断不必相同才进入比较；emit 输出哈希仅供检查，不计入诊断分数。没有可比较的完整输出流，因此不把这些校准结果标为严格一致。
 
 ## 复现小样本
@@ -17,9 +18,9 @@ V=6.0.3
 ROOT=/private/tmp/ts-js-runner-source
 INVENTORY=/private/tmp/js-replay-work/inventory-$V.json
 # 5.9.3 改用 V=5.9.3 和 ROOT=/private/tmp/ts-js-runner-5.9.3-git
-PATTERN='Correct errors for .*/(circularGetAccessor|ambientRequireFunction|pathsValidation1|configFileExtendsAsList|pathMappingInheritedBaseUrl|pathMappingWithoutBaseUrl2|tsconfigExtendsPackageJsonExportsWildcard|overshifts|declarationEmitPrivatePromiseLikeInterface)\.ts$'
+PATTERN='Correct errors for .*/(circularGetAccessor|ambientRequireFunction|pathsValidation1|configFileExtendsAsList|pathMappingInheritedBaseUrl|pathMappingWithoutBaseUrl2|tsconfigExtendsPackageJsonExportsWildcard|overshifts|declarationEmitPrivatePromiseLikeInterface|caseInsensitiveFileSystemWithCapsImportTypeDeclarations|sourceMapWithNonCaseSensitiveFileNames|sourceMapWithNonCaseSensitiveFileNamesAndOutDir|symbolLinkDeclarationEmitModuleNamesImportRef)\.ts$'
 if [ "$V" = 6.0.3 ]; then
-  PATTERN='Correct errors for .*/(circularGetAccessor|ambientRequireFunction|pathsValidation1|configFileExtendsAsList|pathMappingInheritedBaseUrl|pathMappingWithoutBaseUrl2|tsconfigExtendsPackageJsonExportsWildcard|overshifts|declarationEmitPrivatePromiseLikeInterface|constructorWithIncompleteTypeAnnotation)\.ts$'
+  PATTERN='Correct errors for .*/(circularGetAccessor|ambientRequireFunction|pathsValidation1|configFileExtendsAsList|pathMappingInheritedBaseUrl|pathMappingWithoutBaseUrl2|tsconfigExtendsPackageJsonExportsWildcard|overshifts|declarationEmitPrivatePromiseLikeInterface|constructorWithIncompleteTypeAnnotation|caseInsensitiveFileSystemWithCapsImportTypeDeclarations|sourceMapWithNonCaseSensitiveFileNames|sourceMapWithNonCaseSensitiveFileNamesAndOutDir|symbolLinkDeclarationEmitModuleNamesImportRef)\.ts$'
 fi
 bun scripts/official-js-program.ts capture "$V" "$ROOT" "out/phases/$V.json" --phases "--grep=$PATTERN"
 bun scripts/official-js-candidate-replay.ts --checkout "$ROOT" --inventory "$INVENTORY" \
@@ -28,6 +29,6 @@ bun scripts/official-js-candidate-replay.ts --checkout "$ROOT" --inventory "$INV
 
 `phases.json` 保存选中实例的两侧阶段记录和不比较的原因；`scope.json` 逐案列出官方清单和参考状态，含没有捕捉和筛选未选中的实例。`report.md` 区分比较覆盖和诊断命中率。
 
-固定的 5.9.3 和 6.0.3 发行包均在本地完成 11 条兼容比较，诊断全部匹配。该样本包括配置文件内的 TS5063、数组形式的 `extends`、跨目录继承和从包 `exports` 继承配置。无配置的共同样本：`circularGetAccessor` 的两组配置各取到一条 `TS2502`；`ambientRequireFunction` 两组各确认零诊断；`overshifts` 取到建议诊断；`declarationEmitPrivatePromiseLikeInterface` 没有 pre Program，post 上取到三条 `TS7056`。固定 6.0.3 还捕捉 `constructorWithIncompleteTypeAnnotation` 的 `93 → 94` 选择分支及原始 `TS-1` 附注，不按普通诊断评分。
+固定的 5.9.3 和 6.0.3 发行包均在本地完成 15 条兼容比较，诊断全部匹配。该样本包括配置文件内的 TS5063、数组形式的 `extends`、跨目录继承和从包 `exports` 继承配置。另外各重放了 4 条不区分大小写的用例，其中有 1 条同时包含 2 个跨目录符号链接。无配置的诊断阶段样本：`circularGetAccessor` 的两组配置各取到一条 `TS2502`；`ambientRequireFunction` 两组各确认零诊断；`overshifts` 取到建议诊断；`declarationEmitPrivatePromiseLikeInterface` 没有 pre Program，post 上取到三条 `TS7056`。固定 6.0.3 还捕捉 `constructorWithIncompleteTypeAnnotation` 的 `93 → 94` 选择分支及原始 `TS-1` 附注，不按普通诊断评分。
 
-当前无法核实有重复或大小写冲突的配置输入、存在多个候选配置入口、编译文件系统大小写折叠和符号链接、显式宿主库入口、无法保真传递的设置、不同的已加载文件集合，以及 `TS-1` 分支。参考结果仍保留。该入口不是全量覆盖或 TS7／第三方兼容性结论。
+当前无法核实有重复或大小写冲突的配置输入、存在多个候选配置入口、非 ASCII 路径的大小写折叠、独立盘符、没有实测记录的符号链接、显式宿主库入口、无法保真传递的设置、不同的已加载文件集合，以及 `TS-1` 分支。参考结果仍保留。该入口不是全量覆盖或 TS7／第三方兼容性结论。
