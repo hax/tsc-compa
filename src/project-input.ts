@@ -242,8 +242,9 @@ export function lexicalSymlinkTarget(file: Extract<ProjectFile, { kind: "symlink
  * 归一成真实目标；target 中含 `..` 且路径祖先本身是链接时，词法归一可能改变
  * `..` 深度。目标是否存在、是否越界由落盘或 API 使用方按真实语义检查。
  */
-export function validateProjectInput(input: ProjectInput, options: { stagedOfficialProgram?: boolean } = {}): ProjectInputValidation {
-  const drives = input.invocation.kind === "files" && (input.program !== undefined || options.stagedOfficialProgram === true);
+export function validateProjectInput(input: ProjectInput, options: { stagedOfficialProgram?: boolean; stagedOfficialConfig?: boolean } = {}): ProjectInputValidation {
+  const drives = (input.invocation.kind === "files" && (input.program !== undefined || options.stagedOfficialProgram === true)) ||
+    (input.invocation.kind === "project" && options.stagedOfficialConfig === true);
   const projectPath = (value: string, what: string) => drives && isVirtualDrivePath(value) && !value.endsWith("/")
     ? { path: value } : normalizeRelativePath(value, what, false);
   const issues: ProjectInputIssue[] = [];

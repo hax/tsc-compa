@@ -519,7 +519,8 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // 官方 makeUnitsFromTest 只取第一个 tsconfig/jsconfig 作为嵌入配置；若还有
   // 同名配置单元，当前不能把它同时当普通文件与项目入口，显式不还原。
   const embeddedUnits = units.filter((unit) => isEmbeddedConfig(unit.path));
-  if (embeddedUnits.length > 1) unsupported.push("用例含多个嵌入 tsconfig/jsconfig，当前不支持");
+  const preserveEmbedded = source.restoreEmbeddedInput === true && source.runnerProvidesProgramOptions === true && source.preserveVirtualRoot === true;
+  if (embeddedUnits.length > 1 && !preserveEmbedded) unsupported.push("用例含多个嵌入 tsconfig/jsconfig，当前不支持");
   const embedded = embeddedUnits[0] ?? null;
   const allUnits = embedded === null ? units : units.filter((unit) => unit !== embedded);
   if (allUnits.length === 0) unsupported.push("用例没有源码单元");
@@ -544,6 +545,9 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // 这是运行器条件，不是编译器默认值；注入方式见 runner.harness。
   for (const name of ["libfiles", "includebuiltfile", "usecasesensitivefilenames", "runexternalcode", "capturesuggestions", "reportdiagnostics"]) {
     if (source.runnerProvidesProgramOptions === true && (name === "capturesuggestions" || name === "usecasesensitivefilenames")) continue;
+    // Keep the declared input for content-mapper cases without activating or
+    // invoking external code. The caller will report an invocation gap.
+    if (preserveEmbedded && embedded !== null && name === "runexternalcode") continue;
     if (optionMap.has(name)) unsupported.push(`官方运行器条件 @${name} 尚未还原`);
   }
   const rawCurrent = optionMap.get("currentdirectory")?.value;
@@ -590,7 +594,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     }
     return output + text.slice(from);
   };
-  const allowDrive = embedded === null && source.preserveVirtualRoot === true && source.runnerProvidesProgramOptions === true;
+  const allowDrive = (embedded === null || preserveEmbedded) && source.preserveVirtualRoot === true && source.runnerProvidesProgramOptions === true;
   const normalizedUnits: { original: string; path: string; text: string; symlinks: string[] }[] = [];
   for (const unit of allUnits) {
     const rebased = rebaseOfficialPath(unit.path, `@filename ${unit.path}`, allowDrive);
@@ -599,7 +603,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     const path = rebased.absolute ? rebased.path : rootedPath(rebased.path);
     normalizedUnits.push({ original: unit.path, path, text: unit.text, symlinks: unit.symlinks });
   }
-  const embeddedRebased = embedded === null ? null : rebaseOfficialPath(embedded.path, `@filename ${embedded.path}`);
+  const embeddedRebased = embedded === null ? null : rebaseOfficialPath(embedded.path, `@filename ${embedded.path}`, allowDrive);
   if (embeddedRebased !== null && embeddedRebased.unsupported !== undefined) unsupported.push(embeddedRebased.unsupported);
   const pathCounts = new Map<string, number>();
   for (const unit of normalizedUnits) pathCounts.set(unit.path, (pathCounts.get(unit.path) ?? 0) + 1);
@@ -627,7 +631,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     projectFiles.push(file);
   };
   const embeddedProjectPath = embeddedRebased === null ? null
-    : embedded.path.startsWith("/") ? embeddedRebased.path : rootedPath(embeddedRebased.path);
+    : embeddedRebased.absolute ? embeddedRebased.path : rootedPath(embeddedRebased.path);
   if (embeddedProjectPath !== null) {
     addProjectFile({ path: embeddedProjectPath, text: embedded.text, kind: "file" }, "嵌入配置");
     for (const [path] of pathCounts) {
@@ -756,7 +760,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // 嵌入配置以官方根为准：绝对虚拟路径已按项目根重基；相对路径按 runner
   // cwd 落位。原始文本逐字保留，不解析 extends/include，也不补默认值。
   const embeddedConfig: OfficialEmbeddedConfig | null = embeddedRebased === null ? null : {
-    path: embedded.path.startsWith("/") ? embeddedRebased.path : rootedPath(embeddedRebased.path),
+    path: embeddedRebased.absolute ? embeddedRebased.path : rootedPath(embeddedRebased.path),
     text: embedded.text,
   };
 
@@ -799,7 +803,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
   // 嵌入配置只能原样交给检查器；除 harness 记账项外的任何官方 overlay 都会
   // 改变有效编译选项。ProjectInput 没有官方进程内覆盖通道，不能用 CLI 参数
   // 冒充，也不能悄悄丢弃。这里明确记为未还原，不生成看似成功的输入。
-  if (embeddedConfig !== null) {
+  if (embeddedConfig !== null && !preserveEmbedded) {
     const semanticOverlays = overlayOptions.filter((option) => {
       const name = option.name;
       return !["typescriptversion", "baselinefile", "includebuiltfile", "libfiles", "notypesandsymbols",
@@ -835,7 +839,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     }
   }
   const project: ProjectInput = { files: projectFiles, cwd, invocation };
-  const validation = validateProjectInput(project, { stagedOfficialProgram: allowDrive });
+  const validation = validateProjectInput(project, { stagedOfficialProgram: allowDrive, stagedOfficialConfig: preserveEmbedded });
   if (!validation.ok) {
     return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null, reason: "项目输入校验失败",
       details: validation.issues.map((issue) => `${issue.code}: ${issue.message}`) };
