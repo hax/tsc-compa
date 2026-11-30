@@ -118,6 +118,131 @@ test("the published JS checker parses the original config and its dependencies, 
   expect(executeJsCandidate(compiler, oldCapture, files)).toMatchObject({ status: "uncovered", stage: "input" });
 });
 
+test("relative config AST keeps parseJsonText's spelling but parses against the absolute configFileName", () => {
+  const configText = `{\n  "include": ["src/**/*.ts"],\n  "compilerOptions": { "baseUrl": ".", "paths": { "*": "*" } }\n}`;
+  const source = "function f(arg) { return arg; }";
+  const configDocument = { unitName: "tsconfig.json", text: configText };
+  const configIdentity = { fileName: "/.src/tsconfig.json", sha256: sha256(configText), length: configText.length };
+  const { raw } = fixture();
+  const capture: RawOfficialJsProgramInput = {
+    ...raw, id: "compiler/relative-config.ts#default", source: "compiler/relative-config.ts", configNormalized: true,
+    rootFiles: ["src/a.ts"], programRoots: ["/.src/src/a.ts"], rootTransform: [{ path: "/.src/src/a.ts", kind: "config-absolute" }],
+    documents: [{ unitName: "src/a.ts", content: source }],
+    observedTree: [{ path: "/.src/src/a.ts", sha256: sha256(source) }],
+    rawCompilerOptions: { baseUrl: "/.src", paths: { "*": "*" } },
+    rawConfigFile: configIdentity, effectiveConfigFile: configIdentity, configDocument,
+    configInput: { configName: configDocument.unitName, sourceSha256: sha256(configText), fileNames: ["/.src/src/a.ts"], units: [
+      { name: configDocument.unitName, sha256: sha256(configText) },
+      { name: "src/a.ts", sha256: sha256(source) },
+    ] },
+    effectiveOptions: { configFilePath: "/.src/tsconfig.json", pathsBasePath: "/.src", paths: { "*": "*" }, baseUrl: "/.src",
+      newLine: 0, skipDefaultLibCheck: true, noErrorTruncation: true, noLib: true },
+  };
+  const input = verifyOfficialJsProgramInput(buildOfficialJsProgramInput(capture));
+  const files = new Map(input.tree.map(({ unitName, content }) => [unitName, content]));
+  expect(jsReferenceProjectionGap(compiler, input)).toBeUndefined();
+  const result = executeJsCandidate(compiler, input, files);
+  if (result.status !== "executed" || !("phases" in result)) throw new Error(JSON.stringify(result));
+  expect(result.config).toMatchObject({
+    path: "/.src/tsconfig.json",
+    astFileName: "tsconfig.json",
+    programFileName: "/.src/tsconfig.json",
+    fileNames: ["/.src/src/a.ts"],
+  });
+  expect(result.config?.parserDiagnostics).toEqual([]);
+  // The Program still keeps the parsed options and reports source errors.
+  expect(result.phases.post.roots).toEqual(["/.src/src/a.ts"]);
+  expect(result.actual.find(({ code }) => code === 7006)).toMatchObject({ file: "src/a.ts", line: 0, col: 11 });
+  // Config options diagnostics are attached to the AST's relative spelling,
+  // not the absolute parser path.
+  expect(result.actual.find(({ code }) => code === 5101)).toMatchObject({ file: "tsconfig.json", line: 2, col: 23 });
+  expect(result.actual.find(({ code }) => code === 5063)).toMatchObject({ file: "tsconfig.json", line: 2, col: 55 });
+  // Phase evidence observes the Program's post-parser config source, which
+  // the pinned CompilerTest binds to its absolute configFilePath.
+  expect(result.phases.pre?.configSource).toMatchObject({ file: "/.src/tsconfig.json" });
+  expect(result.phases.post.configSource).toMatchObject({ file: "/.src/tsconfig.json" });
+  // A captured parser identity that is not the absolute configFileName must
+  // not pass the reference binding.
+  const wrongConfigIdentity = structuredClone(input);
+  wrongConfigIdentity.options.configFile!.fileName = "/.src/other.json";
+  expect(jsReferenceProjectionGap(compiler, wrongConfigIdentity)).toContain("config source");
+  // A candidate parser that rebases the AST filename must stop at the input
+  // boundary instead of silently replaying a different config identity.
+  const rebasedAst = { ...compiler, parseJsonText: (_name: string, text: string) =>
+    compiler.parseJsonText("/.src/tsconfig.json", text) } as JsCompiler;
+  expect(executeJsCandidate(rebasedAst, input, files)).toMatchObject({ status: "uncovered", stage: "input",
+    reason: expect.stringContaining("official AST source fileName") });
+});
+
+test("relative extends keeps the pinned runner's raw-name lookup failure", () => {
+  const configText = `{\n  "extends": "./base.json",\n  "include": ["src/**/*.ts"]\n}`;
+  const baseText = '{"compilerOptions":{"noImplicitAny":true}}';
+  const source = "function f(arg) { return arg; }";
+  const configIdentity = { fileName: "/.src/tsconfig.json", sha256: sha256(configText), length: configText.length };
+  const { raw } = fixture();
+  const capture: RawOfficialJsProgramInput = {
+    ...raw, id: "compiler/relative-extends.ts#default", source: "compiler/relative-extends.ts", configNormalized: true,
+    rootFiles: ["src/a.ts"], programRoots: ["/.src/src/a.ts"], rootTransform: [{ path: "/.src/src/a.ts", kind: "config-absolute" }],
+    otherFiles: ["base.json"], documents: [
+      { unitName: "src/a.ts", content: source, partition: "root" },
+      { unitName: "base.json", content: baseText, partition: "other" },
+    ],
+    observedTree: [{ path: "/.src/src/a.ts", sha256: sha256(source) }, { path: "/.src/base.json", sha256: sha256(baseText) }],
+    rawCompilerOptions: {}, rawConfigFile: configIdentity, effectiveConfigFile: configIdentity,
+    configDocument: { unitName: "tsconfig.json", text: configText },
+    configInput: { configName: "tsconfig.json", sourceSha256: sha256(configText), fileNames: ["/.src/src/a.ts"], units: [
+      { name: "tsconfig.json", sha256: sha256(configText) },
+      { name: "src/a.ts", sha256: sha256(source) },
+      { name: "base.json", sha256: sha256(baseText) },
+    ] },
+    effectiveOptions: { configFilePath: "/.src/tsconfig.json", newLine: 0, skipDefaultLibCheck: true, noErrorTruncation: true, noLib: true },
+  };
+  const input = verifyOfficialJsProgramInput(buildOfficialJsProgramInput(capture));
+  const files = new Map(input.tree.map(({ unitName, content }) => [unitName, content]));
+  expect(jsReferenceProjectionGap(compiler, input)).toBeUndefined();
+  const result = executeJsCandidate(compiler, input, files);
+  if (result.status !== "executed" || !("phases" in result)) throw new Error(JSON.stringify(result));
+  // The official parser host checks fileExists/readFile against the raw test
+  // unit names, while `extends` asks for the absolute path. The resulting
+  // TS5083 is real pinned behavior and must not be normalized away.
+  expect(result.config).toMatchObject({ astFileName: "tsconfig.json", programFileName: "/.src/tsconfig.json",
+    parserDiagnostics: [{ code: 5083, message: "Cannot read file '/.src/base.json'." }] });
+  // The extended file was not applied, so the implicit-any error is still present.
+  expect(result.actual.find(({ code }) => code === 7006)).toMatchObject({ file: "src/a.ts", line: 0, col: 11 });
+  expect(result.phases.post.configSource).toMatchObject({ file: "/.src/tsconfig.json" });
+});
+
+test("config parse errors with a relative AST keep their official fileName and positions", () => {
+  const configText = `{\n  "compilerOptions": {\n    "zzz": true\n  }\n}`;
+  const source = "const n: string = 1;";
+  const configIdentity = { fileName: "/.src/tsconfig.json", sha256: sha256(configText), length: configText.length };
+  const { raw } = fixture();
+  const capture: RawOfficialJsProgramInput = {
+    ...raw, id: "compiler/relative-config-error.ts#default", source: "compiler/relative-config-error.ts", configNormalized: true,
+    rootFiles: ["a.ts"], programRoots: ["/.src/a.ts"], rootTransform: [{ path: "/.src/a.ts", kind: "config-absolute" }],
+    documents: [{ unitName: "a.ts", content: source }],
+    observedTree: [{ path: "/.src/a.ts", sha256: sha256(source) }],
+    rawCompilerOptions: {}, rawConfigFile: configIdentity, effectiveConfigFile: configIdentity,
+    configDocument: { unitName: "tsconfig.json", text: configText },
+    configInput: { configName: "tsconfig.json", sourceSha256: sha256(configText), fileNames: ["/.src/a.ts"], units: [
+      { name: "tsconfig.json", sha256: sha256(configText) }, { name: "a.ts", sha256: sha256(source) },
+    ] },
+    effectiveOptions: { configFilePath: "/.src/tsconfig.json", newLine: 0, skipDefaultLibCheck: true, noErrorTruncation: true, noLib: true },
+  };
+  const input = verifyOfficialJsProgramInput(buildOfficialJsProgramInput(capture));
+  const files = new Map(input.tree.map(({ unitName, content }) => [unitName, content]));
+  expect(jsReferenceProjectionGap(compiler, input)).toBeUndefined();
+  const result = executeJsCandidate(compiler, input, files);
+  if (result.status !== "executed" || !("phases" in result)) throw new Error(JSON.stringify(result));
+  expect(result.config).toMatchObject({ astFileName: "tsconfig.json", programFileName: "/.src/tsconfig.json",
+    parserDiagnostics: [{ code: 5023, file: "tsconfig.json", start: 29 }] });
+  // The pinned CompilerTest forwards parsed options, not configResult.errors,
+  // into compileFiles, so the Program's config-diagnostics group stays empty.
+  expect(result.phases.post.groups.find(({ name }) => name === "config")?.diagnostics).toEqual([]);
+  expect(result.actual.find(({ code }) => code === 2322)).toMatchObject({ file: "a.ts", line: 0, col: 6 });
+  expect(result.actual.some(({ code }) => code === 5023)).toBe(false);
+});
+
 test("missing, partial and inconsistent phase evidence never erase an official reference", () => {
   const { input, raw } = fixture();
   expect(officialJsPhaseEvidence(undefined, input)).toMatchObject({ status: "uncovered" });

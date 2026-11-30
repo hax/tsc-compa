@@ -144,7 +144,17 @@ export function jsInputFiles(input: OfficialJsProgramInput, mounted: Map<string,
 }
 
 type ConfigOptions = ts.CompilerOptions & { configFile?: ts.TsConfigSourceFile; configFilePath?: string };
-type ConfigEvidence = { path: string; sha256: string; fileNames: string[]; parserDiagnostics: JsPhaseDiagnostic[] };
+type ConfigEvidence = {
+  /** The absolute `configFileName` argument passed to the config parser. */
+  path: string;
+  /** The exact test-unit name passed to `parseJsonText` (may be relative). */
+  astFileName: string;
+  /** The AST name after the pinned CompilerTest applies `configFilePath`. */
+  programFileName: string;
+  parserDiagnostics: JsPhaseDiagnostic[];
+  sha256: string;
+  fileNames: string[];
+};
 
 /** Replay the two input stages of the pinned JS test runner. Only the
  * candidate compiler interprets the JSON and computes the files it includes. */
@@ -167,6 +177,11 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
       if (text === undefined || sha256(text) !== digest) throw new Error(`missing config-parse unit ${name}`);
       return { name, text };
     });
+    // The pinned runner's config parse host compares the *raw* unit names in
+    // fileExists/readFile, even though parseJsonSourceFileConfigFileContent
+    // receives an absolute configFileName. Keep that asymmetry: normalizing
+    // these lookup keys would let relative-name `extends` resolve when the
+    // official runner reports TS5083.
     const unitByName = new Map(units.map(({ name, text }) => [name.toLowerCase(), text]));
     const paths = units.map(({ name }) => parserPath(name));
     const parseHost: ts.ParseConfigHost = {
@@ -187,23 +202,38 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
           return { files, directories: [...directories] };
         }, (path) => path),
     };
+    // The pinned runner preserves the test unit's spelling for the JSON AST:
+    // parseJsonText(data.name, data.content). It separately passes the
+    // normalized absolute path as parseJsonSourceFileConfigFileContent's
+    // `configFileName`. These are intentionally different identities; do not
+    // rebase the AST name just because the parser path is absolute.
     const json = ts.parseJsonText(document.unitName, document.text);
+    if (json.fileName !== document.unitName) throw new Error("candidate changed the official AST source fileName");
     const configResult = ts.parseJsonSourceFileConfigFileContent(json as ts.TsConfigSourceFile, parseHost,
       posix.dirname(configPath), undefined, configPath);
     const configOptions: ConfigOptions = configResult.options;
     const attached = configOptions.configFile;
     if (attached !== json || configOptions.configFilePath !== configPath) throw new Error("candidate did not attach the original config to its options");
+    if (attached.fileName !== document.unitName) throw new Error("candidate changed the config parser's AST source fileName");
+    // Snapshot parser diagnostics before CompilerTest's later AST-name
+    // mutation, so their fileName records the spelling the parser saw.
+    const parserDiagnostics = configResult.errors.map((d) => diagnosticOf(ts, d));
     // Legacy CompilerTest selects test units from configResult.fileNames. That
     // runner forwards the parsed options (including the AST), not parse errors
     // or configResult.projectReferences, into compileFiles.
     const selected = new Set(configResult.fileNames);
     roots = units.filter(({ name }) => name !== document.unitName && selected.has(parserPath(name)))
       .map(({ name }) => absolute(name)).filter((name) => !name.endsWith(".json"));
+    // The pinned CompilerTest assigns `tsConfigOptions.configFile.fileName =
+    // tsConfigOptions.configFilePath` after parsing and before Program. The
+    // parser leaves the AST spelling alone when `parseJsonText` received a
+    // relative unit name, so this mutation is observable and must stay.
     attached.fileName = configPath;
+    if (attached.fileName !== configPath) throw new Error("candidate did not bind the Program config fileName");
     options = { ...configOptions, newLine: configOptions.newLine || ts.NewLineKind.CarriageReturnLineFeed,
       skipDefaultLibCheck: configOptions.skipDefaultLibCheck ?? true, noErrorTruncation: true };
-    config = { path: configPath, sha256: sha256(attached.text), fileNames: [...configResult.fileNames],
-      parserDiagnostics: configResult.errors.map((d) => diagnosticOf(ts, d)) };
+    config = { path: configPath, astFileName: document.unitName, programFileName: attached.fileName,
+      sha256: sha256(attached.text), fileNames: [...configResult.fileNames], parserDiagnostics };
     Object.defineProperty(options, "configFile", { value: attached, enumerable: false });
   }
   Object.assign(options, ts.convertToOptionsWithAbsolutePaths({ ...options, ...parsed.options }, absolute));
@@ -220,7 +250,11 @@ export function jsReferenceProjectionGap(ts: JsCompiler, input: OfficialJsProgra
     const seen = Object.fromEntries(Object.entries(input.options.effective).filter(([key]) => !harnessMetadata.has(key.toLowerCase())));
     if (!isDeepStrictEqual(seen, options)) return "parser projection changed the reference runner's in-process options";
     if (!isDeepStrictEqual(roots, input.programRoots)) return "native config parsing did not reproduce the reference runner's root selection";
-    if (config && (config.path !== input.options.configFile?.fileName || config.sha256 !== input.options.configFile?.sha256 || !isDeepStrictEqual(config.fileNames, input.options.configInput?.fileNames))) {
+    if (config && (config.path !== input.options.configFile?.fileName ||
+        config.astFileName !== input.options.configDocument?.unitName ||
+        config.programFileName !== input.options.configFile?.fileName ||
+        config.sha256 !== input.options.configFile?.sha256 ||
+        !isDeepStrictEqual(config.fileNames, input.options.configInput?.fileNames))) {
       return "native config parsing did not preserve the reference runner's config source";
     }
   } catch (error) { return `unverified reference input: ${String(error)}`; }
