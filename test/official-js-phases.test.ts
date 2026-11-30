@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import ts6 from "typescript-6-0";
+import type { CreateProgramOptions } from "typescript-6-0";
 import { compareCase } from "../src/compare.ts";
 import { executeJsCandidate, jsPhaseDiagnostics, jsReferenceProjectionGap, jsReplayGap, type JsCompiler } from "../src/official-js-candidate.ts";
 import { buildOfficialJsProgramInput, verifyOfficialJsProgramInput, type RawOfficialJsProgramInput } from "../src/official-js-program.ts";
@@ -77,6 +78,20 @@ test("JS harness settings preserve config-only options and the runner's boolean 
   expect(result).toMatchObject({ status: "executed", options: { composite: true, strict: false, useDefineForClassFields: true },
     settings: expect.arrayContaining([["composite", "true"], ["strict", "esnext"]]) });
   expect(result).not.toHaveProperty("argv");
+});
+
+test("typeScriptVersion is passed to both Programs, not as a config option or a binary switch", () => {
+  const { input, files } = fixture({ typeScriptVersion: "6.0" });
+  const versions: (string | undefined)[] = [];
+  const observed = { ...compiler, createProgram(request: CreateProgramOptions & { typeScriptVersion?: string }) {
+    versions.push(request.typeScriptVersion);
+    return compiler.createProgram(request);
+  } } as JsCompiler;
+  expect(jsReferenceProjectionGap(compiler, input)).toBeUndefined();
+  const candidate = executeJsCandidate(observed, input, files);
+  expect(candidate).toMatchObject({ status: "executed", typeScriptVersion: "6.0" });
+  expect(versions).toEqual(["6.0", "6.0"]);
+  if (candidate.status === "executed" && "options" in candidate) expect(candidate.options).not.toHaveProperty("typeScriptVersion");
 });
 
 test("the published JS checker parses the original config and its dependencies, and chooses the roots", () => {

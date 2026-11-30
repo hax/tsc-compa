@@ -33,7 +33,7 @@ const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferenc
 const portableVirtualPath = (path: string) => !path.includes("\0") && !/^[\\/]{2}|^[A-Za-z]:(?![\\/])/.test(path);
 const isCanonicalVirtualPath = (path: string) => /^(?:[A-Za-z]:)?\/(?!\/)/.test(path) && !path.includes("\\") && !path.includes("\0") &&
   normalizedAbsolutePath(path, undefined) === path;
-const specialSettings = new Set(["libfiles", "includebuiltfile", "typescriptversion", "project"]);
+const specialSettings = new Set(["libfiles", "includebuiltfile", "project"]);
 
 // harnessIO.ts sets in-process options from @ directives. This is not the
 // command-line parser: for example `composite: true` is valid here, and the
@@ -44,7 +44,7 @@ function parseHarnessSettings(ts: JsCompiler, input: OfficialJsProgramInput) {
   const harnessOptions: JsHarnessOption[] = ["allowNonTsExtensions", "suppressOutputPathCheck", "noErrorTruncation"]
     .map((name) => ({ name, type: "boolean" }));
   const declarations = new Map([...harnessOptions, ...ts.optionDeclarations].map((option) => [option.name.toLowerCase(), option]));
-  const settings = Object.entries(input.options.harness).filter(([key]) => !harnessMetadata.has(key.toLowerCase()));
+  const settings = Object.entries(input.options.harness).filter(([key]) => key !== "typeScriptVersion" && !harnessMetadata.has(key.toLowerCase()));
   const options: ts.CompilerOptions = input.options.configFile === null ? { noResolve: false } : {};
   const errors: ts.Diagnostic[] = [];
   for (const [key, raw] of settings) {
@@ -197,7 +197,7 @@ export function lazyJsMounts(files: readonly JsMountFile[]): JsVirtualMountFiles
 export type JsCandidateRun =
   | { status: "uncovered"; stage: "input" | "invocation"; reason: string; parseErrors?: JsPhaseDiagnostic[] }
   | { status: "executed"; reason: string }
-  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; settings: readonly (readonly [string, string])[]; config?: ConfigEvidence };
+  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; settings: readonly (readonly [string, string])[]; typeScriptVersion?: string; config?: ConfigEvidence };
 
 function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: string) => string | undefined) {
   const path = d.file === null ? null : normalizedAbsolutePath(d.file, cwd);
@@ -392,15 +392,19 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     observe.end(program, list);
     return list;
   }
+  // The runner passes this test-only version into Program, to exercise
+  // deprecation checks. It neither selects another binary nor edits tsconfig.
+  const typeScriptVersion = input.options.harness.typeScriptVersion || undefined;
+  const mode: { typeScriptVersion?: string } = typeScriptVersion === undefined ? {} : { typeScriptVersion };
   let pre: readonly ts.Diagnostic[] | undefined;
   // This condition uses the *explicit* declaration property, not the getter
   // (composite may request declaration diagnostics without omitting pre).
   if (!(roots.length >= 100 || !!options.skipLibCheck && !!options.declaration)) {
-    const program = ts.createProgram({ rootNames: roots, options: { ...options, ...(options.configFile === undefined ? {} : { configFile: options.configFile }), traceResolution: false }, host });
+    const program = ts.createProgram({ rootNames: roots, ...mode, options: { ...options, ...(options.configFile === undefined ? {} : { configFile: options.configFile }), traceResolution: false }, host });
     observe.program("pre", program, host);
     pre = collect(program);
   }
-  const program = ts.createProgram({ rootNames: roots, options, host });
+  const program = ts.createProgram({ rootNames: roots, ...mode, options, host });
   observe.program("post", program, host);
   const emit = program.emit();
   observe.emit(program, emit, [...outputs].map(([file, text]) => ({ file, text })));
@@ -421,7 +425,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles,
       config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined,
       officialJsVfs(input, originalFiles, mounts).read),
-      options, settings, ...(config === undefined ? {} : { config }) };
+      options, settings, ...mode, ...(config === undefined ? {} : { config }) };
   } catch (error) { return { status: "executed", reason: `candidate diagnostic evidence incomplete: ${String(error)}` }; }
 }
 

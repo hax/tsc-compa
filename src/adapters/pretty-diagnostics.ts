@@ -25,6 +25,7 @@ const PRIMARY = /^(.+?):(\d+):(\d+) - (error|warning|suggestion|message) TS(\d+)
 const UNPOSITIONED = /^(error|warning|suggestion|message) TS(\d+): ?(.*)$/;
 const RELATED = /^ {2}(.+?):(\d+):(\d+) - (.*)$/;
 const RELATED_RAW = /^ {2}\x1b\[96m(.+?)\x1b\[0m:\x1b\[93m(\d+)\x1b\[0m:\x1b\[93m(\d+)\x1b\[0m - (.*)$/;
+const JS_RELATED_RAW = /^ {2}\x1b\[96m(.+?)\x1b\[0m:\x1b\[93m(\d+)\x1b\[0m:\x1b\[93m(\d+)\x1b\[0m$/;
 const ELIDED_GUTTER = /^( *)\x1b\[7m *\.\.\.\x1b\[0m $/;
 const GUTTER = /^( *)\x1b\[7m( *)(\d+)\x1b\[0m .*$/;
 const SQUIGGLE = /^( *)\x1b\[7m( +)\x1b\[0m \x1b\[(?:9[0-7])m *~*\x1b\[0m$/;
@@ -79,6 +80,7 @@ interface Current {
   /** Structural phase; unrelated indented output must not pass as a continuation. */
   phase: "message" | "snippet" | "related-message" | "related-snippet";
   snippet?: { first: number; last?: number; elided?: boolean };
+  legacyRelatedPending?: boolean;
 }
 
 type ErrorSummary = { count: number; files: number; first?: { file: string; line: number } };
@@ -100,7 +102,7 @@ function errorSummary(raw: string): ErrorSummary | undefined {
  * or candidate stdout+stderr; SGR codes are used only for structural
  * recognition and are not returned in any field.
  */
-export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
+export function parsePrettyDiagnostics(text: string, options: { legacyJsRelated?: boolean } = {}): PrettyParseOutcome {
   if (text.length === 0) return fail("empty output is not a pretty diagnostic stream");
   if (text.includes("\r")) return fail("output contains carriage returns; exact line semantics are not established");
   if (ESCAPE.test(stripSgr(text))) return fail("output contains a non-SGR escape sequence");
@@ -117,7 +119,7 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
   let sawTableHeader = false;
   const tableRows = new Map<string, { count: number; line: number }>();
 
-  const incompleteSnippet = (): boolean => current?.snippet !== undefined && current.snippet.last === undefined;
+  const incompleteSnippet = (): boolean => current?.legacyRelatedPending === true || (current?.snippet !== undefined && current.snippet.last === undefined);
   const flush = (): void => {
     if (current === null) return;
     current.diagnostic.fullText = current.lines.join("\n");
@@ -205,15 +207,17 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
       // A related location is recognized only through its cyan SGR styling.
       // Otherwise message-chain lines may look identical after an
       // unpositioned diagnostic.
-      const relation = RELATED_RAW.test(rawLines[index]!) ? RELATED.exec(line) : null;
+      const jsRelation = options.legacyJsRelated === true ? JS_RELATED_RAW.exec(rawLines[index]!) : null;
+      const relation = jsRelation ?? (RELATED_RAW.test(rawLines[index]!) ? RELATED.exec(line) : null);
       if (relation !== null) {
         if (incompleteSnippet()) return fail(`missing source snippet before related line ${index + 1}`);
-        const message = relation[4]!;
+        const message = relation[4] ?? "";
         current.diagnostic.related = [
           ...(current.diagnostic.related ?? []),
           { file: relation[1]!, line: Number(relation[2]) - 1, col: Number(relation[3]) - 1, message },
         ];
-        current.lines.push(`  ${relation[1]}:${relation[2]}:${relation[3]} - ${message}`);
+        current.lines.push(`  ${relation[1]}:${relation[2]}:${relation[3]}${jsRelation === null ? ` - ${message}` : ""}`);
+        current.legacyRelatedPending = jsRelation !== null;
         relatedCount++;
         current.phase = "related-message";
         current.snippet = { first: Number(relation[2]) };
@@ -248,6 +252,12 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
           return fail(`elided source line outside a snippet at line ${index + 1}`);
         }
         current.snippet.elided = true;
+        continue;
+      }
+      if (current.legacyRelatedPending && current.phase === "related-snippet" && /^ {4}\S/.test(line) && !/\bTS\d+:/.test(line)) {
+        current.diagnostic.related!.at(-1)!.message = line.slice(4);
+        current.legacyRelatedPending = false;
+        current.lines.push(line);
         continue;
       }
       if (/^\s+/.test(line)) {
