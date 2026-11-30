@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { API } from "typescript-7-1/async";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
 import { Ts7ApiAdapter } from "../src/adapters/ts7-api.ts";
 import { extractPinnedSourceFileBytes, pinnedSourceFileContentHash, pinnedTs7RawByteTransport } from "../src/program-byte-receipt.ts";
 import { verifyProgramDelivery } from "../src/program-receipt.ts";
+import { projectInputEvidence, runProjectCase } from "../src/project-runner.ts";
+import referenceLock from "../config/official-ts71-reference.json";
+import { executableEntries, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { verifyProgramPhaseEvidence } from "../src/program-phase-evidence.ts";
 import { programRawByteFiles, validateProjectInput, type ProjectInput } from "../src/project-input.ts";
 import { sha256 } from "../src/provenance.ts";
@@ -22,6 +26,7 @@ const BYTES = Buffer.from("2f802f750a", "hex");
 const BYTES_SHA256 = "35ec9883467930c4c3d91bd6cc8d20cc5c7e8a24a6e42f04678b3ba204615a32";
 const REPLACEMENT_SHA256 = "1be6db08f8df6218463685bf9b23baf9f94df7bd05a740c6d631adb4ca037e33";
 const SOURCE_SHA256 = "1bb19e50ff76a078d82daafe03ca22f9affd62f9a69ed75c42b996d8e138907b";
+const nativeTest = test.skipIf(!["darwin-arm64", "linux-x64"].includes(`${process.platform}-${process.arch}`));
 const OPTIONS = { newLine: 1, noErrorTruncation: true, skipDefaultLibCheck: true, target: 99 } as const;
 
 function input(options: { raw?: boolean; tamperRawSha?: boolean } = {}): ProjectInput {
@@ -53,7 +58,7 @@ test("the pinned official invalid-UTF-8 bytes are a canonical byte input, not re
   });
 });
 
-test("real pinned TS7: separate Program snapshots both retain the official bytes and normal phase receipts", async () => {
+nativeTest("real pinned TS7: separate Program snapshots both retain the official bytes and normal phase receipts", async () => {
   const identity = pinnedTs7RawByteTransport();
   expect(identity).toBeDefined();
   const adapter = new Ts7ApiAdapter({ programRoot: "/" });
@@ -79,7 +84,7 @@ test("real pinned TS7: separate Program snapshots both retain the official bytes
   } finally { await adapter.close(); }
 }, 30_000);
 
-test("real pinned TS7: tampered returned raw-byte hash and UTF-8 substitution never pass", async () => {
+nativeTest("real pinned TS7: tampered returned raw-byte hash and UTF-8 substitution never pass", async () => {
   const adapter = new Ts7ApiAdapter({ programRoot: "/" });
   try {
     const control = await adapter.checkProject(OFFICIAL_ID, input());
@@ -100,6 +105,9 @@ test("real pinned TS7: tampered returned raw-byte hash and UTF-8 substitution ne
       },
       (p: NonNullable<typeof control.programEvidence>) => {
         (p.delivery!.post.rawByteReceipts as Record<string, { sha256: string; size: number; contentHash?: string }>)[VIRTUAL] = { ...p.delivery!.post.rawByteReceipts![VIRTUAL]!, sha256: REPLACEMENT_SHA256 };
+      },
+      (p: NonNullable<typeof control.programEvidence>) => {
+        p.delivery!.pre.rawByteTransport!.nativeSha256 = "0".repeat(64);
       },
       (p: NonNullable<typeof control.programEvidence>) => {
         p.delivery!.pre.rawByteTransport!.mounts = { "/.src/other.ts": { host: true } };
@@ -153,9 +161,9 @@ test("official receipt binds raw bytes to fixtureFiles and rejects a mismatched 
     cwd: "/.src", baseDirectory: "/.src", rootFiles: [VIRTUAL], compilerOptions: OPTIONS,
     caseSensitive: true, captureSuggestions: false,
     fixtureFiles: { [VIRTUAL]: BYTES_SHA256 }, fixtureLinks: {},
-    fixtureBytes: { [VIRTUAL]: BYTES.toString("base64") },
   } as const;
-  const fixture = { fixtureFiles: receipt.fixtureFiles, fixtureLinks: receipt.fixtureLinks, fixtureBytes: receipt.fixtureBytes };
+  const fixture = { fixtureFiles: receipt.fixtureFiles, fixtureLinks: receipt.fixtureLinks,
+    fixtureBytes: { [VIRTUAL]: BYTES.toString("base64") } };
   expect(applyOfficialRunnerReceipt(base, receipt, fixture)).toMatchObject({
     status: "ok", input: { program: { rawByteFiles: [{
       path: RELATIVE, contentBase64: BYTES.toString("base64"), size: BYTES.length, sha256: BYTES_SHA256,
@@ -167,11 +175,11 @@ test("official receipt binds raw bytes to fixtureFiles and rejects a mismatched 
     status: "uncovered", reason: expect.stringContaining("raw-byte 单元摘要"),
   });
   expect(applyOfficialRunnerReceipt(base, receipt, { ...fixture, fixtureBytes: { [VIRTUAL]: Buffer.from("2fefbfbd2f750a", "hex").toString("base64") } })).toMatchObject({
-    status: "uncovered", reason: expect.stringContaining("原始字节"),
+    status: "uncovered", reason: expect.stringContaining("raw-byte 单元摘要"),
   });
 });
 
-test("pin-specific byte extraction rejects header mismatches and returns exact bytes", async () => {
+nativeTest("pin-specific byte extraction rejects header mismatches and returns exact bytes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tsc-raw-byte-extract-"));
   const host = join(dir, "source");
   writeFileSync(host, BYTES);
@@ -193,14 +201,20 @@ test("pin-specific byte extraction rejects header mismatches and returns exact b
       // The SDK's native _decoder is WTF-8; the invalid 0x80 is not a
       // surrogate, so it still decodes to U+FFFD. Never accept this text.
       expect((source as { text: string }).text).toBe("/\uFFFD/u\n");
-      const changed = Object.create(Object.getPrototypeOf(source), Object.getOwnPropertyDescriptors(source));
-      Object.defineProperty(changed, "view", { value: new DataView(new ArrayBuffer(64)) });
-      expect(extractPinnedSourceFileBytes(changed)).toBeUndefined();
+      const original = (source as unknown as { view: DataView }).view;
+      for (const [offset, value] of [[0, 0], [24, 0], [28, original.byteLength], [32, 0], [36, 0], [40, 0]] as const) {
+        const view = new DataView(original.buffer.slice(original.byteOffset, original.byteOffset + original.byteLength));
+        view.setUint32(offset, value, true);
+        const changed = Object.create(Object.getPrototypeOf(source), Object.getOwnPropertyDescriptors(source));
+        Object.defineProperties(changed, { view: { value: view }, _sourceFile: { value: changed },
+          nodes: { value: [undefined, changed] } });
+        expect(extractPinnedSourceFileBytes(changed)).toBeUndefined();
+      }
     } finally { await snapshot.dispose(); }
   } finally { await api.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
-test("temp scratch is owned by the adapter and removed after both snapshots", async () => {
+nativeTest("temp scratch is owned by the adapter and removed after both snapshots", async () => {
   const adapter = new Ts7ApiAdapter({ programRoot: "/" });
   try {
     const outcome = await adapter.checkProject(OFFICIAL_ID, input());
@@ -214,7 +228,7 @@ test("temp scratch is owned by the adapter and removed after both snapshots", as
   } finally { await adapter.close(); }
 }, 30_000);
 
-test("failed snapshot removes the adapter-owned raw scratch before returning", async () => {
+nativeTest("failed snapshot removes the adapter-owned raw scratch before returning", async () => {
   const { executeOfficialProgramInput } = await import("../src/adapters/project-async.ts");
   const calls: { mount?: string } = {};
   const api = {
@@ -234,7 +248,7 @@ test("failed snapshot removes the adapter-owned raw scratch before returning", a
   expect(existsSync(dirname(calls.mount!))).toBe(false);
 }, 30_000);
 
-test("official source + runner receipt end to end: restore, two passes, reference and receipts", async () => {
+nativeTest("official source + runner receipt end to end: restore, two passes, reference and receipts", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "tsc-raw-byte-official-"));
   const sourceId = "compiler/regexInvalidUtf8WithUnicodeFlag.ts";
   try {
@@ -242,16 +256,11 @@ test("official source + runner receipt end to end: restore, two passes, referenc
     const sourceFile = join(checkout, "tsc/testdata/tests/cases", sourceId);
     mkdirSync(dirname(sourceFile), { recursive: true });
     writeFileSync(sourceFile, source);
-    const entry = {
-      id: `${sourceId}#default`, suite: "compiler", source: sourceId, sourceSha256: SOURCE_SHA256,
-      status: "enumerated", runnerSkipReason: null,
-      configuration: { name: "", configuredName: "regexInvalidUtf8WithUnicodeFlag.ts", settings: { target: "esnext" },
-        executionGate: "runs", executionGateReason: null,
-        runnerInput: { cwd: "/.src", baseDirectory: "/.src", rootFiles: [VIRTUAL],
-          compilerOptions: OPTIONS, caseSensitive: true, captureSuggestions: false,
-          fixtureFiles: { [VIRTUAL]: BYTES_SHA256 }, fixtureLinks: {}, fixtureBytes: { [VIRTUAL]: BYTES.toString("base64") } } },
-      reference: { status: "official-run-zero", path: null, sha256: null, reason: "probe", runnerDiagnosticCount: 0 },
-    } as const;
+    const officialJson = gunzipSync(readFileSync(new URL("../config/evidence/ts71/program.json.gz", import.meta.url)));
+    expect(sha256(officialJson)).toBe(referenceLock.program.inventorySha256);
+    const inventory = verifyOfficialInventory(JSON.parse(officialJson.toString("utf8")));
+    const entry = executableEntries(inventory).find(({ id }) => id === OFFICIAL_ID)!;
+    expect(entry.sourceSha256).toBe(SOURCE_SHA256);
     const plan = officialProjectCase(checkout, entry, { requireRunnerInput: true });
     const restored = await plan.restore();
     expect(restored).toMatchObject({ status: "ok", input: { program: { rawByteFiles: [{
@@ -259,15 +268,24 @@ test("official source + runner receipt end to end: restore, two passes, referenc
     }] } } });
     if (restored.status !== "ok") throw new Error(restored.reason);
     expect(await plan.reference()).toEqual({ status: "ok", outcome: { diagnostics: [], fullText: "" } });
+    expect(projectInputEvidence(restored.input).files).toEqual([{ path: RELATIVE, sha256: BYTES_SHA256 }]);
+    const reference = await plan.reference();
     const adapter = await createAdapter("ts7-api", { officialProgram: true });
     try {
-      const outcome = await adapter.checkProject!(entry.id, restored.input);
-      expect(outcome.status).toBe("ok");
-      expect(outcome.diagnostics).toEqual([]);
-      expect(verifyProgramDelivery(restored.input, outcome.programEvidence, true)).toBeUndefined();
-      expect(() => verifyProgramPhaseEvidence(outcome.programEvidence, outcome.diagnostics, outcome.fullText ?? "", {
-        emitDeclarations: false, captureSuggestions: false, projectFiles: restored.input.files.map((file) => file.path),
-      })).not.toThrow();
+      const row = await runProjectCase(entry.id, restored, reference, async (id, input) => {
+        const outcome = await adapter.checkProject!(id, input);
+        expect(outcome.status).toBe("ok");
+        expect(verifyProgramDelivery(input, outcome.programEvidence, true)).toBeUndefined();
+        expect(() => verifyProgramPhaseEvidence(outcome.programEvidence, outcome.diagnostics, outcome.fullText ?? "", {
+          emitDeclarations: false, captureSuggestions: false, projectFiles: input.files.map((file) => file.path),
+        })).not.toThrow();
+        return outcome;
+      }, undefined, true);
+      expect(row).toMatchObject({ coverage: { result: "compared", restored: true, executed: true }, expected: [], actual: [] });
+      writeFileSync(sourceFile, Buffer.concat([source.subarray(0, source.length - BYTES.length), Buffer.from(BYTES.toString("utf8"))]));
+      expect(await officialProjectCase(checkout, entry, { requireRunnerInput: true }).restore()).toMatchObject({
+        status: "uncovered", reason: expect.stringContaining("摘要不符"),
+      });
     } finally { await adapter.close?.(); }
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 }, 30_000);

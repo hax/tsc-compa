@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { isVirtualDrivePath, programRawByteFiles, type ProjectInput } from "./project-input.ts";
 import { sha256 } from "./provenance.ts";
+import { isPinnedRawByteTransport } from "./program-byte-receipt.ts";
 import type { CaseOutcome, ProgramPassReceipt } from "./types.ts";
 
 /** Stable across checkout paths and object insertion order; array order is meaningful. */
@@ -94,8 +95,7 @@ export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["p
     const expectedRawMounts = expected.rawMounts;
     for (const [label, pass] of [["pre", receipt.pre], ["post", receipt.post]] as const) {
       if (pass.rawByteTransport === undefined || pass.rawByteTransport.kind !== "adapter-owned-host-mount" ||
-          typeof pass.rawByteTransport.sdkSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pass.rawByteTransport.sdkSha256) ||
-          typeof pass.rawByteTransport.nativeSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pass.rawByteTransport.nativeSha256) ||
+          !isPinnedRawByteTransport(pass.rawByteTransport.sdkSha256, pass.rawByteTransport.nativeSha256) ||
           typeof pass.rawByteTransport.requestSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pass.rawByteTransport.requestSha256)) {
         return `${label} Program 缺少受约束的 raw-byte 传输证据`;
       }
@@ -116,7 +116,7 @@ export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["p
         if (observed === undefined || observed.sha256 !== sha || observed.size !== rawBytes.find((file) => virtualProgramPath(file.path) === path)?.size) {
           return `${label} Program 的原生 SourceFile 字节与官方输入不一致`;
         }
-        if (observed.contentHash === undefined) return `${label} Program 缺少原生 content hash`;
+        if (typeof observed.contentHash !== "string" || !/^[a-f0-9]{32}$/.test(observed.contentHash)) return `${label} Program 缺少原生 content hash`;
       }
     }
   } else if (receipt.pre.rawByteTransport !== undefined || receipt.post.rawByteTransport !== undefined) {

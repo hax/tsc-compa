@@ -480,12 +480,12 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     return { status: "unsupported", id: sourceId, configuration: null, reason: "text 与 corpusPath 只能二选一", details: [] };
   }
   let raw: string;
-  let sourceRawBytes: Uint8Array | undefined;
+  let sourceRawBytes: Buffer | undefined;
   try {
     if (source.text !== undefined) raw = source.text;
     else if (source.corpusPath !== undefined) raw = decodeCaseText(readFileSync(join(source.corpusPath, ...sourceId.split("/"))));
     else throw new Error("缺少 text 或 corpusPath");
-    sourceRawBytes = source.bytes === undefined ? undefined : new Uint8Array(source.bytes);
+    sourceRawBytes = source.bytes === undefined ? undefined : Buffer.from(source.bytes);
   } catch (error) {
     return { status: "unsupported", id: sourceId, configuration: null, reason: "无法读取用例源码",
       details: [error instanceof Error ? error.message : String(error)] };
@@ -689,69 +689,27 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     if (file.kind === "symlink") fixtureLinks[key] = posix.join(posix.dirname(key), file.target);
     else fixtureFiles[key] = sha256(file.text);
   }
-  // A pinned invalid-UTF-8 single-unit fixture carries the exact source bytes.
-  // `fixtureFiles` above intentionally remains the legacy text identity for
-  // all text fixtures so existing receipts do not change. Only an admitted
-  // raw-byte unit replaces its own entry with the exact byte identity.
+  // The verified raw-byte shape is one implicit source file preceded by
+  // ASCII option lines. Only remove that prefix; do not decode the unit back
+  // into bytes. The independent runner receipt must also match the raw digest.
   const fixtureBytes: Record<string, string> = {};
   if (sourceRawBytes !== undefined) {
+    const unit = normalizedUnits[0];
+    const boundary = raw.length - (unit?.text.length ?? 0);
+    const prefix = sourceRawBytes.subarray(0, boundary);
+    const bytes = sourceRawBytes.subarray(boundary);
     if (!source.runnerProvidesProgramOptions || !source.preserveVirtualRoot) {
       unsupported.push("raw source bytes require the pinned official Program receipt path");
-    } else if (normalizedUnits.length !== 1 || embedded !== null || rootFiles.length !== 1) {
-      unsupported.push("raw source bytes currently admit only one official source unit");
+    } else if (normalizedUnits.length !== 1 || embedded !== null || rootFiles.length !== 1 ||
+        unit?.path !== rootFiles[0] || unit.symlinks.length > 0 || scan.linkDirectives.length > 0 || usesTestLib ||
+        prefix.some((byte) => byte >= 0x80) || (boundary > 0 && prefix.at(-1) !== 0x0a) ||
+        !prefix.toString("ascii").split("\n").slice(0, -1).every((line) => OFFICIAL_OPTION.test(line) && !OFFICIAL_FILENAME.test(line)) ||
+        prefix.toString("ascii") + unit.text !== raw || bytes.toString("utf8") !== unit.text ||
+        bytes.equals(Buffer.from(unit.text, "utf8"))) {
+      unsupported.push("raw source bytes do not identify the verified implicit single-unit input");
     } else {
-      const unit = normalizedUnits[0]!;
-      const root = rootFiles[0]!;
-      // `source.bytes` is the whole original case file (directive lines
-      // included). Locate the single unit's starting byte by matching the
-      // lossy-decoded prefix; this keeps every remaining byte exact.
-      let unitBytes: Uint8Array | undefined;
-      if (raw.endsWith(unit.text)) {
-        // `raw` is the lossy decoding of the whole source. Locate the unit's
-        // first byte with the same lossy decoder, never by re-encoding text.
-        const prefixLength = raw.length - unit.text.length;
-        for (let offset = 0; offset <= sourceRawBytes.length; offset++) {
-          if (!decodeCaseText(Buffer.from(sourceRawBytes.subarray(0, offset))).endsWith(raw.slice(0, prefixLength))) continue;
-          const remaining = sourceRawBytes.subarray(offset);
-          if (sha256(remaining) === sha256(Buffer.from(unit.text, "utf8")) ||
-              decodeCaseText(Buffer.from(remaining)) === unit.text) {
-            unitBytes = remaining;
-            break;
-          }
-        }
-      }
-      if (unitBytes === undefined) {
-        unsupported.push("raw source bytes do not identify a single official unit");
-      } else if (unit.path !== root || unit.symlinks.length > 0 || scan.linkDirectives.length > 0) {
-        unsupported.push("raw source bytes cannot be combined with links, extra roots or the test library");
-      } else if (sha256(unitBytes) !== sha256(Buffer.from(unit.text, "utf8"))) {
-        // The lossy text is allowed to differ only through U+FFFD replacement.
-        const text = unit.text;
-        let offset = 0;
-        for (const char of text) {
-          if (char === "\uFFFD") {
-            while (offset < unitBytes.length && !(unitBytes[offset]! & 0x80)) offset++;
-            if (offset >= unitBytes.length) { unsupported.push("raw source bytes do not match the lossy decoded text"); break; }
-            offset++;
-          } else {
-            const encoded = Buffer.from(char, "utf8");
-            if (!Buffer.from(unitBytes.subarray(offset, offset + encoded.length)).equals(encoded)) {
-              unsupported.push("raw source bytes do not match the lossy decoded text");
-              break;
-            }
-            offset += encoded.length;
-          }
-        }
-        if (offset !== unitBytes.length && !unsupported.includes("raw source bytes do not match the lossy decoded text")) {
-          unsupported.push("raw source bytes do not match the lossy decoded text");
-        }
-      }
-      if (!unsupported.some((reason) => reason.startsWith("raw source bytes"))) {
-        fixtureBytes[`/${unit.path}`] = Buffer.from(unitBytes!).toString("base64");
-        // Raw units use their exact byte identity for the runner's fixture
-        // receipt. Text-based receipts elsewhere are unchanged.
-        fixtureFiles[`/${unit.path}`] = sha256(unitBytes!);
-      }
+      fixtureBytes[`/${unit.path}`] = bytes.toString("base64");
+      fixtureFiles[`/${unit.path}`] = sha256(bytes);
     }
   }
 

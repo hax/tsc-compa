@@ -46,11 +46,8 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
       return gap("还原的符号链接与官方运行器不一致");
     }
     let rawByteFiles: readonly ProjectRawByteFile[] | undefined;
-    if (receipt.fixtureBytes !== undefined) {
-      if (fixture?.fixtureBytes === undefined || !isDeepStrictEqual(fixture.fixtureBytes, receipt.fixtureBytes)) {
-        return gap("还原的原始字节与官方运行器不一致");
-      }
-      const entries = Object.entries(receipt.fixtureBytes);
+    if (fixture?.fixtureBytes !== undefined) {
+      const entries = Object.entries(fixture.fixtureBytes);
       if (entries.length !== 1 || receipt.rootFiles.length !== 1) {
         return gap("当前只承认一个已核实的 official raw-byte 单元");
       }
@@ -61,7 +58,8 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
         return gap("raw-byte 单元不在还原文件树中");
       }
       const bytes = Buffer.from(encoded, "base64");
-      if (receipt.fixtureFiles === undefined || sha256(bytes) !== receipt.fixtureFiles[virtualPath]) {
+      if (bytes.length === 0 || bytes.toString("base64") !== encoded ||
+          sha256(bytes) !== receipt.fixtureFiles?.[virtualPath]) {
         return gap("raw-byte 单元摘要与官方 fixtureFiles 不一致");
       }
       rawByteFiles = [{ path: rel, contentBase64: encoded, size: bytes.length, sha256: sha256(bytes) }];
