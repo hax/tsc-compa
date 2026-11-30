@@ -261,3 +261,15 @@ test("native duplicate-package redirection proves the alias bytes and the parsed
   expect(jsPhaseDiagnostics({ diagnostics: [diagnostic], sources: result.phases.post.sources }, parsed.vfsCwd, files)[0])
     .toMatchObject({ line: 1 });
 });
+
+
+test("related diagnostic offset without a native file remains unanchored", () => {
+  const { input, files } = fixture();
+  const hint = { code: 1369, category: 3, file: null, start: 26, length: 3, message: "Did you mean 'foo'?", messageChain: null, attributes: {}, related: [] };
+  const parent = { ...hint, code: 1532, category: 1, file: "/.src/a.ts", start: 8, length: 1, related: [hint] };
+  const [result] = jsPhaseDiagnostics({ diagnostics: [parent] }, input.vfsCwd, files);
+  expect(result!.related).toMatchObject([{ code: 1369, location: null, raw: hint }]);
+  expect(result!.related![0]).not.toHaveProperty("file");
+  expect(result!.related![0]).not.toHaveProperty("line");
+  expect(result!.related![0]).not.toHaveProperty("width");
+});

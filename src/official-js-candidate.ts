@@ -238,7 +238,9 @@ function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: st
     return root.toLowerCase() === cwdRoot.toLowerCase() ? posix.relative(`/${cwd.slice(cwdRoot.length)}`, `/${path.slice(root.length)}`) : path;
   };
   return { code: d.code, category: d.category, ...(path === null ? { location: null } : { file: relative(path) }),
-    ...(d.start === null ? { location: null } : { ...position(d.start),
+    // Some native related diagnostics carry an offset but no source file.
+    // Preserve the raw offset, but don't attach it to the parent's file.
+    ...(path === null || d.start === null ? { location: null } : { ...position(d.start),
       ...(d.length === null ? {} : { width: d.length, end: position(d.start + d.length) }) }),
     message: d.message, messageChain: d.messageChain, attributes: d.attributes } as const;
 }
@@ -257,7 +259,7 @@ export function jsPhaseDiagnostics(trace: { diagnostics: readonly JsPhaseDiagnos
     return text;
   };
   return trace.diagnostics.filter(({ code }) => code !== -1).map((d) => ({ ...normalizedDiagnostic(d, cwd, read),
-    related: d.related.map((item): RelatedDiagnostic => normalizedDiagnostic(item, cwd, read)), raw: d }));
+    related: d.related.map((item): RelatedDiagnostic => ({ ...normalizedDiagnostic(item, cwd, read), raw: item })), raw: d }));
 }
 
 export function jsInputFiles(input: OfficialJsProgramInput, mounted: Map<string, string>) {
