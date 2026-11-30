@@ -27,6 +27,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
+import ts71CliScope from "../config/evidence/ts71/cli-typecheck-scope.json" with { type: "json" };
+import ts71ProgramConfigGaps from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
 import { lockedTranspileProjectionSha256, OFFICIAL_TRANSPILE_REFERENCE, transpileProjectionSha256,
   verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 
@@ -1187,6 +1189,24 @@ ${snapshotEvidenceHtml(snapshot)}
 </article>`;
 }
 
+const scopeFiles = {
+  cli: "ts71-cli-typecheck-scope.json",
+  program: "ts71-program-embedded-config-gaps.json",
+} as const;
+
+/** Scope annotations are maintained in the repository, not produced by a run. */
+function scopeNotesHtml(): string {
+  const deferred = ts71CliScope.cases.filter(({ status }) => status === "deferred-non-typecheck");
+  const byKind = (kind: string) => deferred.filter((row) => row.kind === kind).length;
+  return `<section class="panel" aria-labelledby="ts71-scope-heading">
+<h2 id="ts71-scope-heading">TS 7.1.0-beta：范围说明与待补用例</h2>
+<p>这些逐案标注独立于下方各次运行的快照，不改变已执行数、比较数或官方排除数。</p>
+<ul>
+<li><strong>本项目暂缓 ${deferred.length} 条非类型检查用例。</strong> 单次 CLI ${byKind("check")}、构建 ${byKind("build")}、监听启动 ${byKind("watch")}。未标注的调用不自动暂缓。<a href="./${scopeFiles.cli}" download>下载 CLI／构建／监听逐案标注</a>。</li>
+<li><strong>${ts71ProgramConfigGaps.cases.length} 个嵌入原始配置的 Program 实例仍未覆盖。</strong> 不是官方排除，也不是非类型检查。<a href="./${scopeFiles.program}" download>下载缺口 ID 与官方断言证据</a>。</li>
+</ul></section>`;
+}
+
 export function renderOfficialCoveragePage(index: OfficialCoverageIndex): string {
   const snapshots = [...index.snapshots].sort((a, b) =>
     SNAPSHOT_ORDER[a.kind] - SNAPSHOT_ORDER[b.kind] || a.version.localeCompare(b.version) || a.id.localeCompare(b.id));
@@ -1208,6 +1228,7 @@ export function renderOfficialCoveragePage(index: OfficialCoverageIndex): string
 <li>零诊断只接受快照内明确记录的官方 verified-zero 结果；单项参考检查通过不等于零诊断。</li>
 <li>逐案证据已复制到 Pages；这里不依赖会过期的 Actions artifact 或运行 URL。</li>
 </ul></section>
+${scopeNotesHtml()}
 ${(index.gaps ?? []).length ? `<section class="panel" aria-labelledby="gaps-heading"><h2 id="gaps-heading">本次缺失的可选输入</h2><ul>${(index.gaps ?? []).map((gap) => `<li><code>${escapeHtml(gap.artifact)}</code>（TypeScript ${escapeHtml(gap.version)}）：${escapeHtml(gap.reason)}。这不表示 0 条通过；已有旧快照若仍存在会另行保留。</li>`).join("")}</ul></section>` : ""}
 ${snapshots.length ? `<section aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2>${cards}</section>`
     : `<section class="panel" aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2><p>尚未发布固定版本官方覆盖快照。发布工作流已接入 staging；数据分支出现有效的 <code>official-coverage/index.json</code> 后，本页会列出快照和逐案下载。</p></section>`}
@@ -1326,6 +1347,8 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
   mkdirSync(join(destination, "evidence"), { recursive: true });
   writeFileSync(join(destination, "index.json"), json(index));
   writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index));
+  writeFileSync(join(destination, scopeFiles.cli), json(ts71CliScope));
+  writeFileSync(join(destination, scopeFiles.program), json(ts71ProgramConfigGaps));
   for (const item of verified.evidence) writeFileSync(join(destination, item.file), item.bytes);
   return {
     snapshots: index.snapshots.length,
