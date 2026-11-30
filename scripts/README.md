@@ -17,4 +17,6 @@
 
 - [`official-cli-cold-incremental.ts`](official-cli-cold-incremental.ts) 对照固定的官方 CLI 初始文件树、命令和输出证据，确认首次增量调用没有旧 `.tsbuildinfo`。只有原样运行后在对应路径看到新的状态文件，才比较诊断；不比较状态文件字节，也不把后续编辑纳入一次性检查。
 
+- [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。原始输出和文件解释仍留存；诊断比较不代表文件纳入原因已经核对，也不会把未识别的 trace 当作零诊断。
+
 命令与产物见 [CI 使用说明](../docs/CI.md)。改参数、产物或退出条件时，同时核对[工作流](../.github/workflows/README.md)与[测试](../test/README.md)；生成的报告不提交到本分支。

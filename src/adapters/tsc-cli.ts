@@ -223,7 +223,7 @@ export class TscCliAdapter implements Adapter {
   }
 
   /** Shared project executor path; the legacy per-case check is unchanged. */
-  async checkProject(id: string, input: ProjectInput, evidence?: Pick<ProjectCliOptions, "prepare" | "verifyCompletion">): Promise<CaseOutcome> {
+  async checkProject(id: string, input: ProjectInput, evidence?: Partial<Pick<ProjectCliOptions, "prepare" | "verifyCompletion" | "parse">>): Promise<CaseOutcome> {
     return runProjectCli(id, input, {
       ...evidence,
       invocation: (materialized) => ({
@@ -231,7 +231,7 @@ export class TscCliAdapter implements Adapter {
         timeoutMs: this.timeoutMs,
         lastNormalExit: 2,
       }),
-      parse: (root, cwd, stdout, stderr, exitCode) => tscProjectParse(root, cwd, stdout, stderr, exitCode),
+      parse: evidence?.parse ?? tscProjectParse,
       // Captured complete diagnostic blocks can still be compared; do not invent
       // a clean result from truncated bytes.
       parsePartial: (root, cwd, stdout, stderr) => tscPartialProjectParse(root, cwd, stdout, stderr),
