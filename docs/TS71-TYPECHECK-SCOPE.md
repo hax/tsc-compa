@@ -33,7 +33,13 @@
 
 对不依赖原配置身份的实例，可以在原文件旁生成虚拟 `tsconfig-cli.json`，用 `extends` 保留原文件，再让检查器显式打开新配置。逐案核对官方入口和真正的断言，报告须列出虚拟文件内容与原配置摘要。通过这条路径的结果标为「通过虚拟继承配置验证」，与原样执行分开。
 
-[`official-ts71-config-overlay.ts`](../scripts/official-ts71-config-overlay.ts) 已验证 **15 条**：`sideEffectImports2` 四种组合、声明输出 `declarationEmitJsReExportDefault`、继承包导出配置并产生 TS2454 的 `tsconfigExtendsPackageJsonExportsWildcard`，两条包 `imports` 通配符用例（分别为 TS5097、零诊断；同时核对实际解析到的文件），以及 `tsconfigSimpleTest`（TS2322、类型和符号查询及生成的 `foo.js` 都与官方基线相符）。另外三条逐文件核对了路径映射、包自引用及符号链接场景的完整 JS 产物，包含两个不同目录下同名的 `index.js`。另三条核对了三斜线类型引用实际选中的 `.d.mts`／`.d.cts`、完整诊断及相关信息；显式 `require` 的一条还逐字节匹配了声明产物。这不是 97 条的等价性结论，也不覆盖另外 28 个进程内内容映射用例。没有核实等价性或无法原样执行的实例仍逐条保留缺口。
+[`official-ts71-config-overlay.ts`](../scripts/official-ts71-config-overlay.ts) 已验证 **17 条**：`sideEffectImports2` 四种组合、声明输出 `declarationEmitJsReExportDefault`、继承包导出配置并产生 TS2454 的 `tsconfigExtendsPackageJsonExportsWildcard`，两条包 `imports` 通配符用例（分别为 TS5097、零诊断；同时核对实际解析到的文件），以及 `tsconfigSimpleTest`（TS2322、类型和符号查询及生成的 `foo.js` 都与官方基线相符）。另外三条逐文件核对了路径映射、包自引用及符号链接场景的完整 JS 产物，包含两个不同目录下同名的 `index.js`。另三条核对了三斜线类型引用实际选中的 `.d.mts`／`.d.cts`、完整诊断及相关信息；显式 `require` 的一条还逐字节匹配了声明产物。最后两条检查 `noEmit` 与 `composite`／`incremental`，实际查询的类型、符号与官方基线一致，且没有生成文件。这不是 97 条的等价性结论，也不覆盖另外 28 个进程内内容映射用例。没有核实等价性或无法原样执行的实例仍逐条保留缺口。
+
+启用 `--all-embedded` 后，报告按固定清单逐条记录全部 97 个实例。macOS arm64 的发布版实测：**17 条已核对官方断言**；58 条诊断相符、其余断言尚未核对；9 条诊断不同；另外 13 条在诊断前就发现入口或实际选项不同。比如 `bundlerOptionsCompat` 的两个诊断码相同，但诊断位置从原始 `tsconfig.json` 移到派生文件，因此不能认作相符。带盘符的虚拟文件树保留原盘符，不改成宿主路径。报告保留实际和预期差异，不改变原样执行计数。退出码为零表示报告生成成功且已登记的断言核对通过；覆盖是否完整单看 `coverageComplete`。
+
+```sh
+bun scripts/official-ts71-config-overlay.ts /path/to/pinned-TypeScript /tmp/ts71-overlay.json --all-embedded
+```
 
 ## 28 个内容映射 Program 实例
 
