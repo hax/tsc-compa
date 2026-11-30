@@ -279,10 +279,8 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
       else {
         acc.ran++;
         if (r.comparison !== null) {
-          const verdict = r.assertions !== undefined && !r.assertions.complete ? "unknown"
-            : r.assertions?.verdict === "fail" ? "fail" : r.comparison.compatibility;
-          acc.compatibility[verdict]++;
-          acc.strict[r.assertions?.verdict === "fail" ? "fail" : r.comparison.strict]++;
+          acc.compatibility[r.comparison.compatibility]++;
+          acc.strict[r.comparison.strict]++;
         }
         acc.expectTotal += r.expected.length;
         acc.hitTotal += r.hits;
@@ -308,15 +306,10 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
       continue;
     }
     ran++;
-    // Diagnostics and additional assertions are counted independently. A
-    // missing --explainFiles comparison leaves the diagnostic result visible
-    // but prevents a fully compared case/pass.
     if (r.comparison !== null) {
       compared++;
-      const verdict = r.assertions !== undefined && !r.assertions.complete ? "unknown"
-        : r.assertions?.verdict === "fail" ? "fail" : r.comparison.compatibility;
-      comparison.compatibility[verdict]++;
-      comparison.strict[r.assertions?.verdict === "fail" ? "fail" : r.comparison.strict]++;
+      comparison.compatibility[r.comparison.compatibility]++;
+      comparison.strict[r.comparison.strict]++;
       for (const field of comparisonFields) comparison.fields[field][r.comparison.fields[field]]++;
     }
     expectTotal += r.expected.length;
@@ -334,7 +327,7 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
     }
     if (r.misanchor > 0) misanchorCases++;
     if (r.fp.length === 0) fpFreeCases++;
-    if ((r.assertions?.verdict ?? r.comparison?.compatibility) === "pass") passCases++;
+    if (r.comparison?.compatibility === "pass") passCases++;
     if (r.fp.length > 0) {
       fpCases++;
       fpTotal += r.fp.length;

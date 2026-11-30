@@ -159,3 +159,22 @@ test("a missing explanation preserves diagnostics but is not counted as fully co
   // comparison remains in details.json, not in the compatible-case count.
   expect(metrics.comparison.compatibility).toEqual({ pass: 0, fail: 0, unknown: 0 });
 });
+
+test("a diagnostic failure is retained even when its file explanation cannot be compared", async () => {
+  const record = await runProjectCase("explain-missing-diagnostic-fail", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [], fullText: "", exitCode: 0,
+  }));
+  expect(record.coverage).toMatchObject({ result: "uncovered", stage: "diagnostics", restored: true, executed: true });
+  expect(record.comparison?.compatibility).toBe("fail");
+  expect(record.assertions).toEqual({ diagnostics: "fail", fileExplanation: "uncovered", verdict: "fail", complete: false });
+});
+
+test("a diagnostic-only project does not receive an incomplete optional assertion", async () => {
+  const { fileExplanation: _, ...diagnosticsOnly } = reference.outcome;
+  const record = await runProjectCase("plain-diagnostic", restoration, { status: "ok", outcome: diagnosticsOnly }, async (id) => ({
+    id, status: "ok", ...diagnosticsOnly,
+  }));
+  expect(record.coverage.result).toBe("compared");
+  expect(record.comparison?.compatibility).toBe("pass");
+  expect(record.assertions).toBeUndefined();
+});

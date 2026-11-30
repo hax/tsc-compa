@@ -2113,7 +2113,7 @@ function renderComparisonMd(model: ReportModel): string[] {
         detail.assertions.fileExplanation === "different" ? "与官方不同" :
         detail.assertions.fileExplanation === "uncovered" ? "无法核实" : "未请求";
       lines.push(`- 断言：诊断 ${detail.assertions.diagnostics}；文件解释 ${fileExplanation}；` +
-        `整案 ${detail.assertions.complete ? detail.assertions.verdict : "不能判定为已完整比较"}`);
+        `整案 ${detail.assertions.complete ? detail.assertions.verdict : detail.assertions.verdict === "fail" ? "已有断言失败，仍有未核实项" : "未完整比较"}`);
     }
     if (detail.fileExplanation !== undefined) {
       lines.push(`- 文件解释（--explainFiles）：${detail.fileExplanation.status === "equal" ? "与官方相同" :
@@ -2542,7 +2542,7 @@ function renderComparisonHtml(model: ReportModel): string {
         detail.assertions.fileExplanation === "different" ? "与官方不同" :
         detail.assertions.fileExplanation === "uncovered" ? "无法核实" : "未请求";
       body.push(`<p class="note">断言：诊断 ${escapeHtml(detail.assertions.diagnostics)}；文件解释 ${escapeHtml(fileExplanation)}；` +
-        `整案 ${detail.assertions.complete ? escapeHtml(detail.assertions.verdict) : "不能判定为已完整比较"}</p>`);
+        `整案 ${detail.assertions.complete ? escapeHtml(detail.assertions.verdict) : detail.assertions.verdict === "fail" ? "已有断言失败，仍有未核实项" : "未完整比较"}</p>`);
     }
     if (detail.fileExplanation !== undefined) {
       body.push(`<p class="note">文件解释（--explainFiles）：${detail.fileExplanation.status === "equal" ? "与官方相同" :

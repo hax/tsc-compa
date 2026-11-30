@@ -4,7 +4,7 @@ import { sha256 } from "./provenance.ts";
 import { programRawByteFiles, type ProjectInput } from "./project-input.ts";
 import { isConfigurationRejection } from "./configuration-diagnostics.ts";
 import { fileExplanationComparison } from "./file-explanation.ts";
-import type { CaseOutcome } from "./types.ts";
+import type { CaseAssertions, CaseOutcome } from "./types.ts";
 
 /** Official in-process config cases cannot use a generic project invocation.
  * The recorded input can nevertheless be verified and kept for a future adapter. */
@@ -48,18 +48,6 @@ export function projectInputEvidence(input: ProjectInput, blockedBoundary?: Offi
 
 function uncovered(id: string, stage: UncoveredStage, reason: string, restored = false, executed = false): ProjectCaseRecord {
   return { ...skipRecord(id, reason), coverage: { result: "uncovered", stage, reason, restored, executed } };
-}
-
-function assertionsOf(
-  diagnostics: "pass" | "fail" | "unknown",
-  explanation: "equal" | "different" | "uncovered" | "not-requested",
-): import("./types.ts").CaseAssertions {
-  const complete = diagnostics !== "unknown" && (explanation === "equal" || explanation === "different");
-  // A verified explanation difference is a real failure even when the
-  // diagnostic comparison itself lacks a verdict.
-  const verdict = explanation === "different" ? "fail"
-    : !complete ? "unknown" : diagnostics === "fail" ? "fail" : "pass";
-  return { diagnostics, fileExplanation: explanation, verdict, complete };
 }
 
 /** Run a restored case even when its reference is missing, and keep both kinds of evidence. */
@@ -137,26 +125,19 @@ export async function runProjectCase(
   const comparison = record.comparison;
   const diagnosticVerdict = comparison?.compatibility ?? "unknown";
   const explanationStatus = fileExplanation?.status ?? "not-requested";
-  const assertions = assertionsOf(diagnosticVerdict, explanationStatus);
-  if (fileExplanation?.status === "different") {
-    // A verified difference is a real assertion failure. Keep the diagnostic
-    // verdict in `assertions.diagnostics`; the overall compatibility verdict
-    // becomes fail so the case cannot be counted as a pass, even when the
-    // diagnostic comparison is otherwise missing or unknown.
-    return { ...record, ...evidence, assertions,
-      ...(comparison === null ? {} : { comparison: { ...comparison, compatibility: "fail" as const, strict: "fail" as const } }),
-      coverage: { result: "compared", restored: true, executed: true } };
-  }
-  if (comparison === null || diagnosticVerdict === "unknown") {
-    return unavailable("diagnostics", "诊断缺少判定兼容性所需的字段");
-  }
-  if (fileExplanation?.status === "uncovered") {
-    // Missing evidence does not become a pass or a fake mismatch. Preserve the
-    // diagnostic comparison, but do not claim the whole case was compared.
-    const reason = `--explainFiles 文件解释无法核实：${fileExplanation.reason}`;
-    return { ...record, ...evidence, assertions, status: "skip", skipReason: reason,
+  const complete = diagnosticVerdict !== "unknown" && explanationStatus !== "uncovered";
+  const verdict = diagnosticVerdict === "fail" || explanationStatus === "different" ? "fail" : complete ? "pass" : "unknown";
+  const assertions: CaseAssertions | undefined = fileExplanation === undefined ? undefined : {
+    diagnostics: diagnosticVerdict, fileExplanation: explanationStatus, verdict, complete,
+  };
+  if (!complete) {
+    const reason = explanationStatus === "uncovered" ? `--explainFiles 文件解释无法核实：${fileExplanation?.reason}`
+      : "诊断缺少判定兼容性所需的字段";
+    // Preserve known failures without claiming that every requested assertion was compared.
+    return { ...record, ...evidence, ...(assertions === undefined ? {} : { assertions }), status: "skip", skipReason: reason,
       coverage: { result: "uncovered", stage: "diagnostics", reason, restored: true, executed: true } };
   }
-  return { ...record, ...evidence, assertions,
+  return { ...record, ...evidence, ...(assertions === undefined ? {} : { assertions }),
+    ...(comparison !== null && explanationStatus === "different" ? { comparison: { ...comparison, compatibility: "fail" as const, strict: "fail" as const } } : {}),
     coverage: { result: "compared", restored: true, executed: true } };
 }
