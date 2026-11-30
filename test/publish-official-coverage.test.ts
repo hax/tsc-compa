@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
@@ -632,23 +632,29 @@ test.skipIf(!projectReplays || !projectCaptures)("independently derives ProjectR
     const captureBytes = readFileSync(join(projectCaptures!, `${version}.json`));
     const replayBytes = readFileSync(join(projectReplays!, `${version}.json`));
     const capture = JSON.parse(captureBytes.toString("utf8")) as { selection: unknown; records: { id: string;
+      input: { cwd: string; invocation: { roots: string[] }; sources: { file: string }[]; defaultLibrary: string };
       reference: { result: string; items: unknown[] } }[] };
     const replay = JSON.parse(replayBytes.toString("utf8")) as { captureSha256: string; rows: { id: string;
-      expected: unknown[]; actual: unknown[]; equal: boolean; coverage: { result: string; restored: boolean; executed: boolean } }[] };
+      expected: unknown[]; actual: unknown[]; equal: boolean; coverage: { result: string; restored: boolean; executed: boolean };
+      delivery: { roots: { file: string; path: string; loaded: boolean }[]; defaultLibrary: string } }[] };
     const pin = JS_PROJECT_CALIBRATION_PINS[version];
     expect(capture.selection).toBeNull();
     expect(sha256(captureBytes)).toBe(pin.captureSha256);
     expect(replay.captureSha256).toBe(pin.captureSha256);
     expect(sha256(replayBytes)).toBe(pin.replaySha256);
     expect(replay.rows).toHaveLength(pin.instances);
-    const reference = new Map(capture.records.map(({ id, reference }) => [id, reference]));
+    const reference = new Map(capture.records.map((row) => [row.id, row]));
     const rowsById = new Map(replay.rows.map((row) => [row.id, row]));
     const ids = [...reference.keys()].sort();
     expect(ids).toEqual([...rowsById.keys()].sort());
     expect(sha256(JSON.stringify(ids))).toBe(pin.idsSha256);
     const projection = ids.map((id) => {
-      const expected = reference.get(id)!;
+      const { reference: expected, input } = reference.get(id)!;
       const row = rowsById.get(id)!;
+      const canonicalPath = (file: string) => posix.resolve(input.cwd, file.replaceAll("\\", "/"));
+      const loaded = new Set(input.sources.map(({ file }) => canonicalPath(file)));
+      const roots = input.invocation.roots.map((file) => ({ file, path: canonicalPath(file), loaded: loaded.has(canonicalPath(file)) }));
+      expect(row.delivery).toEqual({ roots, defaultLibrary: input.defaultLibrary });
       const equal = isDeepStrictEqual(expected.items, row.actual);
       if (expected.result !== "passed" || !isDeepStrictEqual(row.expected, expected.items) || row.equal !== equal ||
           row.coverage.result !== "compared" || !row.coverage.restored || !row.coverage.executed) {
