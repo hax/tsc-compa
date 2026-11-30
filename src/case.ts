@@ -480,10 +480,12 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     return { status: "unsupported", id: sourceId, configuration: null, reason: "text 与 corpusPath 只能二选一", details: [] };
   }
   let raw: string;
+  let sourceRawBytes: Buffer | undefined;
   try {
     if (source.text !== undefined) raw = source.text;
     else if (source.corpusPath !== undefined) raw = decodeCaseText(readFileSync(join(source.corpusPath, ...sourceId.split("/"))));
     else throw new Error("缺少 text 或 corpusPath");
+    sourceRawBytes = source.bytes === undefined ? undefined : Buffer.from(source.bytes);
   } catch (error) {
     return { status: "unsupported", id: sourceId, configuration: null, reason: "无法读取用例源码",
       details: [error instanceof Error ? error.message : String(error)] };
@@ -687,6 +689,29 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     if (file.kind === "symlink") fixtureLinks[key] = posix.join(posix.dirname(key), file.target);
     else fixtureFiles[key] = sha256(file.text);
   }
+  // The verified raw-byte shape is one implicit source file preceded by
+  // ASCII option lines. Only remove that prefix; do not decode the unit back
+  // into bytes. The independent runner receipt must also match the raw digest.
+  const fixtureBytes: Record<string, string> = {};
+  if (sourceRawBytes !== undefined) {
+    const unit = normalizedUnits[0];
+    const boundary = raw.length - (unit?.text.length ?? 0);
+    const prefix = sourceRawBytes.subarray(0, boundary);
+    const bytes = sourceRawBytes.subarray(boundary);
+    if (!source.runnerProvidesProgramOptions || !source.preserveVirtualRoot) {
+      unsupported.push("raw source bytes require the pinned official Program receipt path");
+    } else if (normalizedUnits.length !== 1 || embedded !== null || rootFiles.length !== 1 ||
+        unit?.path !== rootFiles[0] || unit.symlinks.length > 0 || scan.linkDirectives.length > 0 || usesTestLib ||
+        prefix.some((byte) => byte >= 0x80) || (boundary > 0 && prefix.at(-1) !== 0x0a) ||
+        !prefix.toString("ascii").split("\n").slice(0, -1).every((line) => OFFICIAL_OPTION.test(line) && !OFFICIAL_FILENAME.test(line)) ||
+        prefix.toString("ascii") + unit.text !== raw || bytes.toString("utf8") !== unit.text ||
+        bytes.equals(Buffer.from(unit.text, "utf8"))) {
+      unsupported.push("raw source bytes do not identify the verified implicit single-unit input");
+    } else {
+      fixtureBytes[`/${unit.path}`] = bytes.toString("base64");
+      fixtureFiles[`/${unit.path}`] = sha256(bytes);
+    }
+  }
 
   // 官方 includeLibDir 只看 CompileFilesEx 的 inputFiles（这里的 rootFiles）。
   // 从 otherFiles 引用 /.lib 时官方不会挂载测试库，不能替它补文件。此处只
@@ -742,6 +767,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
     embeddedConfig,
     fixtureFiles,
     fixtureLinks,
+    ...(Object.keys(fixtureBytes).length === 0 ? {} : { fixtureBytes }),
     testLib: libMounted ? {
       officialRoot: OFFICIAL_TEST_LIB_ROOT,
       projectRoot: PROJECT_TEST_LIB_ROOT,

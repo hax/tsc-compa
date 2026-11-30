@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { OfficialRunnerInput } from "./official-inventory.ts";
 import type { OfficialCompilerRunnerPlan } from "./case-model.ts";
-import { isVirtualDrivePath, programOptionsUseVirtualDrive, projectUsesVirtualDrive, validateProjectInput, type ProjectInput } from "./project-input.ts";
+import { isVirtualDrivePath, programOptionsUseVirtualDrive, projectUsesVirtualDrive, validateProjectInput, type ProjectInput, type ProjectRawByteFile } from "./project-input.ts";
 
 import { virtualProgramPath } from "./program-receipt.ts";
 import { sha256 } from "./provenance.ts";
@@ -19,7 +19,7 @@ function rootRelative(path: string): string {
 
 /** The runner picks Program options; the adapter only relocates the virtual tree. */
 export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: OfficialRunnerInput,
-  fixture?: Pick<OfficialCompilerRunnerPlan, "fixtureFiles" | "fixtureLinks">):
+  fixture?: Pick<OfficialCompilerRunnerPlan, "fixtureFiles" | "fixtureLinks" | "fixtureBytes">):
   { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string } {
   const gap = (reason: string) => ({ status: "uncovered" as const, reason });
   if (receipt.baseDirectory !== receipt.cwd) return gap("官方 Program 的基准目录不同于运行器工作目录；当前会话未还原");
@@ -45,6 +45,25 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
     if (receipt.fixtureLinks !== undefined && !isDeepStrictEqual(fixture?.fixtureLinks, receipt.fixtureLinks)) {
       return gap("还原的符号链接与官方运行器不一致");
     }
+    let rawByteFiles: readonly ProjectRawByteFile[] | undefined;
+    if (fixture?.fixtureBytes !== undefined) {
+      const entries = Object.entries(fixture.fixtureBytes);
+      if (entries.length !== 1 || receipt.rootFiles.length !== 1) {
+        return gap("当前只承认一个已核实的 official raw-byte 单元");
+      }
+      const [virtualPath, encoded] = entries[0]!;
+      if (virtualPath !== receipt.rootFiles[0]) return gap("raw-byte 单元不是唯一入口");
+      const rel = rootRelative(virtualPath);
+      if (!input.files.some((file) => file.kind !== "symlink" && file.path === rel)) {
+        return gap("raw-byte 单元不在还原文件树中");
+      }
+      const bytes = Buffer.from(encoded, "base64");
+      if (bytes.length === 0 || bytes.toString("base64") !== encoded ||
+          sha256(bytes) !== receipt.fixtureFiles?.[virtualPath]) {
+        return gap("raw-byte 单元摘要与官方 fixtureFiles 不一致");
+      }
+      rawByteFiles = [{ path: rel, contentBase64: encoded, size: bytes.length, sha256: sha256(bytes) }];
+    }
     const relocated = (path: unknown): string => {
       if (typeof path !== "string") throw new Error("官方路径选项不是字符串");
       if (path === "" || isVirtualDrivePath(path)) return path;
@@ -68,6 +87,7 @@ export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: Officia
       preCompilerOptions: { ...compilerOptions, traceResolution: false },
       captureSuggestions: receipt.captureSuggestions,
       caseSensitive: receipt.caseSensitive,
+      ...(rawByteFiles === undefined ? {} : { rawByteFiles }),
     } };
     const validation = validateProjectInput(result);
     return validation.ok ? { status: "ok", input: result } : gap(validation.issues.map(({ message }) => message).join("；"));

@@ -26,7 +26,8 @@ function localPath(root: string, path: string): string {
 }
 
 /** Go preserves non-UTF-8 bytes unless it is decoding a UTF-16 BOM. */
-function readOfficialSource(bytes: Buffer, expectedSha256: string): { status: "ok"; text: string } | { status: "uncovered"; reason: string } {
+function readOfficialSource(bytes: Buffer, expectedSha256: string):
+  { status: "ok"; text: string; raw?: Uint8Array } | { status: "uncovered"; reason: string } {
   const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
   const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   const officialBytes = bom ? bytes.subarray(3) : bytes;
@@ -35,7 +36,7 @@ function readOfficialSource(bytes: Buffer, expectedSha256: string): { status: "o
     return { status: "uncovered", reason: "用例源文件与官方运行器清单摘要不符" };
   }
   if (!utf16 && !Buffer.from(decoded, "utf8").equals(officialBytes)) {
-    return { status: "uncovered", reason: "官方源文件含无效 UTF-8 字节；当前 API 只能交付文本，不能用替换字符冒充原始输入" };
+    return { status: "ok", text: decoded, raw: new Uint8Array(officialBytes) };
   }
   return { status: "ok", text: decoded };
 }
@@ -110,6 +111,7 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
       const lib = officialTestLibDirOf(checkout);
       const libDir = "path" in lib ? lib.path : undefined;
       const result = restoreOfficialCompilerCase({ sourceId: entry.source, text: raw,
+        ...(source.raw === undefined ? {} : { bytes: source.raw }),
         configuration: entry.configuration.name || null, configurationOptions: entry.configuration.settings,
         runnerProvidesProgramOptions: entry.configuration.runnerInput !== undefined,
         preserveVirtualRoot: entry.configuration.runnerInput !== undefined,
