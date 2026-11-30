@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"sort"
@@ -254,7 +255,7 @@ func captureFiles(sys *TestSys) []cliCaptureFile {
 			continue
 		}
 		switch {
-		case file.Mode&0o170000 == 0o120000:
+		case file.Mode&fs.ModeSymlink != 0:
 			target, ok := sys.mapFs().GetTargetOfSymlink(path)
 			if !ok {
 				panic("capture: unresolved symlink " + path)
