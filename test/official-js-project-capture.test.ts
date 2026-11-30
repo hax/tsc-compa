@@ -122,7 +122,9 @@ test('official project host preserves case and an empty cwd without changing che
     const missing = projectLocation(root, 'tests/cases/projects/Missing');
     expect(projectTree(root, missing.hostRoot, missing.cwd)).toMatchObject([{ kind: 'directory', hostMode: null }]);
     expect(projectHostFiles(root, missing.cwd).children('.')).toEqual({ files: [], directories: [] });
-    symlinkSync('/private/tmp', join(dir, 'escaped'));
+    const outsideMount = join(root, 'outside-mount');
+    mkdirSync(outsideMount);
+    symlinkSync(outsideMount, join(dir, 'escaped'));
     expect(() => fs.kind('escaped')).toThrow('escapes its root');
   });
 });
