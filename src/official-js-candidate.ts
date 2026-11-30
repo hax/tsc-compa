@@ -13,6 +13,9 @@ export type JsCompiler = typeof ts & {
   compareDiagnostics(a: ts.Diagnostic, b: ts.Diagnostic): number;
   getEmitDeclarations(options: ts.CompilerOptions): boolean;
   getNewLineCharacter(options: ts.CompilerOptions): string;
+  matchFiles(path: string, extensions: readonly string[], excludes: readonly string[] | undefined,
+    includes: readonly string[], caseSensitive: boolean, cwd: string, depth: number | undefined,
+    entries: (path: string) => { files: readonly string[]; directories: readonly string[] }, realpath: (path: string) => string): string[];
   convertToOptionsWithAbsolutePaths(options: ts.CompilerOptions, normalize: (path: string) => string): ts.CompilerOptions;
 };
 
@@ -25,14 +28,23 @@ const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferenc
 const specialSettings = new Set(["libfiles", "includebuiltfile", "typescriptversion", "project", "link", "symlink"]);
 
 export function jsCandidateArgv(input: OfficialJsProgramInput) {
-  return ["--noResolve", "false", "--newLine", "crlf", "--skipDefaultLibCheck", "true", "--noErrorTruncation", "true",
+  return [...(input.options.configFile === null ? ["--noResolve", "false"] : []),
     ...Object.entries(input.options.harness).flatMap(([name, value]) => harnessMetadata.has(name.toLowerCase()) ? [] : [`--${name}`, value])];
 }
 
 export function jsCandidateInputGap(input: OfficialJsProgramInput): string | undefined {
-  if (input.options.configFile !== null || input.options.configDocument !== undefined || input.options.raw !== null ||
-      input.tree.some(({ unitName }) => /(?:^|\/)(?:ts|js)config\.json$/i.test(unitName))) {
-    return "config-project: needs native parsing of the original config, project entry selection and harness overlays";
+  const { configFile, configDocument, configInput, raw } = input.options;
+  if (configFile === null ? configDocument !== undefined || configInput !== undefined || raw !== null : configDocument === undefined || configInput === undefined || raw === null) {
+    return "config-project: missing original config document or parsed config identity";
+  }
+  if (configDocument !== undefined) {
+    const names = configInput!.units.map(({ name }) => name);
+    const keys = names.map((name) => normalizedAbsolutePath(name, "/.src").toLowerCase());
+    if (new Set(keys).size !== keys.length ||
+        names.some((name) => name.includes("\\") || name.includes("\0") || /^[A-Za-z]:|^\/\//.test(name)) ||
+        input.tree.some(({ unitName }) => /(?:^|\/)(?:ts|js)config\.json$/i.test(unitName))) {
+      return "config-project: case-folded collisions or non-POSIX config parser inputs are not supported";
+    }
   }
   if (input.programRoots.length === 0) return "empty-roots: the runner may discover a project";
   if (!input.caseSensitive) return "case-folded-vfs: not supported in this replay";
@@ -84,7 +96,7 @@ export function restoreJsMounts(input: OfficialJsProgramInput, checkout: string)
 export type JsCandidateRun =
   | { status: "uncovered"; stage: "input" | "invocation"; reason: string; parseErrors?: JsPhaseDiagnostic[] }
   | { status: "executed"; reason: string }
-  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; argv: string[] };
+  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; argv: string[]; config?: ConfigEvidence };
 
 function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: string) => string | undefined) {
   const path = d.file === null ? null : normalizedAbsolutePath(d.file, cwd);
@@ -104,8 +116,9 @@ function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: st
     message: d.message, messageChain: d.messageChain, attributes: d.attributes } as const;
 }
 
-export function jsPhaseDiagnostics(trace: JsPhasesObserved, cwd: string, files: Map<string, string>): Diagnostic[] {
-  const read = (path: string) => files.get(path)?.replace(/^\uFEFF/, "");
+export function jsPhaseDiagnostics(trace: JsPhasesObserved, cwd: string, files: Map<string, string>,
+  config?: { path: string; text: string }): Diagnostic[] {
+  const read = (path: string) => config?.path === path ? config.text : files.get(path)?.replace(/^\uFEFF/, "");
   return trace.diagnostics.filter(({ code }) => code !== -1).map((d) => ({ ...normalizedDiagnostic(d, cwd, read),
     related: d.related.map((item): RelatedDiagnostic => normalizedDiagnostic(item, cwd, read)), raw: d }));
 }
@@ -114,32 +127,107 @@ export function jsInputFiles(input: OfficialJsProgramInput, mounted: Map<string,
   return new Map([...mounted, ...input.tree.map(({ unitName, content }) => [unitName, content] as const)]);
 }
 
-/** The parser must faithfully represent the reference-side harness settings.
- * Never send this old version's parsed numbers to a different compiler. */
+type ConfigOptions = ts.CompilerOptions & { configFile?: ts.TsConfigSourceFile; configFilePath?: string };
+type ConfigEvidence = { path: string; sha256: string; fileNames: string[]; parserDiagnostics: JsPhaseDiagnostic[] };
+
+/** Replay the two input stages of the pinned JS test runner. Only the
+ * candidate compiler interprets the JSON and computes the files it includes. */
+function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: ReadonlyMap<string, string>):
+  { parseErrors: JsPhaseDiagnostic[] } | { argv: string[]; roots: readonly string[]; options: ConfigOptions; config?: ConfigEvidence } {
+  const argv = jsCandidateArgv(input);
+  const parsed = ts.parseCommandLine(argv, () => undefined);
+  if (parsed.errors.length || parsed.fileNames.length) return { parseErrors: parsed.errors.map((d) => diagnosticOf(ts, d)) };
+  const cwd = input.vfsCwd;
+  const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
+  let options: ConfigOptions = { newLine: ts.NewLineKind.CarriageReturnLineFeed, skipDefaultLibCheck: true, noErrorTruncation: true };
+  let roots = input.programRoots;
+  let config: ConfigEvidence | undefined;
+  const document = input.options.configDocument;
+  if (document !== undefined) {
+    const parserPath = (path: string) => normalizedAbsolutePath(path, "/.src");
+    const configPath = parserPath(document.unitName);
+    const units = input.options.configInput!.units.map(({ name, sha256: digest }) => {
+      const text = name === document.unitName ? document.text : files.get(absolute(name));
+      if (text === undefined || sha256(text) !== digest) throw new Error(`missing config-parse unit ${name}`);
+      return { name, text };
+    });
+    const unitByName = new Map(units.map(({ name, text }) => [name.toLowerCase(), text]));
+    const paths = units.map(({ name }) => parserPath(name));
+    const parseHost: ts.ParseConfigHost = {
+      useCaseSensitiveFileNames: false,
+      fileExists: (name) => unitByName.has(name.toLowerCase()),
+      readFile: (name) => unitByName.get(name.toLowerCase()),
+      readDirectory: (dir, extensions, excludes, includes, depth) =>
+        ts.matchFiles(dir, extensions, excludes, includes, false, "", depth, (directory) => {
+          const files: string[] = [];
+          const directories = new Set<string>();
+          for (const path of paths) {
+            if (!path.toLowerCase().startsWith(directory.toLowerCase())) continue;
+            const relative = path.slice(directory.length).replace(/^\//, "");
+            const slash = relative.indexOf("/");
+            if (slash < 0) files.push(relative);
+            else directories.add(relative.slice(0, slash));
+          }
+          return { files, directories: [...directories] };
+        }, (path) => path),
+    };
+    const json = ts.parseJsonText(document.unitName, document.text);
+    const configResult = ts.parseJsonSourceFileConfigFileContent(json as ts.TsConfigSourceFile, parseHost,
+      posix.dirname(configPath), undefined, configPath);
+    const configOptions: ConfigOptions = configResult.options;
+    const attached = configOptions.configFile;
+    if (attached !== json || configOptions.configFilePath !== configPath) throw new Error("candidate did not attach the original config to its options");
+    // Legacy CompilerTest selects test units from configResult.fileNames. That
+    // runner forwards the parsed options (including the AST), not parse errors
+    // or configResult.projectReferences, into compileFiles.
+    const selected = new Set(configResult.fileNames);
+    roots = units.filter(({ name }) => name !== document.unitName && selected.has(parserPath(name)))
+      .map(({ name }) => absolute(name)).filter((name) => !name.endsWith(".json"));
+    attached.fileName = configPath;
+    options = { ...configOptions, newLine: configOptions.newLine || ts.NewLineKind.CarriageReturnLineFeed,
+      skipDefaultLibCheck: configOptions.skipDefaultLibCheck ?? true, noErrorTruncation: true };
+    config = { path: configPath, sha256: sha256(attached.text), fileNames: [...configResult.fileNames],
+      parserDiagnostics: configResult.errors.map((d) => diagnosticOf(ts, d)) };
+    Object.defineProperty(options, "configFile", { value: attached, enumerable: false });
+  }
+  Object.assign(options, ts.convertToOptionsWithAbsolutePaths({ ...options, ...parsed.options }, absolute));
+  return { argv, roots, options, config };
+}
+
+/** Validate the input projection against the reference runner, never using its
+ * parsed options or selected config roots to set up the candidate. */
 export function jsReferenceProjectionGap(ts: JsCompiler, input: OfficialJsProgramInput): string | undefined {
-  const parsed = ts.parseCommandLine(jsCandidateArgv(input), () => undefined);
-  if (parsed.errors.length || parsed.fileNames.length) return "reference settings have no faithful parser projection";
-  const options = ts.convertToOptionsWithAbsolutePaths(parsed.options, (path) => normalizedAbsolutePath(path, input.vfsCwd));
-  const seen = Object.fromEntries(Object.entries(input.options.effective).filter(([key]) => !harnessMetadata.has(key.toLowerCase())));
-  if (!isDeepStrictEqual(seen, options)) return "parser projection changed the reference runner's in-process options";
+  try {
+    const prepared = candidateProgram(ts, input, jsInputFiles(input, new Map()));
+    if (!("options" in prepared)) return "reference settings have no faithful parser projection";
+    const { options, roots, config } = prepared;
+    const seen = Object.fromEntries(Object.entries(input.options.effective).filter(([key]) => !harnessMetadata.has(key.toLowerCase())));
+    if (!isDeepStrictEqual(seen, options)) return "parser projection changed the reference runner's in-process options";
+    if (!isDeepStrictEqual(roots, input.programRoots)) return "native config parsing did not reproduce the reference runner's root selection";
+    if (config && (config.path !== input.options.configFile?.fileName || config.sha256 !== input.options.configFile?.sha256 || !isDeepStrictEqual(config.fileNames, input.options.configInput?.fileNames))) {
+      return "native config parsing did not preserve the reference runner's config source";
+    }
+  } catch (error) { return `unverified reference input: ${String(error)}`; }
 }
 
 /** Separate Programs with the *same* compiler host, as in compilerImpl.ts. */
 export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput, files: Map<string, string>): JsCandidateRun {
   const reason = jsCandidateInputGap(input);
   if (reason !== undefined) return { status: "uncovered", stage: "input", reason };
-  const argv = jsCandidateArgv(input);
   const originalFiles = new Map(files);
-  const parsed = ts.parseCommandLine(argv, () => undefined);
-  if (parsed.errors.length || parsed.fileNames.length) {
+  let prepared;
+  try { prepared = candidateProgram(ts, input, files); }
+  catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
+  if (!("options" in prepared)) {
     return { status: "uncovered", stage: "invocation", reason: "candidate parser rejected the in-process settings projection; no Program created",
-      parseErrors: parsed.errors.map((d) => diagnosticOf(ts, d)) };
+      parseErrors: prepared.parseErrors };
+  }
+  const { argv, roots, options, config } = prepared;
+  if (roots.length === 0 || options.project !== undefined || options.build !== undefined) {
+    return { status: "uncovered", stage: "invocation", reason: "candidate parser selected an empty-root or different invocation" };
   }
   const cwd = input.vfsCwd;
   const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
-  const options = ts.convertToOptionsWithAbsolutePaths(parsed.options, absolute);
-  if (options.project !== undefined || options.build !== undefined) return { status: "uncovered", stage: "invocation", reason: "candidate parser selected a different invocation" };
-  const roots = [...input.programRoots];
   const defaultLibLocation = "/.ts";
   const read = (path: string) => files.get(absolute(path))?.replace(/^\uFEFF/, "");
   const directories = new Map<string, Set<string>>();
@@ -214,7 +302,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   // This condition uses the *explicit* declaration property, not the getter
   // (composite may request declaration diagnostics without omitting pre).
   if (!(roots.length >= 100 || !!options.skipLibCheck && !!options.declaration)) {
-    const program = ts.createProgram({ rootNames: roots, options: { ...options, traceResolution: false }, host });
+    const program = ts.createProgram({ rootNames: roots, options: { ...options, ...(options.configFile === undefined ? {} : { configFile: options.configFile }), traceResolution: false }, host });
     observe.program("pre", program, host);
     pre = collect(program);
   }
@@ -235,7 +323,9 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
       ...longer!.filter((d) => !shorter.some((other) => ts.compareDiagnostics(d, other) === 0))] }] : post;
   try {
     const phases = validateJsPhaseTrace(observe.finish(pre, post, selected));
-    return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles), options, argv };
+    return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles,
+      config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined),
+      options, argv, ...(config === undefined ? {} : { config }) };
   } catch (error) { return { status: "executed", reason: `candidate diagnostic evidence incomplete: ${String(error)}` }; }
 }
 
@@ -253,6 +343,10 @@ export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesOb
     if (wanted.cwd !== actual.cwd || wanted.cwd !== input.vfsCwd || !isDeepStrictEqual(wanted.roots, actual.roots) ||
         wanted.defaultLib !== "/.ts" || actual.defaultLib !== wanted.defaultLib || wanted.traceResolution !== actual.traceResolution) {
       return `${key}: Program cwd, roots, trace setting or default-library mount disagree`;
+    }
+    if (!isDeepStrictEqual(wanted.configSource, actual.configSource) ||
+        (input.options.configFile !== null && actual.configSource === undefined)) {
+      return `${key}: Program did not retain the original configuration source`;
     }
     if (!isDeepStrictEqual(wanted.groups.map(({ name }) => name), actual.groups.map(({ name }) => name))) {
       return `${key}: legacy diagnostic groups disagree`;

@@ -325,11 +325,13 @@ if (loadError === null) {
       // document; compileFiles receives its parsed options, not that document.
       const config = compileCalls.get(suiteTitle)?.effectiveConfigFile;
       const unit = inputFiles[0];
+      const sourceName = suiteTitle.match(/tests for (tests\/cases\/[^ ]+)/)?.[1];
+      const configInput = sourceName === undefined ? undefined : phaseRunner?.configInput(sourceName);
       const configDocument = config && typeof unit?.content === "string" &&
         /(^|[\\/])(?:tsconfig|jsconfig)\.json$/i.test(unit.unitName) && sha256(unit.content) === config.sha256
         ? { unitName: String(unit.unitName), text: unit.content } : undefined;
       baselineResults.set(suiteTitle, {
-        configDocument,
+        configDocument, configInput,
         configuredName: String(configuredName),
         diagnostics: diagnostics.map((diagnostic) => ({
           code: Number(diagnostic.code),

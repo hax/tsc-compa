@@ -69,6 +69,55 @@ test("invalid parser input stops before Program; config captures never use parse
     .toContain("changed");
 });
 
+test("the published JS checker parses the original config and its dependencies, and chooses the roots", () => {
+  const config = { unitName: "/tsconfig.json", text: `{
+    "extends": "./base.json",
+    "include": ["src/**/*.ts"],
+    "compilerOptions": { "paths": { "*": "*" } }
+  }` };
+  const base = { unitName: "/base.json", content: '{"compilerOptions":{"noLib":true,"noImplicitAny":true}}' };
+  const selected = { unitName: "/src/selected.ts", content: "function f(arg) { return arg; }" };
+  const excluded = { unitName: "/other.ts", content: "const n: string = 123;" };
+  const configIdentity = { fileName: config.unitName, sha256: sha256(config.text), length: config.text.length };
+  const { raw } = fixture();
+  const configCapture: RawOfficialJsProgramInput = {
+    ...raw, rootFiles: [selected.unitName], programRoots: [selected.unitName], configNormalized: true,
+    rootTransform: [{ path: selected.unitName, kind: "verbatim" }],
+    otherFiles: [base.unitName, excluded.unitName],
+    documents: [{ ...selected, partition: "root" }, { ...base, partition: "other" }, { ...excluded, partition: "other" }],
+    observedTree: [base, selected, excluded].map(({ unitName, content }) => ({ path: unitName, sha256: sha256(content) })),
+    rawCompilerOptions: { ...defaults }, rawConfigFile: configIdentity, effectiveConfigFile: configIdentity, configDocument: config,
+    configInput: { configName: config.unitName, sourceSha256: "1".repeat(64), fileNames: [selected.unitName], units: [
+      { name: config.unitName, sha256: configIdentity.sha256 }, ...[base, selected, excluded].map(({ unitName, content }) => ({ name: unitName, sha256: sha256(content) })),
+    ] },
+    harnessSettings: { target: "es2015" },
+    effectiveOptions: { configFilePath: "/tsconfig.json", pathsBasePath: "/", paths: { "*": "*" }, noLib: true,
+      noImplicitAny: true, newLine: 0, skipDefaultLibCheck: true, noErrorTruncation: true, target: 2 },
+  };
+  const input = verifyOfficialJsProgramInput(buildOfficialJsProgramInput(configCapture));
+  const files = new Map(input.tree.map(({ unitName, content }) => [unitName, content]));
+  expect(jsReferenceProjectionGap(compiler, input)).toBeUndefined();
+  const result = executeJsCandidate(compiler, input, files);
+  if (result.status !== "executed" || !("phases" in result)) throw new Error(JSON.stringify(result));
+  expect(result.config).toMatchObject({ path: config.unitName, sha256: configIdentity.sha256, fileNames: [selected.unitName] });
+  expect(result.phases.post.roots).toEqual([selected.unitName]);
+  for (const pass of [result.phases.pre, result.phases.post]) {
+    expect(pass?.configSource).toEqual({ file: config.unitName, sha256: configIdentity.sha256 });
+  }
+  const detached = structuredClone(result.phases);
+  delete detached.pre!.configSource;
+  expect(jsReplayGap(input, result.phases, detached, files)).toContain("original configuration source");
+  expect(result.actual.find(({ code }) => code === 5063)).toMatchObject({ file: "../tsconfig.json", line: 3, col: 41 });
+  expect(result.actual.find(({ code }) => code === 7006)).toMatchObject({ file: "../src/selected.ts" });
+  expect(result.actual.some(({ code }) => code === 2322)).toBe(false);
+  expect(result.phases.post.sources.some(({ file }) => file === config.unitName)).toBe(false);
+  const damaged = structuredClone(input);
+  (damaged.options.configInput!.fileNames as string[]).splice(0, 1, excluded.unitName);
+  expect(() => verifyOfficialJsProgramInput(damaged)).toThrow("config parser selection");
+  const oldCapture = { ...input, options: { ...input.options, configInput: undefined } };
+  expect(executeJsCandidate(compiler, oldCapture, files)).toMatchObject({ status: "uncovered", stage: "input" });
+});
+
 test("missing, partial and inconsistent phase evidence never erase an official reference", () => {
   const { input, raw } = fixture();
   expect(officialJsPhaseEvidence(undefined, input)).toMatchObject({ status: "uncovered" });

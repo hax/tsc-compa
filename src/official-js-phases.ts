@@ -18,6 +18,7 @@ interface JsPhasePass {
   options: Record<string, unknown>;
   declarations: boolean;
   defaultLib: string;
+  configSource?: FileHash;
   sources: FileHash[];
   groups: { name: string; diagnostics: JsPhaseDiagnostic[] }[];
   sorted: JsPhaseDiagnostic[];
@@ -84,6 +85,7 @@ function validatePass(pass: JsPhasePass, name: "pre" | "post", suggestions: bool
     fileHashes(pass.emit.files);
   }
   fileHashes(pass.sources);
+  if (pass.configSource !== undefined) fileHashes([pass.configSource]);
   const plan = ["config", "options", "syntactic", "global", "semantic", ...(pass.declarations ? ["declaration"] : []),
     ...(suggestions ? ["suggestion"] : [])];
   requireEvidence(isDeepStrictEqual(pass.groups.map(({ name }) => name), plan), `invalid ${name} diagnostic group order`);
@@ -150,6 +152,11 @@ export function officialJsPhaseEvidence(value: unknown, input: Pick<OfficialJsPr
       requireEvidence(pass.cwd === input.vfsCwd && isDeepStrictEqual(pass.roots, input.programRoots), "phase cwd/roots disagree with the official input");
       requireEvidence(pass.declarations === (!!input.options.effective.declaration || !!input.options.effective.composite),
         "phase declaration diagnostics disagree with the official input");
+    }
+    const config = input.options.configFile;
+    if (input.options.configInput !== undefined) for (const pass of [trace.pre, trace.post]) if (pass) {
+      requireEvidence(config !== null && pass.configSource?.file === config.fileName && pass.configSource.sha256 === config.sha256,
+        "phase config source differs from the original parsed config");
     }
     requireEvidence(isDeepStrictEqual(trace.post.options, input.options.effective), "phase options disagree with the observed Program options");
     requireEvidence(isDeepStrictEqual(trace.diagnostics.map(baselineShape), input.reference.diagnostics), "selected diagnostics disagree with the actual baseline input");

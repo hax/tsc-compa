@@ -27,6 +27,7 @@ export function phaseObserver(ts) {
       const options = program.getCompilerOptions();
       passes.set(program, { name, cwd: program.getCurrentDirectory(), roots: [...program.getRootFileNames()],
         traceResolution: options.traceResolution ?? null,
+        ...(options.configFile === undefined ? {} : { configSource: { file: options.configFile.fileName, sha256: hash(options.configFile.text) } }),
         options: Object.fromEntries(Object.entries(options).filter(([key, value]) => key !== "configFile" && value !== undefined)),
         declarations: ts.getEmitDeclarations(options),
         defaultLib: host.getDefaultLibLocation(),

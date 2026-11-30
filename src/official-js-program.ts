@@ -97,6 +97,15 @@ export interface OfficialJsConfigDocument {
   text: string;
 }
 
+/** File names and content digests observed before the runner's config parse
+ * partitions the units into roots and auxiliary files. */
+export interface OfficialJsConfigInput {
+  sourceSha256: string;
+  configName: string;
+  units: readonly { name: string; sha256: string }[];
+  fileNames: readonly string[];
+}
+
 export interface OfficialJsProgramOptions {
   /** Official test-case settings applied after fixed harness defaults. */
   harness: Readonly<Record<string, string>>;
@@ -112,6 +121,7 @@ export interface OfficialJsProgramOptions {
    */
   configFile: { fileName: string; sha256: string; length: number } | null;
   configDocument?: OfficialJsConfigDocument;
+  configInput?: OfficialJsConfigInput;
   /** Effective options reported by the Program (`program.getCompilerOptions()`). */
   effective: Readonly<Record<string, unknown>>;
   /** SHA-256 over a canonical serialization of `effective`. */
@@ -242,6 +252,7 @@ export interface RawOfficialJsProgramInput {
   effectiveOptions: Record<string, unknown>;
   effectiveConfigFile?: { fileName: string; sha256: string; length: number } | null;
   configDocument?: OfficialJsConfigDocument;
+  configInput?: OfficialJsConfigInput;
   reference: { path: string | null; sha256: string | null; baselineText: string | null; passed: boolean; failure: string | null };
   officialDiagnostics: readonly OfficialJsProgramDiagnostic[];
   phases?: unknown;
@@ -486,6 +497,35 @@ function verifyConfigDocument(value: unknown, config: OfficialJsProgramOptions["
   return { unitName, text: source };
 }
 
+function verifyConfigInput(value: unknown, config: OfficialJsConfigDocument | undefined,
+  documents: readonly OfficialJsProgramDocument[]): OfficialJsConfigInput | undefined {
+  if (value === undefined) return undefined;
+  if (config === undefined) return fail("config input observation without the original document");
+  const observation = object(value, "options.configInput");
+  if (observation.configName !== config.unitName || !Array.isArray(observation.units) || !Array.isArray(observation.fileNames)) {
+    return fail("invalid original config input observation");
+  }
+  const units = observation.units.map((item, index) => {
+    const unit = object(item, `configInput.units[${index}]`);
+    return { name: text(unit.name, "config unit name"), sha256: hash(unit.sha256, "config unit digest") };
+  });
+  const orderedKey = (items: readonly { name: string; sha256: string }[]) => items.map(({ name, sha256 }) => JSON.stringify([name, sha256])).sort();
+  const expected = [{ name: config.unitName, sha256: sha256(config.text) }, ...documents.map(({ unitName, sha256 }) => ({ name: unitName, sha256 }))];
+  if (canonicalJson(orderedKey(units)) !== canonicalJson(orderedKey(expected))) return fail("config parser units disagree with captured documents");
+  const fileNames = observation.fileNames.map((name) => text(name, "config parser selected file"));
+  const selected = new Set(fileNames);
+  const classified = units.filter(({ name }) => name !== config.unitName).map(({ name, sha256 }) => ({
+    name, sha256, partition: selected.has(normalizedAbsolutePath(name, "/.src")) ? "root" : "other",
+  }));
+  const partitionOrder = (partition: "root" | "other") => canonicalJson(classified.filter((unit) => unit.partition === partition));
+  const observedOrder = (part: "root" | "other") => canonicalJson(documents.filter(({ partition }) => partition === part)
+    .map(({ unitName: name, sha256, partition }) => ({ name, sha256, partition })));
+  if (partitionOrder("root") !== observedOrder("root") || partitionOrder("other") !== observedOrder("other")) {
+    return fail("config parser selection or unit order disagrees with the observed compile inputs");
+  }
+  return { configName: config.unitName, sourceSha256: hash(observation.sourceSha256, "config parser source digest"), units, fileNames };
+}
+
 /** Build a validated record from a runner capture. Nothing is inferred. */
 export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): OfficialJsProgramInput {
   const corpus = raw.corpus === "5.9.3" || raw.corpus === "6.0.3" ? raw.corpus : fail(`unknown corpus ${raw.corpus}`);
@@ -591,6 +631,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
   }
   const effective = { ...raw.effectiveOptions };
   const configDocument = verifyConfigDocument(raw.configDocument, configFile);
+  const configInput = verifyConfigInput(raw.configInput, configDocument, documents);
   const input: OfficialJsProgramInput = {
     schema: OFFICIAL_JS_PROGRAM_SCHEMA,
     version: OFFICIAL_JS_PROGRAM_VERSION,
@@ -618,7 +659,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
       harness: stringMap(raw.harnessSettings, "harnessSettings"),
       raw: raw.rawCompilerOptions === null ? null : { ...raw.rawCompilerOptions },
       configFile,
-      ...(configDocument === undefined ? {} : { configDocument }),
+      ...(configDocument === undefined ? {} : { configDocument }), ...(configInput === undefined ? {} : { configInput }),
       effective,
       effectiveSha256: programOptionsSha256(effective),
     },
@@ -870,6 +911,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
   }
   if (configNormalized !== (configFile !== null)) fail("configNormalized disagrees with the parsed config identity");
   const configDocument = verifyConfigDocument(options.configDocument, configFile);
+  const configInput = verifyConfigInput(options.configInput, configDocument, documents);
   if (programOptionsSha256(effective) !== hash(options.effectiveSha256, "options.effectiveSha256")) {
     fail("effective option hash does not match the recorded options");
   }
@@ -956,7 +998,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     tree,
     links,
     hostMounts,
-    options: { harness, raw: rawOptions, configFile, ...(configDocument === undefined ? {} : { configDocument }), effective, effectiveSha256: options.effectiveSha256 as string },
+    options: { harness, raw: rawOptions, configFile, ...(configDocument === undefined ? {} : { configDocument }), ...(configInput === undefined ? {} : { configInput }), effective, effectiveSha256: options.effectiveSha256 as string },
     reference: {
       path: referencePath,
       sha256: referenceSha,

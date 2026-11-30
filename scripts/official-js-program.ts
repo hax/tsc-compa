@@ -30,6 +30,7 @@ import {
 } from "../src/official-js-program.ts";
 import { sha256 } from "../src/provenance.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
+import { decodeCaseText } from "../src/discover.ts";
 import { verifyDocumentsAgainstExecution } from "./reconcile-official-js-program.ts";
 
 export const PROGRAM_CAPTURE_SOURCE = new URL("./fixtures/official-js-program-capture.mjs", import.meta.url).pathname;
@@ -58,7 +59,7 @@ export interface ProgramCompileCall {
   programRootFiles: string[] | null;
   programSourceNames: string[] | null;
   fullTitle: string;
-  baseline: { configuredName: string; diagnostics: OfficialJsProgramDiagnostic[]; configDocument?: { unitName: string; text: string } } | null;
+  baseline: { configuredName: string; diagnostics: OfficialJsProgramDiagnostic[]; configDocument?: { unitName: string; text: string }; configInput?: RawOfficialJsProgramInput["configInput"] } | null;
   baselinePassed: boolean;
   baselineFailure: string | null;
 }
@@ -210,6 +211,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
     rawConfigFile: record.rawConfigFile ?? null,
     effectiveConfigFile: record.effectiveConfigFile ?? null,
     ...(record.baseline.configDocument === undefined ? {} : { configDocument: record.baseline.configDocument }),
+    ...(record.baseline.configInput === undefined ? {} : { configInput: record.baseline.configInput }),
     ...(record.caseSensitive === undefined ? {} : { caseSensitive: record.caseSensitive }),
     reference: {
       path: reference.path,
@@ -313,7 +315,11 @@ export function reconcileProgramReference(items: readonly OfficialJsProgramInput
       throw new Error(`${item.id}: missing, duplicate or mismatched official execution identity`);
     }
     const title = `${entry.suite} tests for tests/cases/${entry.source}${item.label === "" ? "" : ` (${item.label})`}`;
-    if (item.suiteTitle !== title || sha256(readFileSync(join(checkout, "tests/cases", entry.source))) !== entry.sourceSha256 ||
+    const source = readFileSync(join(checkout, "tests/cases", entry.source));
+    if (item.options.configInput !== undefined && item.options.configInput.sourceSha256 !== sha256(decodeCaseText(source))) {
+      stageGaps.push({ id: item.id, reason: "Config parser did not observe the pinned case source" });
+    }
+    if (item.suiteTitle !== title || sha256(source) !== entry.sourceSha256 ||
         item.reference.path !== entry.reference.path || item.reference.sha256 !== entry.reference.sha256 ||
         item.reference.diagnostics.length !== entry.configuration.execution.diagnosticCount) {
       throw new Error(`${item.id}: capture disagrees with the official source, configured baseline or executed diagnostic count`);

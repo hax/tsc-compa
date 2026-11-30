@@ -21,15 +21,38 @@ function patch(source, name, digest, edit) {
   return source.slice(0, start) + edit(body) + source.slice(end);
 }
 
+function observeConfigParser(source, slot) {
+  const start = source.indexOf("      function makeUnitsFromTest(code, fileName, settings = extractCompilerSettings(code)) {");
+  const end = source.indexOf("\n      }\n      TestCaseParser2.makeUnitsFromTest", start) + 8;
+  const body = source.slice(start, end).replaceAll("\r\n", "\n");
+  if (start < 0 || end <= start || createHash("sha256").update(body).digest("hex") !==
+      "48a31f3109131c377a1708d6024f67b8d52820b623fa5cb6d698ea4ad1648279") {
+    throw new Error("unrecognized pinned runner body: makeUnitsFromTest");
+  }
+  const anchor = "            tsConfigFileUnitData = data;";
+  const tap = `            globalThis.${slot}.configInput(fileName, code, data.name, testUnitData, tsConfig2.fileNames);`;
+  return source.slice(0, start) + replaceOnce(body, anchor, `${tap}\n${anchor}`) + source.slice(end);
+}
+
 export function loadPhaseRunner(entry, source, scratch) {
   const slot = "__tscCompaObserveJsPhases";
   let phases = { status: "uncovered", reason: "no compilerImpl phase observation" };
   let observer;
   let observing = false;
+  const configInputs = new Map();
   const api = {
     localBaseline(file) {
       if (file.split(/[\\/]/).includes("..") || /^[\\/]/.test(file)) throw new Error("invalid local baseline path");
       return `${scratch}/${file}`;
+    },
+    configInput(fileName, source, configName, units, fileNames) {
+      // This parser may run at registration, before an instance's before hook.
+      // Store only identifiers and digests; never duplicate the corpus text.
+      if (/(^|[\\/])tests[\\/]cases[\\/]/.test(fileName)) {
+        configInputs.set(fileName.replaceAll("\\", "/"), { sourceSha256: createHash("sha256").update(source).digest("hex"),
+          configName, units: units.map(({ name, content }) => ({ name, sha256: createHash("sha256").update(content).digest("hex") })),
+          fileNames: [...fileNames] });
+      }
     },
     begin() { observing = true; phases = { status: "uncovered", reason: "compilerImpl did not finish a Program" }; },
     take() { observing = false; return phases; },
@@ -76,13 +99,14 @@ export function loadPhaseRunner(entry, source, scratch) {
       return body;
     });
     code = patched;
+    try { code = observeConfigParser(code, slot); } catch { /* older observations still have phase evidence */ }
   } catch (error) { unavailable = error.message; }
   globalThis[slot] = api;
   const mod = new Module(entry);
   mod.filename = entry;
   mod.paths = Module._nodeModulePaths(dirname(entry));
   mod._compile(code, entry);
-  return { harness: mod.exports, begin: () => api.begin(), take: () => {
+  return { harness: mod.exports, configInput: (fileName) => configInputs.get(fileName), begin: () => api.begin(), take: () => {
     const observation = api.take();
     return unavailable === undefined ? observation : { status: "uncovered", reason: unavailable };
   } };

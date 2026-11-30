@@ -24,11 +24,20 @@ function optional(path: string): unknown {
   }
 }
 
+// Digests of lib/typescript.js extracted from the npm archives after
+// checking the archives against their SHA-512 entries in bun.lock.
+const candidateDigests: Record<OfficialJsVersion, string> = {
+  "5.9.3": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
+  "6.0.3": "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39",
+};
+
 function identity(version: OfficialJsVersion) {
   const module = jsCandidates[version];
   if (module === undefined) throw new Error(`unsupported JS candidate ${version}`);
   const path = realpathSync(Bun.resolveSync(module, import.meta.dir));
-  return { module, version, path, sha256: sha256(readFileSync(path)) };
+  const digest = sha256(readFileSync(path));
+  if (digest !== candidateDigests[version]) throw new Error(`installed TypeScript ${version} does not match the locked release`);
+  return { module, version, path, sha256: digest };
 }
 
 // Each synchronous compiler call runs in its own bounded local process. A
@@ -64,7 +73,8 @@ async function worker() {
   if (reference.status !== "observed") throw new Error("unverified reference phase passed replay boundary");
   let reason = jsReplayGap(input, reference, result.phases, files);
   let expected;
-  if (!reason) try { expected = jsPhaseDiagnostics(reference, input.vfsCwd, files); }
+  if (!reason) try { expected = jsPhaseDiagnostics(reference, input.vfsCwd, files,
+    input.options.configFile && input.options.configDocument ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined); }
   catch (error) { reason = `official diagnostic position unverified: ${String(error)}`; }
   console.log(JSON.stringify({ ...result, expected, reason }));
 }
@@ -118,8 +128,8 @@ function main() {
       input: JSON.stringify({ input, checkout: resolve(checkout), version: candidate.version, sha256: candidate.sha256 }),
       encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024,
     });
-    if (run.status !== 0) {
-      const failure = processFailure(run, 1);
+    const failure = processFailure(run, 1);
+    if (run.status !== 0 || run.error !== undefined) {
       const coverage: CaseCoverage = failure === undefined ? uncovered("invocation", "candidate process did not return usable evidence", true)
         : { result: failure.kind === "deadline" ? "timeout" : "crash", restored: true, executed: true };
       skipped(id, coverage, { reference: input.reference, referencePhases: phases,
@@ -146,12 +156,18 @@ function main() {
     coverage: row.inputCapture === "uncovered" ? uncovered("input", row.reason) : uncovered("invocation", "not-selected"),
   });
   const coverage = countCoverage(details.map((row) => row.coverage), reconciliation.officialInstances);
-  const metrics = summarize([...cases.values()], { suite: "official-js-program", corpus: version, mode: "official", verdictEligible: false,
+  const executionFailures = evidence.flatMap(({ id, failure }) => {
+    const outcome = cases.get(id)?.coverage;
+    if (outcome?.result !== "crash" && outcome?.result !== "timeout") return [];
+    return [{ id, side: "candidate" as const, status: outcome.result, reason: JSON.stringify(failure) }];
+  });
+  const metrics = summarize([...cases.values()], { executionFailures, suite: "official-js-program", corpus: version, mode: "official", verdictEligible: false,
     adapter: "js-program-replay", expectationSource: "official-baseline", tscVersion: version,
     tscBin: join(resolve(checkout), "built/local/run.js"), selectedCases: inputs.length, generatedAt: new Date().toISOString(), coverage,
     tools: { runner: process.execPath, platform: `${process.platform}/${process.arch}`, candidate,
       reference: { version, path: join(resolve(checkout), "built/local/run.js"), sha256: reconciliation.runnerSha256 } },
   });
+  for (const profile of ["compatibility", "strict"] as const) metrics.comparison[profile].fail += coverage.crashed + coverage.timedOut;
   const summary = { selected: inputs.length, captured: reconciliation.inputCaptures, missingInput: reconciliation.inputGaps,
     notSelected: reconciliation.inputCaptures - inputs.length, coverage };
   mkdirSync(out, { recursive: true });
