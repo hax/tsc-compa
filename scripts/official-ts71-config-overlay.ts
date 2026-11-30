@@ -145,8 +145,24 @@ const bindingCases = {
   },
 } satisfies Record<string, { name: string; options: Readonly<Record<string, unknown>>; files: readonly BindingFile[];
   resolution: BindingResolution | null; hashes: { types: string; symbols: string }; emit: { hash: string; path: string; source: string } | null }>;
+const compositeEmitCases = {
+  "compiler/declarationEmitWithComposite.ts#default": {
+    name: "declarationEmitWithComposite", options: { ...target, module: "commonjs", composite: true },
+    hashes: { types: "69d3ae793a222eb1d0d435c78ac3b135a516aa88305390290b42c3adc63b4020",
+      symbols: "48ee49f275fa38b67ce8ddf894d1916d35c5fa998325c63ee7ec81546ef3345f",
+      js: "d71a8de2c5fc28f890aeaa262837197c52c7a29dbffec26fd3bc706a3469a9ca" },
+    jsPath: "/foo/out/test.js", fullPaths: true,
+  },
+  "compiler/declarationEmitToDeclarationDirWithCompositeOption.ts#default": {
+    name: "declarationEmitToDeclarationDirWithCompositeOption", options: { ...target, module: "commonjs", composite: true },
+    hashes: { types: "dd7c66b3226ccd703c9c6066f1c879e29f19c279a86d86d7fa39f1d166d25308",
+      symbols: "d79668d64a548b89bd0c060e1ea55b72152465bd9e85ae16c14b6bc4ee6fff83",
+      js: "81c11c361fa0ce8d028510e9e0e4bfd1dd40ab6798027b85f00f45cbe6e21d36" },
+    jsPath: "/foo/test.js", fullPaths: false,
+  },
+};
 const reviewed = [...variants, { id: emitCase, options: target }, { id: typesCase, options: {} },
-  ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases, ...noEmitCases, ...bindingCases }).map(([id, { options }]) => ({ id, options }))];
+  ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases, ...noEmitCases, ...bindingCases, ...compositeEmitCases }).map(([id, { options }]) => ({ id, options }))];
 
 const directiveNames: Readonly<Record<string, string>> = {
   allowjs: "allowJs", composite: "composite", declaration: "declaration", incremental: "incremental", jsx: "jsx",
@@ -244,6 +260,27 @@ export function checkEmitSections(baselineText: string, expected: readonly { pat
   return { entries, outputSha256: sha256(JSON.stringify(entries)) };
 }
 
+// The runner inserts exactly two CRLFs between JS and declaration groups.
+// Do not trim the emitted file's own trailing bytes or accept a DTS error
+// section whose independent recheck this helper has not reproduced.
+export function checkCompositeEmit(baselineText: string, paths: readonly [string, string], source: string, fullPaths: boolean,
+  emitted: ReadonlyMap<string, { text: string; sourceFileName?: string }>) {
+  const headers = [...baselineText.matchAll(/^\/\/\/\/ \[([^\]\r\n]+)\]\r\n/gm)];
+  const [js, dts] = headers.slice(1);
+  if (paths[0] === paths[1] || !/\.[cm]?js$/.test(paths[0]) || !/\.d\.[cm]?ts$/.test(paths[1]) || headers.length !== 3 || headers[0]?.[1] !== posix.basename(source) || !js || !dts || emitted.size !== 2) {
+    throw new Error(`组合输出段与官方基线不同：${[...emitted.keys()].join(", ")}`);
+  }
+  const jsSegment = baselineText.slice(js.index + js[0].length, dts.index);
+  if (!jsSegment.endsWith("\r\n\r\n")) throw new Error("组合输出组间分隔符不符");
+  const texts = [jsSegment.slice(0, -4), baselineText.slice(dts.index + dts[0].length)];
+  return paths.map((path, index) => {
+    const actual = emitted.get(path);
+    if ([js, dts][index]?.[1] !== (fullPaths ? path : posix.basename(path)) || !actual ||
+        actual.sourceFileName !== source || actual.text !== texts[index]) throw new Error(`组合输出路径、来源或字节不同：${path}`);
+    return { path, source, sha256: sha256(actual.text) };
+  });
+}
+
 async function checkTypedBaseline(checkout: string, project: Project, emitted: Awaited<ReturnType<Project["program"]["emitToString"]>>["outputFiles"]) {
   const types = baseline(checkout, "tsconfigSimpleTest.types", typedBaselines.types);
   const symbols = baseline(checkout, "tsconfigSimpleTest.symbols", typedBaselines.symbols);
@@ -308,7 +345,7 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
   const api = new API({ cwd: receipt.cwd, useCaseSensitiveFileNames: receipt.caseSensitive });
   const snapshots: Snapshot[] = [];
   try {
-    const open = async (config: typeof post, isPre: boolean) => {
+    const open = async (config: typeof post, isPre: boolean, noCheck = false) => {
       const snapshot = await api.createSnapshot({ openProjects: [activePath], ensurePrograms: true,
         fileSystem: createFileSystemWithLib([...files, [activePath, config.text]], { symlinks }) });
       snapshots.push(snapshot);
@@ -318,7 +355,7 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       if (!isDeepStrictEqual(roots, receipt.rootFiles)) throw new Error("实际项目入口与官方不同（含顺序）");
       const { configFilePath, ...actual } = project.program.getCompilerOptions();
       const { configFilePath: original, ...expected } = receipt.compilerOptions;
-      const expectedOptions = { ...expected, ...(isPre ? { traceResolution: false } : {}), configFilePath: activePath };
+      const expectedOptions = { ...expected, ...(isPre ? { traceResolution: false } : {}), ...(noCheck ? { noCheck: true } : {}), configFilePath: activePath };
       const actualOptions = { ...actual, configFilePath };
       optionDifferences = [...new Set([...Object.keys(expectedOptions), ...Object.keys(actualOptions)])].sort().flatMap((name) => {
         const want = (expectedOptions as Record<string, unknown>)[name], got = (actualOptions as Record<string, unknown>)[name];
@@ -447,6 +484,25 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0,
         checks: { assertion: "bindings-types-symbols-emit", baselines: { ...hashes, js: emit?.hash ?? null }, ...bindings, outputs } } as const;
+    }
+    const composite = compositeEmitCases[entry.id as keyof typeof compositeEmitCases];
+    if (composite) {
+      if (expected.length || receipt.compilerOptions.declaration === true) throw new Error("该组合输出核对只支持无需独立重编译声明的 composite 用例");
+      const { name, hashes, jsPath, fullPaths } = composite;
+      const source = "/foo/test.ts";
+      const bindings = await checkOverlayBindings(postProject, [{ path: source, label: source }], null, {
+        types: baseline(checkout, `${name}.types`, hashes.types), symbols: baseline(checkout, `${name}.symbols`, hashes.symbols),
+      });
+      const emitBaseline = baseline(checkout, `${name}.js`, hashes.js);
+      const outputs = checkCompositeEmit(emitBaseline, [jsPath, "/foo/out/test.d.ts"], source, fullPaths, emitted);
+      const noCheck = virtualInheritedConfig(input, { ...compilerOptions, noCheck: true });
+      const unchecked = await (await open(noCheck, false, true)).program.emitToString();
+      if (unchecked.emitSkipped || unchecked.diagnostics.length) throw new Error("noCheck 未成功生成产物");
+      const uncheckedOutputs = checkCompositeEmit(emitBaseline, [jsPath, "/foo/out/test.d.ts"], source, fullPaths, unchecked.outputFiles);
+      if (!isDeepStrictEqual(outputs, uncheckedOutputs)) throw new Error("noCheck 输出与完整检查不同");
+      return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+        overlays: { pre, post, noCheck }, roots: receipt.rootFiles, diagnostics: 0,
+        checks: { assertion: "composite-js-declaration-emit", baselines: hashes, ...bindings, outputs, uncheckedOutputs } } as const;
     }
     const emitAudit = multiEmitCases[entry.id as keyof typeof multiEmitCases];
     if (emitAudit) {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { API } from "typescript-7-1/async";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
-import { checkEmitSections, overlayOptionsFromSettings, virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
+import { checkCompositeEmit, checkEmitSections, overlayOptionsFromSettings, virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
 import { bindingBaselineSections } from "../scripts/official-ts71-overlay-bindings.ts";
 import type { ProjectInput } from "../src/project-input.ts";
 import { sha256 } from "../src/provenance.ts";
@@ -56,6 +56,20 @@ test("duplicate emit basenames stay attached to their expected paths and source 
   expect(() => checkEmitSections(baseline, expected, files)).toThrow("JS 文件路径、源或字节与官方基线不同");
 });
 
+test("composite output checks both files, without absorbing a separate declaration diagnostic section", () => {
+  const source = "/foo/test.ts";
+  const paths = ["/foo/test.js", "/foo/out/test.d.ts"] as const;
+  const [js, dts] = ["export {};\r\n", "export interface Foo {}\r\n"];
+  const baseline = `//// [test.ts]\r\nsource\r\n\r\n//// [test.js]\r\n${js}\r\n\r\n//// [test.d.ts]\r\n${dts}`;
+  const outputs = new Map([[paths[0], { text: js, sourceFileName: source }], [paths[1], { text: dts, sourceFileName: source }]]);
+  expect(checkCompositeEmit(baseline, paths, source, false, outputs).map(({ sha256 }) => sha256)).toEqual([sha256(js), sha256(dts)]);
+  expect(() => checkCompositeEmit(baseline, paths, source, true, outputs)).toThrow("路径、来源或字节不同");
+  expect(() => checkCompositeEmit(baseline + "\r\n\r\n//// [DtsFileErrors]\r\nTS5011\r\n", paths, source, false, outputs)).toThrow("组合输出段");
+  expect(() => checkCompositeEmit(baseline.replace(`${js}\r\n\r\n`, `${js}\r\n`), paths, source, false, outputs)).toThrow("路径、来源或字节不同");
+  outputs.set(paths[1], { text: dts, sourceFileName: "/other/test.ts" });
+  expect(() => checkCompositeEmit(baseline, paths, source, false, outputs)).toThrow("路径、来源或字节不同");
+});
+
 test("explicit harness settings stay distinct from original config options", () => {
   expect(overlayOptionsFromSettings({ target: "ES2015", module: "Preserve", noimplicitany: "false", types: "*",
     filename: "/a.ts", notypesandsymbols: "true" })).toEqual({ target: "es2015", module: "preserve", noImplicitAny: false, types: ["*"] });
@@ -94,9 +108,9 @@ test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 off
     execFileSync(process.execPath, [script, pinnedCheckout!, output, "--all-embedded"]);
     const report = JSON.parse(readFileSync(output, "utf8"));
     expect(report).toMatchObject({ mode: "virtual-inherited-config", originalInvocation: false, coverageComplete: false,
-      officialInstances: 97, verified: 21, selected: 97, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
+      officialInstances: 97, verified: 23, selected: 97, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
     expect(report.rows.map(({ id }: { id: string }) => id).sort()).toEqual(embeddedScope.cases.map(({ id }) => id).sort());
-    expect(report.rows.filter(({ status }: { status: string }) => status === "verified-with-overlay")).toHaveLength(21);
+    expect(report.rows.filter(({ status }: { status: string }) => status === "verified-with-overlay")).toHaveLength(23);
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
     expect(byId.get("compiler/pathMappingWithoutBaseUrl2.ts#default")).toMatchObject({
       status: "verified-with-overlay", diagnostics: 0,
@@ -150,6 +164,19 @@ test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 off
         { file: "named-import.ts", rows: [">blah : 1", ">value : 1", ">blah : 1"] },
         { file: "some-path/index.d.ts", rows: [">blah : 1"] },
       ] } });
+    for (const [name, jsPath] of [["declarationEmitWithComposite", "/foo/out/test.js"],
+      ["declarationEmitToDeclarationDirWithCompositeOption", "/foo/test.js"]]) {
+      const outputs = [{ path: jsPath, source: "/foo/test.ts", sha256: "ef1f170ad28f2d870a474d2f96ae353d770fff5f20e642cd8f9b6f1d7742df13" },
+        { path: "/foo/out/test.d.ts", source: "/foo/test.ts", sha256: "0d32ec031e3ce5e72ea1fa4ee49bd8028ee26a2418bce1991fbbbacd575aa328" }];
+      expect(byId.get(`compiler/${name}.ts#default`)).toMatchObject({ status: "verified-with-overlay", diagnostics: 0,
+        checks: { assertion: "composite-js-declaration-emit", outputs, uncheckedOutputs: outputs,
+          types: [{ file: "/foo/test.ts", rows: [">x : number", ">Foo : Foo"] }],
+          symbols: [{ file: "/foo/test.ts", rows: [">Foo : Symbol(Foo, Decl(test.ts, 0, 0))", ">x : Symbol(Foo.x, Decl(test.ts, 0, 15))", ">Foo : Symbol(Foo, Decl(test.ts, 0, 0))"] }] } });
+    }
+    // The similarly named `declaration: true` case checks a second Program
+    // whose config diagnostic must not be mistaken for output text.
+    expect(byId.get("compiler/declarationEmitToDeclarationDirWithDeclarationOption.ts#default")).toMatchObject({
+      status: "unverified", diagnosticsMatch: true });
     expect(byId.get("compiler/pathMappingBasedModuleResolution6_node.ts#default")).toMatchObject({ status: "unverified",
       diagnosticsMatch: true, overlays: { post: { path: "c:/root/src/tsconfig-cli.json" } } });
     expect(byId.get("conformance/moduleResolution/bundler/bundlerOptionsCompat.ts#default")).toMatchObject({ status: "unverified",
