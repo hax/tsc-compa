@@ -3,12 +3,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
-import { mapDiagnostic } from "../src/adapters/project-async.ts";
+import { formatBlock, mapDiagnostic } from "../src/adapters/project-async.ts";
 import type { ApiDiagnosticResponse } from "../src/adapters/ts7-api.ts";
 import { restoreOfficialCompilerCase } from "../src/case.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { decodeCaseText } from "../src/discover.ts";
-import { formatDiagnosticHeader } from "../src/diagnostic.ts";
+import { formatDiagnostics } from "typescript-7-1/async";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCompilerProgramInput } from "../src/official-runner-boundary.ts";
@@ -47,6 +47,7 @@ function readReference(checkout: string, entry: OfficialInventoryEntry, cwd: str
   const executed = ref.runnerDiagnostics;
   const structured = (): ReferenceEvidence | undefined => {
     if (executed === undefined) return undefined;
+    if (executed.length !== ref.runnerDiagnosticCount) return { status: "uncovered", reason: "官方结构化诊断数量与运行记录不符" };
     if (executed.some((diagnostic) => diagnostic.code <= 0)) {
       return { status: "uncovered", reason: "固定运行器返回无标准诊断码的 Program 附加信息，当前不能做兼容判定" };
     }
@@ -56,8 +57,12 @@ function readReference(checkout: string, entry: OfficialInventoryEntry, cwd: str
       for (const child of [...(d.messageChain ?? []), ...(d.relatedInformation ?? [])]) collect(child);
     };
     executed.forEach(collect);
-    const diagnostics = executed.map((raw) => mapDiagnostic(raw, "/", raw, [...bundled]));
-    return { status: "ok", outcome: { diagnostics, fullText: diagnostics.map(formatDiagnosticHeader).join("\n") } };
+    const libraryFiles = [...bundled];
+    const host = { getCurrentDirectory: () => "/", getCanonicalFileName: (fileName: string) => fileName, getNewLine: () => "\n" };
+    const diagnostics = executed.map((raw) => ({ ...mapDiagnostic(raw, "/", raw, libraryFiles),
+      fullText: formatBlock(raw, "/", (items, h) => formatDiagnostics(items as Parameters<typeof formatDiagnostics>[0], h), host),
+    }));
+    return { status: "ok", outcome: { diagnostics, fullText: diagnostics.map((d) => d.fullText).join("\n") } };
   };
   if (ref.status === "official-run-diagnostics") return structured() ?? { status: "uncovered", reason: "官方执行诊断缺失" };
   if (ref.status !== "baseline-file" || ref.path === null || ref.sha256 === null) {
@@ -76,10 +81,20 @@ function readReference(checkout: string, entry: OfficialInventoryEntry, cwd: str
   if (result.status === "ok" && ref.runnerDiagnosticCount !== undefined && result.diagnostics.length !== ref.runnerDiagnosticCount) {
     return { status: "uncovered", reason: `基线解析得到 ${result.diagnostics.length} 条诊断；固定运行器实际返回 ${ref.runnerDiagnosticCount} 条` };
   }
-  // The pinned published baseline is still the first reference. The actual
-  // official runner's structured response is reliable for the forms the text
-  // parser cannot read (pretty output and position placeholders).
-  return result.status === "ok" ? { status: "ok", outcome: result } : structured() ?? { status: "uncovered", reason: result.reason };
+  // Published baseline bytes authenticate the reference, but its rendered
+  // summary omits spans, related diagnostics and nested message chains. When
+  // both forms are usable, verify the summary's diagnostic identities before
+  // comparing the richer official runner data. Do not synthesize absent spans.
+  if (executed !== undefined) {
+    if (result.status === "ok") {
+      const identity = (d: { code: number; category?: number }) => `${d.code}:${d.category}`;
+      if (JSON.stringify(result.diagnostics.map(identity).sort()) !== JSON.stringify(executed.map(identity).sort())) {
+        return { status: "uncovered", reason: "基线诊断码或类别与官方运行器的结构化记录不一致" };
+      }
+    }
+    return structured()!;
+  }
+  return result.status === "ok" ? { status: "ok", outcome: result } : { status: "uncovered", reason: result.reason };
 }
 
 /**

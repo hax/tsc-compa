@@ -167,6 +167,21 @@ test("an executed official structured reference preserves spans, chains and rela
     expect(await planned.restore()).toMatchObject({ status: "ok" });
     expect(await planned.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ file: ".src/a.ts", line: 0, col: 0, width: 1,
       code: 2322, messageChain: { children: [{ code: 6203 }] }, related: [{ code: 6203 }] }] } });
+    const baselinePath = "compiler/ordinary.errors.txt";
+    const baseline = "a.ts(1,1): error TS2322: Type mismatch.\n";
+    const baselineFile = join(checkout, "tsc/testdata/baselines/reference", baselinePath);
+    mkdirSync(dirname(baselineFile), { recursive: true });
+    writeFileSync(baselineFile, baseline);
+    const fromBaseline = (code: number) => officialProjectCase(checkout, { ...inventoryEntry, reference: { status: "baseline-file", path: baselinePath,
+      sha256: sha256(baseline), reason: null, runnerDiagnosticCount: 1, runnerDiagnostics: [{ ...diagnostic, code }] } });
+    const matching = fromBaseline(2322);
+    expect((await matching.restore()).status).toBe("ok");
+    expect(await matching.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ width: 1, code: 2322, related: [{ code: 6203 }] }] } });
+    const contradicted = fromBaseline(2323);
+    expect((await contradicted.restore()).status).toBe("ok");
+    expect(await contradicted.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("诊断码或类别") });
+    writeFileSync(baselineFile, "tampered");
+    expect(await matching.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("摘要不符") });
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
 
