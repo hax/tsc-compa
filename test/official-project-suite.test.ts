@@ -183,7 +183,7 @@ test("uncovered project rows report the actual unsupported operation as well as 
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
 
-test("byte-exact invalid UTF-8 is a transport gap, not a source hash mismatch or restored replacement text", async () => {
+test("byte-exact invalid UTF-8 is admitted only through the pinned raw-byte Program path", async () => {
   const checkout = mkdtempSync(join(tmpdir(), "tsc-official-invalid-utf8-"));
   try {
     const source = "compiler/invalid-utf8.ts";
@@ -192,7 +192,9 @@ test("byte-exact invalid UTF-8 is a transport gap, not a source hash mismatch or
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]));
     const original = { ...entry(source, {}), sourceSha256: sha256(bytes) };
-    expect(await officialProjectCase(checkout, original).restore()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("无效 UTF-8 字节") });
+    expect(await officialProjectCase(checkout, original).restore()).toMatchObject({
+      status: "uncovered", reason: expect.stringContaining("raw source bytes require the pinned official Program receipt path"),
+    });
     expect(await officialProjectCase(checkout, { ...original, sourceSha256: sha256(bytes.toString("utf8")) }).restore())
       .toMatchObject({ status: "uncovered", reason: expect.stringContaining("摘要不符") });
   } finally { rmSync(checkout, { recursive: true, force: true }); }

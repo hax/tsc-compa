@@ -9,7 +9,7 @@
 // --build、watch 等）只能由真正的 CLI 执行；async 路径明确返回 executed:false
 // 的 skip，交给 runner 另选 CLI。
 
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import type {
@@ -18,9 +18,10 @@ import type {
   ApiFormatHost,
   ApiProgramLike,
 } from "./ts7-api.ts";
-import { isVirtualDrivePath, projectUsesVirtualDrive, validateProjectInput, type ProjectInput } from "../project-input.ts";
+import { isVirtualDrivePath, programRawByteFiles, projectUsesVirtualDrive, validateProjectInput, type ProjectInput } from "../project-input.ts";
 import { sha256 } from "../provenance.ts";
 import { programReceiptHash, programWireOptions, programOwnedSourceLookup, virtualProgramPath } from "../program-receipt.ts";
+import { extractPinnedSourceFileBytes, pinnedSourceFileContentHash, pinnedTs7RawByteTransport, type RawByteTransportIdentity } from "../program-byte-receipt.ts";
 import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, ProgramPassReceipt, RelatedDiagnostic } from "../types.ts";
 
 export interface ProjectApiSnapshotLike {
@@ -64,7 +65,7 @@ export interface ProjectApiClientLike extends ApiClientLike {
 export interface RequestFileSystemLike {
   kind: "full" | "layer";
   files: Record<string, string>;
-  symlinks?: Record<string, { target: string }>;
+  symlinks?: Record<string, { target: string; host?: boolean }>;
 }
 
 export type ProjectAsyncModule = {
@@ -79,7 +80,7 @@ export type ApiDiagnosticFormatter = (
 
 export interface ProjectExecutionOptions {
   /** 虚拟文件系统构造器；默认官方 `createFileSystemWithLib`。 */
-  createFileSystem?: (files: readonly (readonly [string, string])[], options: { symlinks?: Record<string, { target: string }> }) => RequestFileSystemLike;
+  createFileSystem?: (files: readonly (readonly [string, string])[], options: { symlinks?: Record<string, { target: string; host?: boolean }> }) => RequestFileSystemLike;
   formatter?: ApiDiagnosticFormatter;
   /** Exact files from the candidate SDK's declaration-library directory. */
   sdkLibraryFiles?: readonly string[];
@@ -95,6 +96,8 @@ export interface ProjectExecutionOptions {
   programCwd?: string;
   /** Internal cancellation: remove per-case temporary state after a deadline. */
   signal?: AbortSignal;
+  /** Set only by a built-in adapter that has verified the pinned SDK/backend. */
+  allowRawByteTransport?: boolean;
 }
 
 export interface ProjectAsyncOptions extends ProjectExecutionOptions {
@@ -537,19 +540,60 @@ export async function executeOfficialProgramInput(
   let prePass: ProgramPass | undefined;
   let postPass: ProgramPass | undefined;
   let executed = false;
+  let rawScratch: string | undefined;
+  const removeRawScratch = (): void => {
+    if (rawScratch === undefined) return;
+    try { rmSync(rawScratch, { recursive: true, force: true }); } catch {}
+    rawScratch = undefined;
+  };
+  options.signal?.addEventListener("abort", removeRawScratch, { once: true });
   try {
     const files = new Map<string, string>();
-    const symlinks: Record<string, { target: string }> = {};
+    const symlinks: Record<string, { target: string; host?: boolean }> = {};
+    const rawPaths = new Set(programRawByteFiles(input).map((file) => virtualProgramPath(file.path)));
     for (const file of input.files) {
       const path = anchoredPath(root, file.path);
       if (file.kind === "symlink") symlinks[path] = { target: symlinkTarget(root, path, file.target) };
-      else files.set(path, file.text);
+      else if (!rawPaths.has(path)) files.set(path, file.text);
+    }
+    const rootFileNames = input.invocation.files.map((file) => anchoredPath(root, file));
+    const rawUnits = programRawByteFiles(input);
+    let rawTransport: RawByteTransportIdentity | undefined;
+    if (rawUnits.length > 0) {
+      if (rawUnits.length !== 1) throw new Error("当前只承认一个已核实的 official raw-byte 单元");
+      if (options.allowRawByteTransport !== true) {
+        throw new Error("当前 API 传输不是已核实的 TS 7.1 beta SDK/原生后端，拒绝 raw-byte 交付");
+      }
+      const raw = rawUnits[0]!;
+      rawTransport = pinnedTs7RawByteTransport();
+      if (rawTransport === undefined) throw new Error("当前后端不是已核实的 TS 7.1 beta SDK/原生后端，拒绝 raw-byte 交付");
+      if (options.createFileSystem !== undefined || options.sdkLibraryFiles === undefined) {
+        throw new Error("raw-byte 交付只适用于内置官方 fs 与已核实的 SDK 声明库");
+      }
+      const virtualRawPath = anchoredPath(root, raw.path);
+      if (!rootFileNames.includes(virtualRawPath)) throw new Error("raw-byte 单元不是 Program 入口");
+      if (Object.keys(symlinks).length > 0) throw new Error("raw-byte 交付暂不与其他符号链接组合");
+      // Keep the host mount target realpath-stable so the pinned SDK does not
+      // observe a different spelling of the same adapter-owned file.
+      rawScratch = mkdtempSync(join(tmpdir(), `${options.tempPrefix ?? DEFAULT_TEMP_PREFIX}raw-bytes-`));
+      const scratchRoot = realpathSync(rawScratch);
+      const hostFile = join(scratchRoot, "source");
+      const bytes = Buffer.from(raw.contentBase64, "base64");
+      writeFileSync(hostFile, bytes, { flag: "wx", mode: 0o600 });
+      const hostSha256 = sha256(bytes);
+      const verifyHost = () => sha256(readFileSync(hostFile)) === hostSha256;
+      if (!verifyHost()) throw new Error("raw-byte 临时文件写入后摘要不一致");
+      // Keep the text copy out of the VFS; the single adapter-owned host mount
+      // is the source of bytes for the pinned backend.
+      // The only host:true mount is this adapter-owned path at the verified
+      // virtual root. The caller never supplies a host path or a mount target.
+      symlinks[virtualRawPath] = { target: hostFile, host: true } as never;
+      if (!verifyHost()) throw new Error("raw-byte 临时文件在交付前被修改");
     }
     const fsOptions = Object.keys(symlinks).length === 0 ? {} : { symlinks };
     const fileSystem = options.createFileSystem
       ? options.createFileSystem([...files], fsOptions)
       : (await import("typescript-7-1/fs")).createFileSystemWithLib([...files], fsOptions);
-    const rootFileNames = input.invocation.files.map((file) => anchoredPath(root, file));
     if (fileSystem.kind !== "full") throw new Error("official Program requires an isolated full VFS");
     const deliveredVfs = (fs = fileSystem) => programReceiptHash({ files: fs.files,
       symlinks: Object.fromEntries(Object.entries(fs.symlinks ?? {}).filter(([, link]) => !("host" in link && link.host === true))
@@ -571,9 +615,13 @@ export async function executeOfficialProgramInput(
       if (aborted()) throw new Error("official Program 请求已取消");
       const requested = { rootFiles: rootFileNames, compilerOptions: programWireOptions(compilerOptions, cwdRoot) };
       const sentTrees: (string | undefined)[] = [];
+      let rawRequestSha256: string | undefined;
       const programSnapshot = await observeSnapshotRequest(api, (params) => {
         const wire = (params as { fileSystem?: RequestFileSystemLike } | undefined)?.fileSystem;
         sentTrees.push(wire?.kind === "full" && programReceiptHash(wire) === fullRequestVfsSha256 ? deliveredVfs(wire) : undefined);
+        if (rawUnits.length > 0 && wire?.kind === "full" && programReceiptHash(wire) === fullRequestVfsSha256) {
+          rawRequestSha256 = programReceiptHash(wire);
+        }
       }, () => api.createSnapshot({ fileSystem, createPrograms: [requested], ensurePrograms: true }));
       executed = true;
       if (aborted()) {
@@ -593,6 +641,7 @@ export async function executeOfficialProgramInput(
         if (project !== undefined && program.id !== undefined && programSnapshot.id !== undefined && program.getSourceFile !== undefined && program.getSourceFileNames !== undefined) {
           const loadedOwnedFiles: string[] = [];
           const observedOwnedFileHashes: Record<string, string> = {};
+          const rawSources = new Map<string, { text: string }>();
           const hashesByKey = new Map<string, string>();
           const hashesByOwnedPath = new Map<string, string>();
           // One enumeration per pass, then one cached SDK read per distinct loaded
@@ -605,6 +654,7 @@ export async function executeOfficialProgramInput(
             if (hashesByKey.has(sourceKey(path))) continue;
             const source = await program.getSourceFile(name);
             if (source === undefined) throw new Error(`official Program 没有返回已加载用例文件：${name}`);
+            rawSources.set(sourceKey(path), source);
             const hash = sha256(source.text);
             loadedOwnedFiles.push(path);
             observedOwnedFileHashes[path] = hash;
@@ -616,11 +666,35 @@ export async function executeOfficialProgramInput(
             const hash = owned === undefined ? undefined : hashesByOwnedPath.get(sourceKey(owned.path));
             return hash === undefined ? [] : [[path, hash]];
           }));
+          let rawByteReceipts: NonNullable<ProgramPassReceipt["rawByteReceipts"]> | undefined;
+          if (rawUnits.length > 0) {
+            const rawPath = rawUnits[0]!.path;
+            const virtualRawPath = anchoredPath(root, rawPath);
+            const source = rawSources.get(sourceKey(virtualRawPath)) ?? await program.getSourceFile(virtualRawPath);
+            if (source === undefined) throw new Error("official Program 没有返回 raw-byte 单元");
+            const captured = extractPinnedSourceFileBytes(source);
+            if (captured === undefined) throw new Error("无法从已核实的 SDK SourceFile 读取原始字节");
+            if (captured.length !== rawUnits[0]!.size || sha256(captured) !== rawUnits[0]!.sha256) {
+              throw new Error("official Program 的 SourceFile 原始字节与输入不一致");
+            }
+            rawByteReceipts = { [virtualRawPath]: {
+              sha256: sha256(captured), size: captured.length,
+              ...(pinnedSourceFileContentHash(source) === undefined ? {} : { contentHash: pinnedSourceFileContentHash(source)! }),
+            } };
+          }
           receipt = { id: program.id, snapshotId: programSnapshot.id, cwd: project.currentDirectory, roots: project.parsedCommandLine.fileNames,
             ...(sentTrees.length === 1 && sentTrees[0] !== undefined ? { wireVfsSha256: sentTrees[0] } : {}),
             requestedOptionsSha256: programReceiptHash(requested.compilerOptions),
             observedOptionsSha256: programReceiptHash(project.parsedCommandLine.options ?? {}), observedRootHashes,
-            loadedOwnedFiles, observedOwnedFileHashes };
+            loadedOwnedFiles, observedOwnedFileHashes,
+            ...(rawTransport === undefined || rawRequestSha256 === undefined ? {} : {
+              rawByteTransport: {
+                kind: "adapter-owned-host-mount" as const, sdkSha256: rawTransport.sdkSha256, nativeSha256: rawTransport.nativeSha256,
+                mounts: Object.fromEntries(rawUnits.map((file) => [anchoredPath(root, file.path), { host: true as const }])),
+                requestSha256: rawRequestSha256,
+              },
+            }),
+            ...(rawByteReceipts === undefined ? {} : { rawByteReceipts }) };
         }
         return { program, dispose: () => programSnapshot.dispose(), receipt };
       } catch (error) {
@@ -698,6 +772,8 @@ export async function executeOfficialProgramInput(
       if (pass === undefined) continue;
       try { await pass.dispose(); } catch {}
     }
+    options.signal?.removeEventListener("abort", removeRawScratch);
+    removeRawScratch();
   }
 }
 
@@ -1095,6 +1171,7 @@ export class ProjectAsyncAdapter {
       tempPrefix: options.tempPrefix,
       programRoot: options.programRoot,
       programCwd: options.programCwd,
+      allowRawByteTransport: options.allowRawByteTransport,
     };
   }
 

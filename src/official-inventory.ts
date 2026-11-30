@@ -48,6 +48,11 @@ export interface OfficialRunnerInput {
   /** Hashes of original case units and absolute targets of virtual symlinks, before any emit or mapping. */
   fixtureFiles?: Readonly<Record<string, string>>;
   fixtureLinks?: Readonly<Record<string, string>>;
+  /**
+   * Exact original bytes for a pinned receipt whose source is not valid UTF-8.
+   * The value is canonical base64, not a host path or a mount request.
+   */
+  fixtureBytes?: Readonly<Record<string, string>>;
 }
 
 export interface ReferenceEvidence {
@@ -167,6 +172,15 @@ export function parseOfficialRunnerInput(value: unknown, field = "runnerInput"):
   const fixtureFiles = fixtureMap("fixtureFiles", "file");
   const fixtureLinks = fixtureMap("fixtureLinks", "link");
   if ((fixtureFiles === undefined) !== (fixtureLinks === undefined)) fail(`${field} requires paired fixtureFiles and fixtureLinks`);
+  const fixtureBytes = input.fixtureBytes === undefined ? undefined
+    : Object.fromEntries(Object.entries(object(input.fixtureBytes, `${field}.fixtureBytes`)).map(([key, value]) => {
+      const fixturePath = path(key, `${field}.fixtureBytes key`);
+      const encoded = string(value, `${field}.fixtureBytes[${key}]`);
+      const bytes = Buffer.from(encoded, "base64");
+      if (bytes.length === 0 || bytes.toString("base64") !== encoded) fail(`${field}.fixtureBytes[${key}] must be canonical nonempty base64`);
+      if (fixtureFiles?.[fixturePath] === undefined) fail(`${field}.fixtureBytes[${key}] must identify a recorded fixture file`);
+      return [fixturePath, encoded];
+    }));
   return {
     cwd: path(input.cwd, `${field}.cwd`),
     baseDirectory: path(input.baseDirectory, `${field}.baseDirectory`),
@@ -175,6 +189,7 @@ export function parseOfficialRunnerInput(value: unknown, field = "runnerInput"):
     caseSensitive: boolean(input.caseSensitive, `${field}.caseSensitive`),
     captureSuggestions: boolean(input.captureSuggestions, `${field}.captureSuggestions`),
     ...(fixtureFiles === undefined ? {} : { fixtureFiles, fixtureLinks: fixtureLinks! }),
+    ...(fixtureBytes === undefined ? {} : { fixtureBytes }),
   };
 }
 

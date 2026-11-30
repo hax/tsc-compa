@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { isVirtualDrivePath, type ProjectInput } from "./project-input.ts";
+import { isVirtualDrivePath, programRawByteFiles, type ProjectInput } from "./project-input.ts";
 import { sha256 } from "./provenance.ts";
 import type { CaseOutcome, ProgramPassReceipt } from "./types.ts";
 
@@ -27,14 +27,17 @@ export function virtualProgramPath(path: string): string {
 export function expectedProgramDelivery(input: ProjectInput) {
   if (input.invocation.kind !== "files" || !input.program) throw new Error("Missing Program input");
   const cwd = posix.resolve("/", input.cwd);
-  const files: Record<string, string> = Object.fromEntries(input.files.flatMap((file) => file.kind === "symlink" ? [] : [[virtualProgramPath(file.path), file.text]]));
+  const rawPaths = new Set(programRawByteFiles(input).map((file) => virtualProgramPath(file.path)));
+  const files: Record<string, string> = Object.fromEntries(input.files.flatMap((file) =>
+    file.kind === "symlink" || rawPaths.has(virtualProgramPath(file.path)) ? [] : [[virtualProgramPath(file.path), file.text]]));
+  const rawMounts = Object.fromEntries(programRawByteFiles(input).map((file) => [virtualProgramPath(file.path), { host: true as const }]));
   const symlinks = Object.fromEntries(input.files.flatMap((file) => {
     if (file.kind !== "symlink") return [];
     const path = virtualProgramPath(file.path);
     return [[path, posix.resolve(posix.dirname(path), file.target)]];
   }));
   const roots = input.invocation.files.map(virtualProgramPath);
-  return { cwd, files, symlinks, roots,
+  return { cwd, files, symlinks, roots, rawMounts,
     preOptions: programWireOptions(input.program.preCompilerOptions, cwd), postOptions: programWireOptions(input.program.compilerOptions, cwd) };
 }
 
@@ -84,6 +87,49 @@ export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["p
     return "两遍 Program 实际发送的完整虚拟文件树与预期不一致，或未取得传输证据";
   }
   if (receipt.pre.snapshotId === receipt.post.snapshotId) return "两次 Program 使用了同一个快照";
+  const rawBytes = programRawByteFiles(input);
+  if (rawBytes.length > 0) {
+    if (!requireWire) return "raw-byte Program 必须取得实际传输与原生字节证据";
+    const expectedRaw = Object.fromEntries(rawBytes.map((file) => [virtualProgramPath(file.path), file.sha256]));
+    const expectedRawMounts = expected.rawMounts;
+    for (const [label, pass] of [["pre", receipt.pre], ["post", receipt.post]] as const) {
+      if (pass.rawByteTransport === undefined || pass.rawByteTransport.kind !== "adapter-owned-host-mount" ||
+          typeof pass.rawByteTransport.sdkSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pass.rawByteTransport.sdkSha256) ||
+          typeof pass.rawByteTransport.nativeSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pass.rawByteTransport.nativeSha256) ||
+          typeof pass.rawByteTransport.requestSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pass.rawByteTransport.requestSha256)) {
+        return `${label} Program 缺少受约束的 raw-byte 传输证据`;
+      }
+      if (programReceiptHash(pass.rawByteTransport.mounts) !== programReceiptHash(expectedRawMounts)) {
+        return `${label} Program 的 raw-byte 临时挂载与唯一允许的虚拟路径不一致`;
+      }
+      if (pass.rawByteTransport.requestSha256 === pass.wireVfsSha256) {
+        // The actual request digest is the full SDK request, not the projected
+        // logical VFS digest. It must differ because the host mount target is
+        // part of the request and deliberately absent from logical evidence.
+        return `${label} Program 的 raw-byte 请求摘要未包含临时挂载`;
+      }
+      if (!pass.rawByteReceipts || programReceiptHash(Object.keys(pass.rawByteReceipts).sort()) !== programReceiptHash(Object.keys(expectedRaw).sort())) {
+        return `${label} Program 的原生 SourceFile 字节回执不完整`;
+      }
+      for (const [path, sha] of Object.entries(expectedRaw)) {
+        const observed = pass.rawByteReceipts[path];
+        if (observed === undefined || observed.sha256 !== sha || observed.size !== rawBytes.find((file) => virtualProgramPath(file.path) === path)?.size) {
+          return `${label} Program 的原生 SourceFile 字节与官方输入不一致`;
+        }
+        if (observed.contentHash === undefined) return `${label} Program 缺少原生 content hash`;
+      }
+    }
+  } else if (receipt.pre.rawByteTransport !== undefined || receipt.post.rawByteTransport !== undefined) {
+    return "文本 Program 不得声称 raw-byte 传输";
+  }
+  const directRawRoots = new Set(rawBytes.map((file) => virtualProgramPath(file.path)));
+  if (rawBytes.length > 0) {
+    for (const pass of [receipt.pre, receipt.post] as const) {
+      for (const [path, receipts] of Object.entries(pass.rawByteReceipts ?? {})) {
+        if (!directRawRoots.has(path) || receipts.contentHash === undefined) return "raw-byte SourceFile 回执指向未声明的路径或缺少原生 content hash";
+      }
+    }
+  }
   const lookup = programOwnedSourceLookup(expected.files, expected.symlinks, input.program?.caseSensitive ?? true);
   const sourceKey = (path: string) => input.program?.caseSensitive === false ? path.toLowerCase() : path;
   const check = (pass: ProgramPassReceipt, options: Record<string, unknown>): boolean => {
@@ -100,18 +146,25 @@ export function verifyProgramDelivery(input: ProjectInput, proof: CaseOutcome["p
       seen.add(sourceKey(path));
       const owned = lookup(path);
       const hash = pass.observedOwnedFileHashes[path];
-      if (owned === undefined || hash !== programSourceHash(owned.text)) return false;
+      if (owned === undefined) return false;
+      const raw = rawBytes.find((file) => virtualProgramPath(file.path) === virtualProgramPath(owned.path) && pass.rawByteReceipts?.[virtualProgramPath(owned.path)] !== undefined);
+      if (hash !== (raw === undefined ? programSourceHash(owned.text) : raw.sha256)) return false;
       loadedHashes.set(sourceKey(owned.path), hash);
     }
-    if (Object.keys(pass.observedOwnedFileHashes).length !== seen.size) return false;
+    const directRawPaths = new Set(rawBytes.map((file) => virtualProgramPath(file.path)));
+    const liftedRaw = Object.keys(pass.rawByteReceipts ?? {}).filter((path) => directRawPaths.has(path) && !seen.has(sourceKey(path))).length;
+    if (Object.keys(pass.observedOwnedFileHashes).length !== seen.size || liftedRaw > directRawPaths.size) return false;
     // The backend must confirm the entire *requested* root list above. It may
     // legitimately not load some roots (e.g. a .js with allowJs:false). Treat
     // its load decision as candidate behavior, not missing harness input.
     // For each root that it did load through any alias, require its exact hash.
     return expected.roots.every((path) => {
       const owned = lookup(path);
-      if (owned === undefined) return false;
-      const observed = loadedHashes.get(sourceKey(owned.path));
+      if (owned === undefined) {
+        const raw = pass.rawByteReceipts?.[path];
+        return raw !== undefined && pass.rawByteTransport !== undefined && raw.sha256 === rawBytes.find((file) => virtualProgramPath(file.path) === path)?.sha256;
+      }
+      const observed = loadedHashes.get(sourceKey(owned.path)) ?? pass.rawByteReceipts?.[path]?.sha256;
       return pass.observedRootHashes?.[path] === observed;
     }) && Object.keys(pass.observedRootHashes ?? {}).every((path) => expected.roots.includes(path));
   };
