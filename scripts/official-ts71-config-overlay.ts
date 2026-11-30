@@ -161,7 +161,40 @@ const compositeEmitCases = {
     jsPath: "/foo/test.js", fullPaths: false,
   },
 };
-const reviewed = [...variants, { id: emitCase, options: target }, { id: typesCase, options: {} },
+const deprecatedConfigCases = [
+  { name: "deprecatedCompilerOptions1", options: {},
+    types: "e1b5786b4d3a1f2eac0f715c014368e926f5b16cca613dd6141925125cf06b02",
+    symbols: "8b09c1425a8a80e2b19abb2dc28fdbaedbd294e9691ce0481ae6b0d0fb28ba8f",
+    js: "c74ad6c8006b881d21cc0a03b2ebee81fedd0db539ba0988b2f97ea10b4a92df",
+    errors: "9927d81d3f01467dd19984c5358018d25f3bb5862751a020be93261c08e39783" },
+  { name: "deprecatedCompilerOptions2", options: target,
+    types: "12ff21cd3fb2954037336b863aa9ef551358427a76307dc57786bea85885eace",
+    symbols: "b98504bcc9517b8ff873e5e6265d175e13821ca6d44fa837861ca8b6004d54ce",
+    js: "7657603a553263ccbaa9e048dd5995aa97e73f45ab9cf641e6c17d4785c00279",
+    errors: "fd2fae6b9fd75f6cd9a462ec35bc261d7fbab04c8d93d2cdbfb6470670ea59bd" },
+  { name: "deprecatedCompilerOptions3", options: {},
+    types: "95697ea89d66ae19ef6d30841bcfc81ca6896210ee7a91f6d8e3cc1f488a9826",
+    symbols: "b0b148ba51548c923f0ae4a19db571d50242197d33880ba5a4f72ac4d36dedba",
+    js: "9f0950edfe6eb5a76ef3f591e43f2b59a4d21b39ff976e6e2531c71ffec94c98",
+    errors: "8cb10c17328829c6475b83eef42ff69e14ac983053f1ba2b0f5c78a673edbebb" },
+  { name: "deprecatedCompilerOptions4", options: {},
+    types: "4fd2cf20ae2ad9d438d959f24d1e75c702b7a10c9b6214063f9431aaf617d9eb",
+    symbols: "eeb436b37d3dcf935de79e9ed52ffe07600f911087b23c1119cbc3e4f06a2fc7",
+    js: "ca78e2116b955443e3b29c01f518c9f357c7d85086fb6d85c5fe557e7466ca56",
+    errors: "d4a13903977293633749acd7fc462460c5ebe1624f61e2678d67a3c987ae42f4" },
+  { name: "deprecatedCompilerOptions5", options: {},
+    types: "474264573434f44f98179ffb1f2c3a3199d738cc644f5b7c11fbb68cdaea8065",
+    symbols: "3244c0644970bd33df0eec03a6ce7b58d15172ebba8f0be9234c5711130373ef",
+    js: "6e8b1527e47965c2a7fb459293ca031c3a2268df1b98224d34f14aa0dfa42b8f",
+    errors: "d4a13903977293633749acd7fc462460c5ebe1624f61e2678d67a3c987ae42f4" },
+  { name: "deprecatedCompilerOptions6", options: {},
+    types: "df42587dacbaea7afa909f4017b4d7488d3004a5a2a40e5485f1178cdae51343",
+    symbols: "fec80ca6fe161051fa6a89566718a7cf7996f05de1e7547216fd116042c537ab",
+    js: "ddf7c9bc9eaa82a565ab3a2ba02d3caf2fd938a79ad1df1a387ea022aad1b981",
+    errors: "afda436c89457f980dcc0c2d3b9b6215b278e76f6b4fdb44743004a1f69f693d" },
+] as const;
+const deprecatedById = new Map(deprecatedConfigCases.map((row) => [`compiler/${row.name}.ts#default` as string, row]));
+const reviewed = [...variants, ...[...deprecatedById].map(([id, { options }]) => ({ id, options })), { id: emitCase, options: target }, { id: typesCase, options: {} },
   ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases, ...noEmitCases, ...bindingCases, ...compositeEmitCases }).map(([id, { options }]) => ({ id, options }))];
 
 const directiveNames: Readonly<Record<string, string>> = {
@@ -484,6 +517,29 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0,
         checks: { assertion: "bindings-types-symbols-emit", baselines: { ...hashes, js: emit?.hash ?? null }, ...bindings, outputs } } as const;
+    }
+    const deprecated = deprecatedById.get(entry.id);
+    if (deprecated) {
+      const { name, types, symbols, js, errors } = deprecated;
+      if (expected.length === 0 || reference.path !== `compiler/${name}.errors.txt` || reference.sha256 !== errors) {
+        throw new Error("过时选项用例的官方诊断基线与清单不同");
+      }
+      baseline(checkout, `${name}.errors.txt`, errors);
+      const source = "/foo/a.ts";
+      const bindings = await checkOverlayBindings(postProject, [{ path: source, label: source }], null, {
+        types: baseline(checkout, `${name}.types`, types), symbols: baseline(checkout, `${name}.symbols`, symbols),
+      });
+      const emitBaseline = baseline(checkout, `${name}.js`, js);
+      const expectedOutputs = [{ path: "/foo/a.js", source }];
+      const outputs = checkEmitSections(emitBaseline, expectedOutputs, emitted);
+      const noCheck = virtualInheritedConfig(input, { ...compilerOptions, noCheck: true });
+      const unchecked = await (await open(noCheck, false, true)).program.emitToString();
+      if (unchecked.emitSkipped) throw new Error("noCheck 未生成过时选项用例的产物");
+      const uncheckedOutputs = checkEmitSections(emitBaseline, expectedOutputs, unchecked.outputFiles);
+      return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+        overlays: { pre, post, noCheck }, roots: receipt.rootFiles, diagnostics: expected.length,
+        checks: { assertion: "deprecated-config-types-symbols-emit", baselines: { types, symbols, js, errors }, ...bindings,
+          diagnostics: actualDiagnostics, outputs, uncheckedOutputs } } as const;
     }
     const composite = compositeEmitCases[entry.id as keyof typeof compositeEmitCases];
     if (composite) {

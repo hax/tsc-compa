@@ -108,9 +108,9 @@ test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 off
     execFileSync(process.execPath, [script, pinnedCheckout!, output, "--all-embedded"]);
     const report = JSON.parse(readFileSync(output, "utf8"));
     expect(report).toMatchObject({ mode: "virtual-inherited-config", originalInvocation: false, coverageComplete: false,
-      officialInstances: 97, verified: 23, selected: 97, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
+      officialInstances: 97, verified: 29, selected: 97, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
     expect(report.rows.map(({ id }: { id: string }) => id).sort()).toEqual(embeddedScope.cases.map(({ id }) => id).sort());
-    expect(report.rows.filter(({ status }: { status: string }) => status === "verified-with-overlay")).toHaveLength(23);
+    expect(report.rows.filter(({ status }: { status: string }) => status === "verified-with-overlay")).toHaveLength(29);
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
     expect(byId.get("compiler/pathMappingWithoutBaseUrl2.ts#default")).toMatchObject({
       status: "verified-with-overlay", diagnostics: 0,
@@ -179,6 +179,15 @@ test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 off
       status: "unverified", diagnosticsMatch: true });
     expect(byId.get("compiler/pathMappingBasedModuleResolution6_node.ts#default")).toMatchObject({ status: "unverified",
       diagnosticsMatch: true, overlays: { post: { path: "c:/root/src/tsconfig-cli.json" } } });
+    for (let n = 1; n <= 6; n++) {
+      const row = byId.get(`compiler/deprecatedCompilerOptions${n}.ts#default`);
+      const outputs = { entries: [{ path: "/foo/a.js", source: "/foo/a.ts", sha256: "8003471a46f367c46f0f7c3254974a58ffca22ff0bc742d3ef9d0e91d0bd18e4" }] };
+      expect(row).toMatchObject({ status: "verified-with-overlay", diagnostics: 8,
+        checks: { assertion: "deprecated-config-types-symbols-emit", outputs, uncheckedOutputs: outputs,
+          types: [{ file: "/foo/a.ts", rows: [">a : 1", ">1 : 1"] }],
+          symbols: [{ file: "/foo/a.ts", rows: [">a : Symbol(a, Decl(a.ts, 0, 5))"] }],
+          diagnostics: [{ file: "/foo/tsconfig.json", code: 6046 }, ...Array.from({ length: 7 }, () => ({ file: "/foo/tsconfig.json", code: 5023 }))] } });
+    }
     expect(byId.get("conformance/moduleResolution/bundler/bundlerOptionsCompat.ts#default")).toMatchObject({ status: "unverified",
       diagnosticsMatch: false, expectedDiagnostics: [{ file: "/tsconfig.json", code: 5095 }, { file: "/tsconfig.json", code: 5109 }],
       actualDiagnostics: [{ file: "/tsconfig-cli.json", code: 5095 }, { file: "/tsconfig-cli.json", code: 5109 }] });
