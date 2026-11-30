@@ -18,6 +18,7 @@ import type { ApiDiagnosticResponse, ApiProgramLike } from "../src/adapters/ts7-
 import { sha256 } from "../src/provenance.ts";
 import { officialSdkLibraryFiles } from "../src/adapters/project-async.ts";
 import { officialProjectCase } from "./official-project-suite.ts";
+import { checkOverlayBindings, type BindingFile, type BindingResolution } from "./official-ts71-overlay-bindings.ts";
 
 const target = { target: "es2015" } as const;
 const defaults = { newLine: "crlf", skipDefaultLibCheck: true, noErrorTruncation: true } as const;
@@ -112,8 +113,40 @@ const noEmitCases = {
     symbols: "b5cf0801d6ec28835560108b5532ccdebb94c8c2a3783c5ef4e60eee2b3eeaf2",
   },
 };
+const fooFiles = [{ path: "/index.ts", label: "/index.ts" },
+  { path: "/node_modules/foo/index.d.ts", label: "/node_modules/foo/index.d.ts" }];
+const fooResolution = { importer: "/index.ts", specifier: "foo", target: "/node_modules/foo/index.d.ts" };
+const bindingCases = {
+  "compiler/incrementalConfig.ts#default": {
+    name: "incrementalConfig", options: { ...target, incremental: true }, files: [{ path: "/a.ts", label: "/a.ts" }], resolution: null,
+    hashes: { types: "3c949fd7cfbe97d8319d16457e95bcee8589939af93106540399c214fe7aea43",
+      symbols: "fc98263b6084c357bd67a176640d8b5687077a261ae366854469436c20f835f8" },
+    emit: { hash: "d4812f24859c1de2406564120c52365069cebda51f73a31a267573beb0e21167", path: "/a.js", source: "/a.ts" },
+  },
+  "compiler/processingDiagnosticSkipLibCheck.ts#default": {
+    name: "processingDiagnosticSkipLibCheck", options: {}, files: fooFiles, resolution: fooResolution,
+    hashes: { types: "a40842728c30eee58215a936ed8fafe37d18fb42b701420aa5d7c577a14d0f6f",
+      symbols: "0eaed5997349cac8874838ea3b83c96ccfec571826b65040a3b4ba89f77bac31" },
+    emit: { hash: "fc1241bdc25d212bd18b3f7f38655dda0262024f374430d3d26bf63d0fd85d64", path: "/index.js", source: "/index.ts" },
+  },
+  "compiler/processingDiagnosticTsIgnore.ts#default": {
+    name: "processingDiagnosticTsIgnore", options: {}, files: fooFiles, resolution: fooResolution,
+    hashes: { types: "f688645b7a1432e95584119ef4862649bfafc419a91c1df326c8810b747a7db7",
+      symbols: "72ae0b6c89a3fb375c74e7dca87da8d48f16c12d42d1978e7f24e2e685346f59" },
+    emit: { hash: "5967c78c06209b169d79a93bf6eb336735310552fc4db9b1873437b269c8678c", path: "/index.js", source: "/index.ts" },
+  },
+  "compiler/pathsEntryReferencesDtsViaTsExtensionNoCrash.ts#default": {
+    name: "pathsEntryReferencesDtsViaTsExtensionNoCrash", options: { module: "preserve", moduleResolution: "bundler", noEmit: true },
+    files: [{ path: "/.src/named-import.ts", label: "named-import.ts" }, { path: "/.src/some-path/index.d.ts", label: "some-path/index.d.ts" }],
+    resolution: { importer: "/.src/named-import.ts", specifier: "some-path", target: "/.src/some-path/index.d.ts" },
+    hashes: { types: "16ac4a097668a79f9794fc5e7a8d02546570cad022d96cbd736f28f966a07ca0",
+      symbols: "8ab927521643f9b2bd3f10c1a102ff3b7f16d1ee295aa149b2d2a2dfea36da17" },
+    emit: null,
+  },
+} satisfies Record<string, { name: string; options: Readonly<Record<string, unknown>>; files: readonly BindingFile[];
+  resolution: BindingResolution | null; hashes: { types: string; symbols: string }; emit: { hash: string; path: string; source: string } | null }>;
 const reviewed = [...variants, { id: emitCase, options: target }, { id: typesCase, options: {} },
-  ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases, ...noEmitCases }).map(([id, { options }]) => ({ id, options }))];
+  ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases, ...noEmitCases, ...bindingCases }).map(([id, { options }]) => ({ id, options }))];
 
 const directiveNames: Readonly<Record<string, string>> = {
   allowjs: "allowJs", composite: "composite", declaration: "declaration", incremental: "incremental", jsx: "jsx",
@@ -401,6 +434,19 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0, checks: { assertion: "no-emit-types-symbols", types, symbols,
           emitted: emitted.size, typesSha256: noEmitAudit.types, symbolsSha256: noEmitAudit.symbols } } as const;
+    }
+    const bindingAudit = bindingCases[entry.id as keyof typeof bindingCases];
+    if (bindingAudit) {
+      if (expected.length) throw new Error("本用例应为零诊断");
+      const { name, files, resolution, hashes, emit } = bindingAudit;
+      const bindings = await checkOverlayBindings(postProject, files, resolution, {
+        types: baseline(checkout, `${name}.types`, hashes.types), symbols: baseline(checkout, `${name}.symbols`, hashes.symbols),
+      });
+      if (emit === null && emitted.size !== 0) throw new Error("noEmit 仍生成了文件");
+      const outputs = emit === null ? null : checkEmitSections(baseline(checkout, `${name}.js`, emit.hash), [emit], emitted);
+      return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+        overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0,
+        checks: { assertion: "bindings-types-symbols-emit", baselines: { ...hashes, js: emit?.hash ?? null }, ...bindings, outputs } } as const;
     }
     const emitAudit = multiEmitCases[entry.id as keyof typeof multiEmitCases];
     if (emitAudit) {

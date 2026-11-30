@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { API } from "typescript-7-1/async";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
 import { checkEmitSections, overlayOptionsFromSettings, virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
+import { bindingBaselineSections } from "../scripts/official-ts71-overlay-bindings.ts";
 import type { ProjectInput } from "../src/project-input.ts";
 import { sha256 } from "../src/provenance.ts";
 import embeddedScope from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
@@ -71,6 +72,14 @@ test("virtual overlay retains its drive root rather than rebasing it to the host
   expect(JSON.parse(result.text)).toEqual({ extends: "./tsconfig.json", compilerOptions: { noEmit: true } });
 });
 
+test("type and symbol assertions are compared within their official file sections", () => {
+  expect(bindingBaselineSections("=== first/index.ts ===\r\nconst x = 1;\r\n>x : 1\r\n=== second/index.ts ===\r\n>x : 2\r\n")).toEqual([
+    { file: "first/index.ts", rows: [">x : 1"] }, { file: "second/index.ts", rows: [">x : 2"] },
+  ]);
+  expect(() => bindingBaselineSections(">x : 1\n=== first/index.ts ===\n")).toThrow("缺少文件段");
+  expect(() => bindingBaselineSections("=== a.ts ===\n=== a.ts ===\n")).toThrow("文件段重复");
+});
+
 const pinnedCheckout = process.env.TSC_TS71_OVERLAY_CHECKOUT;
 test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 official IDs without promoting probes to full comparisons", async () => {
   const { execFileSync } = await import("node:child_process");
@@ -85,9 +94,9 @@ test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 off
     execFileSync(process.execPath, [script, pinnedCheckout!, output, "--all-embedded"]);
     const report = JSON.parse(readFileSync(output, "utf8"));
     expect(report).toMatchObject({ mode: "virtual-inherited-config", originalInvocation: false, coverageComplete: false,
-      officialInstances: 97, verified: 17, selected: 97, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
+      officialInstances: 97, verified: 21, selected: 97, diagnosticsExecuted: 84, diagnosticsMatched: 75 });
     expect(report.rows.map(({ id }: { id: string }) => id).sort()).toEqual(embeddedScope.cases.map(({ id }) => id).sort());
-    expect(report.rows.filter(({ status }: { status: string }) => status === "verified-with-overlay")).toHaveLength(17);
+    expect(report.rows.filter(({ status }: { status: string }) => status === "verified-with-overlay")).toHaveLength(21);
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
     expect(byId.get("compiler/pathMappingWithoutBaseUrl2.ts#default")).toMatchObject({
       status: "verified-with-overlay", diagnostics: 0,
@@ -126,6 +135,21 @@ test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 off
       expect(byId.get(`compiler/noEmitAnd${kind}ListFilesOnly.ts#default`)).toMatchObject({ status: "unverified",
         diagnosticsExecuted: false, optionDifferences: [{ name: "listFilesOnly", expected: true }] });
     }
+    expect(byId.get("compiler/incrementalConfig.ts#default")).toMatchObject({ status: "verified-with-overlay", diagnostics: 0,
+      checks: { assertion: "bindings-types-symbols-emit", resolution: null, types: [{ file: "/a.ts", rows: [">x : 10", ">10 : 10"] }],
+        outputs: { entries: [{ path: "/a.js", source: "/a.ts", sha256: "295f2c945f2b243c6238a9610c4bff57bd7a8de541211e913cff2a413d1c7c1d" }] } } });
+    for (const [variant, line] of [["SkipLibCheck", 1], ["TsIgnore", 2]] as const) {
+      expect(byId.get(`compiler/processingDiagnostic${variant}.ts#default`)).toMatchObject({ status: "verified-with-overlay", diagnostics: 0,
+        checks: { resolution: { importer: "/index.ts", specifier: "foo", target: "/node_modules/foo/index.d.ts" }, symbols: [
+          { file: "/index.ts", rows: [">foo : Symbol(foo, Decl(index.ts, 0, 8))", ">y : Symbol(y, Decl(index.ts, 1, 5))", ">foo : Symbol(foo, Decl(index.ts, 0, 8))"] },
+          { file: "/node_modules/foo/index.d.ts", rows: [`>foo : Symbol(foo, Decl(index.d.ts, ${line}, 12))`] },
+        ], outputs: { entries: [{ path: "/index.js", source: "/index.ts", sha256: "120e2c2015b49df32662952b6b029e60438a1f882f83e73a3ae2292b99e6fa68" }] } } });
+    }
+    expect(byId.get("compiler/pathsEntryReferencesDtsViaTsExtensionNoCrash.ts#default")).toMatchObject({ status: "verified-with-overlay", diagnostics: 0,
+      checks: { outputs: null, resolution: { importer: "/.src/named-import.ts", target: "/.src/some-path/index.d.ts" }, types: [
+        { file: "named-import.ts", rows: [">blah : 1", ">value : 1", ">blah : 1"] },
+        { file: "some-path/index.d.ts", rows: [">blah : 1"] },
+      ] } });
     expect(byId.get("compiler/pathMappingBasedModuleResolution6_node.ts#default")).toMatchObject({ status: "unverified",
       diagnosticsMatch: true, overlays: { post: { path: "c:/root/src/tsconfig-cli.json" } } });
     expect(byId.get("conformance/moduleResolution/bundler/bundlerOptionsCompat.ts#default")).toMatchObject({ status: "unverified",
