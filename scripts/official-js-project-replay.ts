@@ -182,12 +182,16 @@ function replay(compiler: Compiler, root: string, row: Row, start: () => void, e
   };
   start();
   const program = compiler.createProgram(roots!, options, host);
+  const observedRoots = [...program.getRootFileNames()];
   const loaded = program.getSourceFiles().map(({ fileName, text }) => ({ file: fileName, sha256: sha256(text) }));
+  const loadedPaths = new Set(loaded.map(({ file }) => fs.virtual(file)));
+  const rootDelivery = observedRoots.map((file) => ({ file, path: fs.virtual(file), loaded: loadedPaths.has(fs.virtual(file)) }));
+  const defaultLibrary = host.getDefaultLibFileName(program.getCompilerOptions());
   const checked = compiler.getPreEmitDiagnostics(program);
   const emit = program.emit();
   end();
   const items = [...configErrors, ...checked, ...emit.diagnostics].map((d) => diagnostic(compiler, d));
-  return { loaded, items, deliveryEqual: same(loaded, input.sources) };
+  return { observedRoots, rootDelivery, defaultLibrary, loaded, items };
 }
 
 const STARTED = "tsc-compa: project candidate started";
@@ -254,12 +258,27 @@ function main() {
     let observed;
     try { observed = JSON.parse(run.stdout); }
     catch { return { id, coverage: uncovered("diagnostics", "候选进程未返回可读的诊断记录", started, started) }; }
-    if (observed.reason || !returned) return { id, coverage: uncovered("input", observed.reason ?? "未核实候选执行"), observed };
-    if (!observed.deliveryEqual) return { id, coverage: uncovered("diagnostics", "候选实际读取的源码或声明库与官方记录不同", true, true), observed };
+    if (observed.reason || !started || !returned) return { id, coverage: uncovered("input", observed.reason ?? "未核实候选执行"), observed };
+    const official = row.input!;
+    if (!same(observed.observedRoots, official.invocation.roots) || observed.defaultLibrary !== official.defaultLibrary) {
+      return { id, coverage: uncovered("input", "候选 Program 的有序入口或默认库入口与官方记录不同", true, true), observed };
+    }
+    const officialPaths = new Set(official.sources.map(({ file }) => posix.resolve(official.cwd, file.replaceAll("\\", "/"))));
+    const expectedRootDelivery = official.invocation.roots.map((file) => {
+      const path = posix.resolve(official.cwd, file.replaceAll("\\", "/"));
+      return { file, path, loaded: officialPaths.has(path) };
+    });
+    if (!same(observed.loaded, official.sources) || !same(observed.rootDelivery, expectedRootDelivery)) {
+      return { id, coverage: uncovered("input", "候选实际加载的入口、源码或声明库与官方记录不同", true, true), observed };
+    }
     const expected = row.reference.items;
+    if (!Array.isArray(observed.items) || !Array.isArray(expected)) {
+      return { id, coverage: uncovered("diagnostics", "缺少候选或官方的诊断数组", true, true), observed };
+    }
     const equal = same(expected, observed.items);
     if (equal) matched++; else different++;
-    return { id, coverage: { result: "compared", restored: true, executed: true } as const, equal, expected, actual: observed.items };
+    return { id, coverage: { result: "compared", restored: true, executed: true } as const, equal, expected, actual: observed.items,
+      delivery: { roots: observed.rootDelivery, defaultLibrary: observed.defaultLibrary } };
   });
   const coverage = countCoverage(rows.map(({ coverage }) => coverage), rows.length);
   const report = { version, scope: "official-js-project-runner-diagnostics", candidate, authority: data.authority, captureSha256: sha256(captureBytes), coverage, matched, different,

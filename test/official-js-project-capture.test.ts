@@ -177,6 +177,18 @@ for (const [version, defaultRoot] of [['5.9.3', '/private/tmp/ts-js-runner-5.9.3
           expect(reference.diagnostics).toBeGreaterThan(0);
         }
       }
+      const replayOutput = join(scratch, 'replay.json');
+      execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/official-js-project-replay.ts', import.meta.url)),
+        version, root, evidence, replayOutput], { encoding: 'utf8', timeout: 35_000, stdio: 'pipe' });
+      const replay = JSON.parse(readFileSync(replayOutput, 'utf8'));
+      expect(replay.coverage.compared).toBe(6);
+      for (const row of replay.rows.filter((row: any) => row.id.includes('invalidRootFile'))) {
+        expect(row).toMatchObject({ coverage: { result: 'compared', restored: true, executed: true }, equal: true,
+          delivery: { defaultLibrary: '/.ts/lib.es5.d.ts', roots: ['a', 'a.t', 'a.ts'].map(file =>
+            ({ file, path: `/.src/tests/cases/projects/InvalidRootFile/${file}`, loaded: false })) } });
+        expect(row.actual).toEqual(row.expected);
+        expect(row.actual.length).toBeGreaterThan(0);
+      }
       if (version === '5.9.3') {
         // This edited result is internally consistent. Only replay against the
         // pinned runner can reject the invented diagnostic body.

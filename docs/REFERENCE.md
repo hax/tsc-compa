@@ -636,4 +636,4 @@ bun scripts/official-js-project-replay.ts 5.9.3 /path/to/pinned-TypeScript \
   /tmp/project-5.9.3.json /tmp/project-5.9.3-replay.json
 ```
 
-先用固定运行器重新核实参考，再由候选读取原始配置、选择入口并运行 Program 与 emit。仅在已读取的源和库与官方记录相符时比较诊断；崩溃、超时或无法核实的案分别记账。此报告仅包括 ProjectRunner 的诊断测试，不涵盖其独立的模块解析、产物或声明检查。
+先用固定运行器重新核实参考，再由候选读取原始配置、选择入口并运行 Program 与 emit。核对 Program 返回的有序入口、每个入口是否加载、已加载的源码和库及默认库入口后，才比较实际返回的诊断。入口允许按预期不加载：例如 `invalidRootFile.json` 仍须把三个名字交给编译器，再比较它返回的诊断。崩溃、超时或无法核实的案分别记账。此报告包括 ProjectRunner 诊断测试返回的诊断（包括 TS6504），不涵盖其独立的模块解析、产物或声明检查。
