@@ -15,3 +15,4 @@
 
 范围标注另存，不改写官方原始记录。`embedded-config-gaps.json` 是发布版仅解析原配置的逐案观察，用于说明 97 个 Program 调用缺口；见 [类型检查覆盖说明](../../../docs/TS71-TYPECHECK-SCOPE.md)。
 `cli-typecheck-scope.json` 记录已逐案审读的 CLI／Build／Watch 调用，区分非类型行为和混合用例；没有标注的调用不自动排除。
+`fourslash-*.gz` 固定的是本地历史官方 FourSlash 运行的三份原始记录：Go 注册清单、Go 执行事件及官方客户端的文档诊断请求／响应。来源与原始摘要见 [`official-ts71-fourslash-reference.json`](../../official-ts71-fourslash-reference.json)。[校验入口](../../../scripts/official-ts71-fourslash.ts) 重新从原始记录对账，不使用旧汇总、不启动 Go，不把任何参考结果算作候选覆盖。
