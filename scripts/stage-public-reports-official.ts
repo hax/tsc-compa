@@ -1457,6 +1457,12 @@ function compareProducer(a: OfficialCoverageSnapshot, b: OfficialCoverageSnapsho
   return left.runId - right.runId || left.runAttempt - right.runAttempt || left.createdAt.localeCompare(right.createdAt);
 }
 
+const LOCAL_EVIDENCE_KINDS = new Set<OfficialCoverageKind>(["js-projects-calibration", JS_PROGRAM_CALIBRATION_KIND, TS71_LOCAL_PROGRAM_KIND]);
+/** Fixed local evidence has no producer ID; a rebuild with different bytes is still a replacement. */
+function localEvidenceIdentity(snapshot: OfficialCoverageSnapshot): string | null {
+  return LOCAL_EVIDENCE_KINDS.has(snapshot.kind) ? snapshot.evidence.sha256 : null;
+}
+
 /**
  * Merge a newly built snapshot set into existing public data.
  *
@@ -1478,6 +1484,10 @@ export function mergeOfficialCoverage(existing: OfficialCoverageIndex, incoming:
     const order = compareProducer(snapshot, current);
     if (order < 0) fail(`${key} cannot be replaced by an older producer run`);
     if (order === 0 && snapshot.producer === null && current.producer !== null) fail(`${key} cannot be replaced by producer-less evidence`);
+    if (snapshot.producer === null && current.producer === null && JSON.stringify(snapshot) !== JSON.stringify(current) &&
+        localEvidenceIdentity(snapshot) !== localEvidenceIdentity(current)) {
+      fail(`${key} cannot replace different fixed local evidence without explicit review`);
+    }
     merged.set(key, snapshot);
   }
   for (const gap of incoming.gaps ?? []) gaps.set(`${gap.kind}:${gap.version}`, gap);
@@ -1519,7 +1529,16 @@ export function writeMergedOfficialCoverage(output: string, incoming: { index: O
     if (!directory.isDirectory()) fail("previous official coverage must be a regular directory");
   }
   const existing = existingDir === null ? null : readOfficialCoverage(existingDir);
-  const index = normalizeIndex(mergeOfficialCoverage(existing?.index ?? { schemaVersion: 1, snapshots: [], gaps: [] }, incoming.index));
+  // Keep the exact existing snapshot objects instead of reserializing them
+  // through the current parser. A partial producer must be additive; adding a
+  // new kind must not rewrite older snapshots into a newer field shape.
+  const merged = mergeOfficialCoverage(existing?.index ?? { schemaVersion: 1, snapshots: [], gaps: [] }, incoming.index);
+  const rawExisting = existingDir === null ? null : JSON.parse(readFileSync(join(existingDir, "index.json"), "utf8")) as {
+    snapshots?: { kind: string; version: string }[];
+  };
+  const preserved = new Map((rawExisting?.snapshots ?? []).map((snapshot) => [`${snapshot.kind}:${snapshot.version}`, snapshot]));
+  const index = normalizeIndex({ ...merged, snapshots: merged.snapshots.map((snapshot) =>
+    (preserved.get(`${snapshot.kind}:${snapshot.version}`) ?? snapshot) as typeof snapshot) });
   const destination = resolve(output);
   const current = lstatSync(destination, { throwIfNoEntry: false });
   if (current !== undefined && (current.isSymbolicLink() || !current.isDirectory())) fail("merged output must be a directory");

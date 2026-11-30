@@ -1111,6 +1111,16 @@ function main(args: string[]): void {
   if (existingData === undefined) writeOfficialCoverage(out, built);
   else {
     const existingDir = join(existingData, "official-coverage");
+    const existingIndex = existsSync(join(existingDir, "index.json"))
+      ? JSON.parse(readFileSync(join(existingDir, "index.json"), "utf8")) as { snapshots?: { id: string; kind: string; version: string }[] }
+      : null;
+    // A partial rebuild is an additive publish. Preserve the exact existing
+    // snapshot objects and only append the requested ids; otherwise reading and
+    // reserializing every historical snapshot changes their public shape.
+    if (existingIndex !== null) {
+      const existingById = new Map((existingIndex.snapshots ?? []).map((snapshot) => [`${snapshot.kind}:${snapshot.version}`, snapshot]));
+      built.index.snapshots = built.index.snapshots.map((snapshot) => existingById.get(`${snapshot.kind}:${snapshot.version}`) ?? snapshot) as typeof built.index.snapshots;
+    }
     writeMergedOfficialCoverage(out, { index: built.index,
       evidence: built.evidence.map(({ id, bytes }) => ({ file: `evidence/${id}.jsonl.gz`, bytes })) },
       existsSync(existingDir) ? existingDir : null);
