@@ -157,11 +157,13 @@ export interface PreparedInvocationEvidence {
   cwd: string;
 }
 
-/** Independent per-case assertions: diagnostics and optional --explainFiles. */
+/** Per-case diagnostic and additional invocation assertions. */
 export interface CaseAssertions {
   diagnostics: "pass" | "fail" | "unknown" | "not-compared";
   fileExplanation: "equal" | "different" | "uncovered" | "not-requested";
-  /** Overall assertion verdict; an explanation difference is a real failure. */
+  pipeColor?: FileExplanationStatus;
+  moduleResolution?: FileExplanationStatus;
+  /** Overall assertion verdict; a verified extra assertion can fail independently. */
   verdict: "pass" | "fail" | "unknown";
   /** True only when every requested assertion was actually compared. */
   complete: boolean;

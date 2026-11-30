@@ -27,10 +27,10 @@ import { TscCliAdapter, tscProjectParse } from "../src/adapters/tsc-cli.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_CLI_TS_VERSION } from "../src/official-cli-fixture.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
-import type { ReferenceEvidence } from "../src/project-runner.ts";
+import type { ProjectCaseRecord, ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
-import type { CaseOutcome, Diagnostic, FileExplanationEvidence } from "../src/types.ts";
+import type { CaseOutcome, Diagnostic, FileExplanationEvidence, FileExplanationStatus } from "../src/types.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 import { recoverHistoricalCliLinks } from "./official-cli-link-baselines.ts";
@@ -552,6 +552,41 @@ export function explainFilesReport(details: readonly Record<string, unknown>[]) 
   };
 }
 
+const traceIdentity = (entries: ExplainFilesEvidence["traces"]) => entries.map(({ lines: _lines, ...entry }) => entry);
+
+export function resolutionVerdict(official: ExplainFilesEvidence["traces"], candidate?: ExplainFilesEvidence["traces"]): FileExplanationStatus {
+  if (!candidate?.length) return "uncovered";
+  return JSON.stringify(traceIdentity(official)) === JSON.stringify(traceIdentity(candidate)) ? "equal" : "different";
+}
+
+export function pipeColorVerdict(record: Pick<ProjectCaseRecord, "actualRawOutput" | "coverage" | "actualExitCode">,
+  color: Pick<CliColorEvidence, "capture">): FileExplanationStatus {
+  const raw = record.actualRawOutput;
+  if (!record.coverage.executed || !raw || record.actualExitCode == null) return "uncovered";
+  return raw.stdout === color.capture.output && raw.stderr === "" && record.actualExitCode === color.capture.status ? "equal" : "different";
+}
+
+export function assessCliAssertions(record: ProjectCaseRecord, extra: { pipeColor?: FileExplanationStatus; moduleResolution?: FileExplanationStatus }): ProjectCaseRecord {
+  if (record.coverage.result !== "compared" && record.coverage.result !== "uncovered") return record;
+  const selected = Object.entries(extra).filter(([, status]) => status !== undefined);
+  if (!selected.length) return record;
+  const diagnostics = record.assertions?.diagnostics ?? record.comparison?.compatibility ?? "not-compared";
+  const missing = selected.some(([, status]) => status === "uncovered");
+  const different = selected.some(([, status]) => status === "different");
+  const complete = record.coverage.result === "compared" && !missing;
+  const verdict = different || record.assertions?.verdict === "fail" || diagnostics === "fail" ? "fail" : complete ? "pass" : "unknown";
+  const assertions = { diagnostics, fileExplanation: record.assertions?.fileExplanation ?? "not-requested" as const, verdict, complete, ...extra } as const;
+  if (record.coverage.result === "uncovered") return { ...record, assertions };
+  if (missing) {
+    const labels = selected.filter(([, status]) => status === "uncovered").map(([name]) => name === "pipeColor" ? "管道颜色" : "模块解析");
+    const reason = `无法核实官方断言：${labels.join("、")}`;
+    return { ...record, assertions, status: "skip", skipReason: reason,
+      coverage: { result: "uncovered", stage: "diagnostics", reason, restored: true, executed: true } };
+  }
+  return { ...record, assertions, ...(different && record.comparison !== null ?
+    { comparison: { ...record.comparison, compatibility: "fail", strict: "fail" } } : {}) };
+}
+
 async function main(args: string[]): Promise<void> {
   if (args.length !== 3 && args.length !== 5) {
     throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out> [--fixture-libs <manifest.json>]");
@@ -649,7 +684,12 @@ async function main(args: string[]): Promise<void> {
     }
     const result = await runProjectSuite({ cases, enumeratedCategories: categories },
       check === undefined ? undefined : async (id, input) => normalizeCandidateOutcome(await checkCase(id, input), input, adapter instanceof TscCliAdapter),
-      meta, { dir: out, report: true });
+      meta, { dir: out, report: true }, undefined, { assess: (record) => {
+        const color = colorCases?.get(record.id);
+        const traces = explainFiles?.get(record.id)?.traces;
+        return assessCliAssertions(record, { pipeColor: color ? pipeColorVerdict(record, color) : undefined,
+          moduleResolution: traces?.length ? resolutionVerdict(traces, candidateExplain.get(record.id)?.traces) : undefined });
+      } });
     // Record only what the two runs actually emitted. ANSI presence is a byte
     // observation, not proof that either side had a TTY; no TTY is claimed here
     // and the captured `outputIsTTY` metadata is not consulted.
@@ -674,26 +714,26 @@ async function main(args: string[]): Promise<void> {
       const color = colorCases?.get(detail.id);
       if (!color) return [];
       const raw = detail.actualRawOutput;
-      const received = detail.coverage.executed && raw !== undefined && detail.actualExitCode !== null && detail.actualExitCode !== undefined;
+      const status = pipeColorVerdict(detail, color);
+      const received = status !== "uncovered";
       return [{ id: detail.id, env: color.env, outputIsTTY: false, baselineSha256: color.baselineSha256, sourceSha256: color.sourceSha256,
         official: { stdout: color.capture.output, stderr: "", exitCode: color.capture.status },
         candidate: received ? { ...raw, exitCode: detail.actualExitCode } : null,
         // Pipe/color output is a separate official assertion: a mismatch must
         // remain visible even when the type diagnostic compares successfully.
-        outputMatches: received ? raw.stdout === color.capture.output && raw.stderr === "" && detail.actualExitCode === color.capture.status : null }];
+        outputMatches: received ? status === "equal" : null }];
     });
     writeFileSync(resolve(out, "pipe-color.json"), `${JSON.stringify(colors, null, 2)}\n`);
     writeFileSync(resolve(out, "observed-output.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-observed-output",
       version: 1, runnerCommit: inventory.runnerCommit, count: environment.length, cases: environment }, null, 2)}\n`);
     writeFileSync(resolve(out, "cold-incremental.json"), `${JSON.stringify([...observedBuildInfo].map(([id, receipt]) => ({ id, ...receipt })), null, 2)}\n`);
     writeFileSync(resolve(out, "explain-files.json"), `${JSON.stringify(explainFilesReport(result.details as readonly Record<string, unknown>[]), null, 2)}\n`);
-    const traceIdentity = (entries: ExplainFilesEvidence["traces"]) => entries.map(({ lines: _lines, ...entry }) => entry);
     const traces = [...(explainFiles ?? [])].flatMap(([id, official]) => {
       const actual = candidateExplain.get(id);
       if (!official.traces.length && !actual?.traces.length) return [];
+      const status = resolutionVerdict(official.traces, actual?.traces);
       return [{ id, official: official.traces, candidate: actual?.traces ?? null,
-        sameResolutions: actual === undefined ? null
-          : JSON.stringify(traceIdentity(official.traces)) === JSON.stringify(traceIdentity(actual.traces)) }];
+        sameResolutions: status === "uncovered" ? null : status === "equal" }];
     });
     writeFileSync(resolve(out, "resolution-trace.json"), `${JSON.stringify(traces, null, 2)}\n`);
     const notComparable = notComparableEvidence(inventory, result.details as readonly Record<string, unknown>[], inventory.programs ?? []);

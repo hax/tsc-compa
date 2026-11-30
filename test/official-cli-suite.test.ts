@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parsePrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
-import { normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases, preparedHasExplainFiles } from "../scripts/official-cli-suite.ts";
+import { assessCliAssertions, resolutionVerdict, normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases, preparedHasExplainFiles } from "../scripts/official-cli-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 import { tscProjectParse } from "../src/adapters/tsc-cli.ts";
@@ -554,4 +554,31 @@ test("a file listing is never zero type diagnostics even when the CLI exits succ
   const enabled = ["src/main.ts", "--listFilesOnly", "false"];
   const [checked] = plan([{ ...oneShot, args: enabled }], [{ ...capture, args: enabled }]);
   expect(await checked!.reference()).toMatchObject({ status: "ok" });
+});
+
+
+test("known output failure cannot pass and a missing assertion is not full comparison", async () => {
+  const reference = { status: "ok" as const, outcome: { diagnostics: [], fullText: "", exitCode: 0 } };
+  const restoration = { status: "ok" as const, input: { files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+    invocation: { kind: "cli" as const, args: ["a.ts"] } } };
+  const base = await runProjectCase("extra-assertions", restoration, reference,
+    async (id) => ({ id, status: "ok", diagnostics: [], fullText: "", exitCode: 0 }));
+  expect(assessCliAssertions(base, { pipeColor: "different" })).toMatchObject({ coverage: { result: "compared" },
+    comparison: { compatibility: "fail", strict: "fail" },
+    assertions: { diagnostics: "pass", pipeColor: "different", verdict: "fail", complete: true } });
+  expect(assessCliAssertions(base, { pipeColor: "different", moduleResolution: "uncovered" })).toMatchObject({
+    coverage: { result: "uncovered", stage: "diagnostics", executed: true }, status: "skip",
+    assertions: { diagnostics: "pass", pipeColor: "different", moduleResolution: "uncovered", verdict: "fail", complete: false } });
+  expect(assessCliAssertions(base, { moduleResolution: "uncovered" })).toMatchObject({
+    coverage: { result: "uncovered" }, assertions: { verdict: "unknown", complete: false } });
+  expect(assessCliAssertions(base, { moduleResolution: "equal" })).toMatchObject({
+    coverage: { result: "compared" }, assertions: { verdict: "pass", complete: true } });
+});
+
+test("module results compare independently of trace lines but require a completed candidate trace", () => {
+  const official = [{ module: "pkg", from: "a.ts", resolved: "pkg/index.d.ts", packageId: "pkg@1", lines: ["official"] }];
+  expect(resolutionVerdict(official, [{ ...official[0]!, lines: ["different fixture root"] }])).toBe("equal");
+  expect(resolutionVerdict(official, [{ ...official[0]!, resolved: null }])).toBe("different");
+  expect(resolutionVerdict(official, [])).toBe("uncovered");
+  expect(resolutionVerdict(official)).toBe("uncovered");
 });
