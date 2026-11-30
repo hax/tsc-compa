@@ -171,12 +171,18 @@ function verifyAgainstRunner(checkout: string, row: Record<string, unknown>, cov
   if (restored instanceof Promise || restored.status !== "ok" || !isDeepStrictEqual(row.inputEvidence, projectInputEvidence(restored.input, restored.blockedInvocation?.boundary))) {
     throw new Error(`${entry.id} input evidence disagrees with the pinned runner fixture`);
   }
-  if (coverage.result !== "compared") return;
+  const blocked = restored.blockedInvocation;
+  if (blocked !== undefined && (coverage.result !== "uncovered" || coverage.stage !== "invocation" || coverage.executed || coverage.reason !== blocked.reason)) {
+    throw new Error(`${entry.id} disagrees with the pinned runner invocation boundary`);
+  }
+  if (coverage.result !== "compared" && blocked === undefined) return;
   const reference = planned.reference();
-  if (reference instanceof Promise || reference.status !== "ok" || !isDeepStrictEqual(row.expected, reference.outcome.diagnostics) ||
-      row.expectedOutput !== reference.outcome.fullText) {
+  if (reference instanceof Promise || (coverage.result === "compared" && reference.status !== "ok") ||
+      !isDeepStrictEqual(row.expected, reference.status === "ok" ? reference.outcome.diagnostics : []) ||
+      row.expectedOutput !== (reference.status === "ok" ? reference.outcome.fullText : null)) {
     throw new Error(`${entry.id} reference disagrees with the pinned runner result`);
   }
+  if (coverage.result !== "compared") return;
   const program = restored.input.program;
   const proof = row.programEvidence;
   if (!program || !isObject(proof) || !Array.isArray(row.actual) || typeof row.actualOutput !== "string") {

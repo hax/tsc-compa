@@ -341,6 +341,42 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
 
+test("a restored, blocked config row cannot invent a reference or substitute its invocation reason", async () => {
+  const { officialProjectCase } = await import("../scripts/official-project-suite.ts");
+  const { projectInputEvidence } = await import("../src/project-runner.ts");
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-blocked-reference-"));
+  try {
+    const config = '{}';
+    const code = 'export {};';
+    const text = `// @filename: tsconfig.json\n${config}\n// @filename: a.ts\n${code}`;
+    const sourceDir = join(checkout, "tsc/testdata/tests/cases/compiler");
+    mkdirSync(sourceDir, { recursive: true });
+    writeFileSync(join(sourceDir, "a.ts"), text);
+    const entry = { ...entries[0]!, sourceSha256: hash(text),
+      configuration: { ...entries[0]!.configuration!, runnerInput: { cwd: "/.src", baseDirectory: "/.src", rootFiles: ["/.src/a.ts"],
+        compilerOptions: { configFilePath: "/.src/tsconfig.json" }, caseSensitive: true, captureSuggestions: false,
+        fixtureFiles: { "/.src/tsconfig.json": hash(config), "/.src/a.ts": hash(code) }, fixtureLinks: {} } },
+      reference: { status: "official-run-zero", path: null, sha256: null, reason: null, runnerDiagnosticCount: 0 },
+    } satisfies OfficialInventoryEntry;
+    const plan = officialProjectCase(checkout, entry, { requireRunnerInput: true });
+    const restored = await plan.restore();
+    if (restored.status !== "ok" || !restored.blockedInvocation) throw new Error(`fixture did not restore: ${JSON.stringify(restored)}`);
+    const evidence = projectInputEvidence(restored.input, restored.blockedInvocation.boundary);
+    const caseRow = { ...uncovered("a", "invocation", evidence), expectedOutput: "", coverage: {
+      result: "uncovered", stage: "invocation", reason: restored.blockedInvocation.reason, restored: true, executed: false } };
+    fixture((root, write) => {
+      const result = (row: unknown) => {
+        write(1, metaFor(["a"]), [row]);
+        return aggregateOfficialProjects({ ...inventory, entries: [entry] }, INVENTORY_HASH, root, 1, checkout);
+      };
+      expect(result(caseRow).errors).toEqual([]);
+      expect(result({ ...caseRow, expected: [{ code: 2322 }] }).errors[0]).toContain("reference disagrees");
+      expect(result({ ...caseRow, expectedOutput: "unsupported" }).errors[0]).toContain("reference disagrees");
+      expect(result({ ...caseRow, coverage: { ...caseRow.coverage, reason: "not the runner reason" } }).errors[0]).toContain("invocation boundary");
+    });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});
+
 test("official exclusions retain their IDs and reasons without changing candidate totals", () => {
   const gated: OfficialInventoryEntry = { ...entries[0]!, id: "gated",
     configuration: { ...entries[0]!.configuration!, executionGate: "skip-unsupported-option", executionGateReason: "module=system" } };
