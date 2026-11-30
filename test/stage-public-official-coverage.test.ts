@@ -65,12 +65,33 @@ const jsCounts = { enumeratedInstances: 3, executedInstances: 3, referenceZero: 
 
 test("empty or absent official-coverage data stages a real, explainable empty page", () => withData((root) => {
   stagePublicOfficialCoverage(root, join(root, "site"));
-  expect(readdirSync(join(root, "site", "official-coverage")).sort()).toEqual(["evidence", "index.html", "index.json"]);
+  expect(readdirSync(join(root, "site", "official-coverage")).sort()).toEqual(["evidence", "index.html", "index.json", "ts71-cli-typecheck-scope.json", "ts71-program-embedded-config-gaps.json"]);
   expect(readdirSync(join(root, "site", "official-coverage", "evidence"))).toEqual([]);
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("尚未发布固定版本官方覆盖快照");
   expect(html).toContain("不包含外部候选");
   expect(JSON.parse(readFileSync(join(root, "site", "official-coverage", "index.json"), "utf8"))).toEqual({ schemaVersion: 1, snapshots: [], gaps: [] });
+}));
+
+test("Pages publishes scope annotations separately from official coverage snapshots", () => withData((root) => {
+  const output = join(root, "site", "official-coverage");
+  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual({ snapshots: 0, records: 0 });
+  const html = readFileSync(join(output, "index.html"), "utf8");
+  const range = JSON.parse(readFileSync(join(output, "ts71-cli-typecheck-scope.json"), "utf8")) as {
+    cases: { id: string; status: string; reason: string; revisit: string }[];
+  };
+  const blocked = JSON.parse(readFileSync(join(output, "ts71-program-embedded-config-gaps.json"), "utf8")) as {
+    cases: { id: string; status: string }[];
+  };
+  expect(html).toContain("本项目暂缓 48 条非类型检查用例");
+  expect(html).toContain("97 个嵌入原始配置的 Program 实例仍未覆盖");
+  expect(html).toContain("不改变已执行数、比较数或官方排除数");
+  expect(html).toContain('href="./ts71-cli-typecheck-scope.json"');
+  expect(html).toContain('href="./ts71-program-embedded-config-gaps.json"');
+  expect(range.cases.filter(({ status }) => status === "deferred-non-typecheck")).toHaveLength(48);
+  expect(range.cases.filter(({ status }) => status === "typecheck")).toHaveLength(16);
+  expect(blocked.cases).toHaveLength(97);
+  expect(blocked.cases.every(({ status }) => status === "uncovered")).toBe(true);
 }));
 
 test("a pinned TS 5.9 reference snapshot validates every row and exposes a gzip download", () => withData((root) => {
