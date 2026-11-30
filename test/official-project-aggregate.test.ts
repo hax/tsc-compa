@@ -87,6 +87,25 @@ test("instance verdicts distinguish comparison differences, candidate failures a
   });
 });
 
+test("reconciliation preserves a blocked official config and refuses to count it as executed", () => {
+  const evidence = { ...inputEvidence, invocation: { kind: "project", configPath: ".src/tsconfig.json" },
+    blockedBoundary: { kind: "official-config-program", baseDirectory: "/.src", observedRootFiles: ["/.src/a.ts"],
+      observedCompilerOptions: {}, caseSensitive: true, captureSuggestions: false, directives: [] } };
+  const caseRow = { ...uncovered("a", "invocation", evidence), coverage: {
+    result: "uncovered", stage: "invocation", reason: "missing original config Program entry", restored: true, executed: false } };
+  fixture((root, write) => {
+    const rows = (a: unknown) => [a, uncovered("b", "input"), uncovered("c", "input")];
+    write(1, metaFor(["a", "b", "c"]), rows(caseRow));
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1)).toMatchObject({ errors: [], matchedIds: 3,
+      coverage: { restored: 1, executed: 0, compared: 0, uncovered: 3, byStage: { invocation: 1 } } });
+    for (const invalid of [compared("a", evidence), { ...caseRow, coverage: { ...caseRow.coverage, executed: true } },
+      { ...caseRow, inputEvidence: { ...evidence, blockedBoundary: { ...evidence.blockedBoundary, observedRootFiles: [42] } } }]) {
+      write(1, metaFor(["a", "b", "c"]), rows(invalid));
+      expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1).errors).toHaveLength(1);
+    }
+  });
+});
+
 test("native binary identity and both input hashes must agree across shards", () => {
   fixture((root, write) => {
     write(1, metaFor(["a", "c"]), [compared("a"), compared("c")]);

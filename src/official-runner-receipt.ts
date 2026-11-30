@@ -17,6 +17,34 @@ function rootRelative(path: string): string {
   return path === "/" ? "." : path.slice(1);
 }
 
+/** Verify the original tree used to parse an embedded config. Receipt roots
+ * and options are observations, not values to pass to a different checker. */
+export function verifyEmbeddedConfigFixture(input: ProjectInput, fixture: OfficialCompilerRunnerPlan, receipt: OfficialRunnerInput): string | undefined {
+  try {
+    if (input.invocation.kind !== "project" || fixture.embeddedConfig?.path !== input.invocation.configPath || input.program !== undefined) {
+      return "官方嵌入配置入口不一致";
+    }
+    if (input.cwd !== rootRelative(receipt.cwd)) return "嵌入配置的工作目录与官方运行器不同";
+    const path = isVirtualDrivePath(fixture.embeddedConfig.path) ? fixture.embeddedConfig.path : `/${fixture.embeddedConfig.path}`;
+    if (receipt.compilerOptions.configFilePath !== path || posix.dirname(path) !== receipt.baseDirectory) {
+      return "嵌入配置路径或基准目录与官方运行器不同";
+    }
+    if (receipt.fixtureFiles === undefined || receipt.fixtureLinks === undefined ||
+        !isDeepStrictEqual(fixture.fixtureFiles, receipt.fixtureFiles) || !isDeepStrictEqual(fixture.fixtureLinks, receipt.fixtureLinks)) {
+      return "还原的配置解析文件和符号链接与官方运行器不一致";
+    }
+    const files: Record<string, string> = {}, links: Record<string, string> = {};
+    for (const file of input.files) {
+      const key = isVirtualDrivePath(file.path) ? file.path : `/${file.path}`;
+      if (file.kind === "symlink") links[key] = posix.join(posix.dirname(key), file.target);
+      else files[key] = sha256(file.text);
+    }
+    if (!isDeepStrictEqual(files, receipt.fixtureFiles) || !isDeepStrictEqual(links, receipt.fixtureLinks)) {
+      return "实际交付树不是已经核实的配置解析文件树";
+    }
+  } catch (error) { return error instanceof Error ? error.message : String(error); }
+}
+
 /** The runner picks Program options; the adapter only relocates the virtual tree. */
 export function applyOfficialRunnerReceipt(input: ProjectInput, receipt: OfficialRunnerInput,
   fixture?: Pick<OfficialCompilerRunnerPlan, "fixtureFiles" | "fixtureLinks" | "fixtureBytes">):

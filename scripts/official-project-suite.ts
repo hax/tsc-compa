@@ -12,7 +12,7 @@ import { formatDiagnosticHeader } from "../src/diagnostic.ts";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCompilerProgramInput } from "../src/official-runner-boundary.ts";
-import { applyOfficialRunnerReceipt } from "../src/official-runner-receipt.ts";
+import { verifyEmbeddedConfigFixture, applyOfficialRunnerReceipt } from "../src/official-runner-receipt.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { verifyProgramDelivery } from "../src/program-receipt.ts";
@@ -115,6 +115,7 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
         configuration: entry.configuration.name || null, configurationOptions: entry.configuration.settings,
         runnerProvidesProgramOptions: entry.configuration.runnerInput !== undefined,
         preserveVirtualRoot: entry.configuration.runnerInput !== undefined,
+        restoreEmbeddedInput: entry.configuration.runnerInput !== undefined,
         ...(libDir === undefined ? {} : { libDir }) });
       if (result.status !== "ok") {
         if (libDir === undefined && /\/\.lib\//.test(raw)) {
@@ -124,6 +125,20 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
         return { status: "uncovered", reason: details.length === 0 ? result.reason : `${result.reason}：${details.join("；")}` };
       }
       if (entry.configuration.runnerInput !== undefined) {
+        const receipt = entry.configuration.runnerInput;
+        if (result.runner.embeddedConfig !== null) {
+          const problem = verifyEmbeddedConfigFixture(result.project, result.runner, receipt);
+          if (problem !== undefined) return { status: "uncovered", reason: problem };
+          project = result.project;
+          return { status: "ok", input: project, blockedInvocation: {
+            reason: receipt.compilerOptions.runExternalCode === true
+              ? "已核实原始配置和文件树；发布版接口无法交付官方运行器的进程内内容映射宿主"
+              : "已核实原始配置和文件树；发布版接口不能同时保留配置语法树与官方进程内编译条件",
+            boundary: { kind: "official-config-program", baseDirectory: receipt.baseDirectory, observedRootFiles: receipt.rootFiles,
+              observedCompilerOptions: receipt.compilerOptions, caseSensitive: receipt.caseSensitive, captureSuggestions: receipt.captureSuggestions,
+              directives: result.runner.overlayOptions.map(({ rawName, value }) => ({ name: rawName, value })) },
+          } };
+        }
         const applied = applyOfficialRunnerReceipt(result.project, entry.configuration.runnerInput, result.runner);
         if (applied.status === "ok") project = applied.input;
         return applied;

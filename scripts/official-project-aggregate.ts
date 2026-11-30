@@ -63,9 +63,19 @@ function verifyInputEvidence(value: unknown): void {
   }
   if (invocation.kind === "project") {
     if (typeof invocation.configPath !== "string" || invocation.configPath.length === 0) throw new Error("Invalid project invocation in inputEvidence");
-    if (invocation.args !== null) stringArray(invocation.args, "inputEvidence.invocation.args");
+    if (invocation.args !== undefined && invocation.args !== null) stringArray(invocation.args, "inputEvidence.invocation.args");
   } else stringArray(invocation.args, "inputEvidence.invocation.args");
   if (invocation.kind === "files") stringArray(invocation.files, "inputEvidence.invocation.files");
+  if (value.blockedBoundary !== undefined) {
+    const boundary = value.blockedBoundary;
+    if (!isObject(boundary) || boundary.kind !== "official-config-program" || value.program !== undefined || invocation.kind !== "project" ||
+        invocation.args !== undefined || typeof boundary.baseDirectory !== "string" || !boundary.baseDirectory ||
+        typeof boundary.caseSensitive !== "boolean" || typeof boundary.captureSuggestions !== "boolean" || !isObject(boundary.observedCompilerOptions) ||
+        !Array.isArray(boundary.directives) || !boundary.directives.every((entry) => isObject(entry) && typeof entry.name === "string" && typeof entry.value === "string")) {
+      throw new Error("Invalid official embedded-config boundary in inputEvidence");
+    }
+    stringArray(boundary.observedRootFiles, "blockedBoundary.observedRootFiles");
+  }
   if (value.program !== undefined) {
     const program = value.program;
     if (!isObject(program) || invocation.kind !== "files" || (invocation.args as string[]).length !== 0 ||
@@ -89,6 +99,10 @@ function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage, 
   if (coverage.restored) {
     if (row.inputEvidence === null || row.inputEvidence === undefined) throw new Error(`${row.id} has no input evidence`);
     verifyInputEvidence(row.inputEvidence);
+  }
+  if (isObject(row.inputEvidence) && row.inputEvidence.blockedBoundary !== undefined &&
+      (coverage.result !== "uncovered" || coverage.stage !== "invocation" || !coverage.restored || coverage.executed)) {
+    throw new Error(`${row.id} claims execution of an unsupported official config Program boundary`);
   }
   if (!Array.isArray(row.expected) || !Array.isArray(row.actual)) throw new Error(`${row.id} lacks expected/actual result arrays`);
   if (coverage.result !== "compared") return;
@@ -154,7 +168,7 @@ function verifyAgainstRunner(checkout: string, row: Record<string, unknown>, cov
   if (!coverage.restored) return;
   const planned = officialProjectCase(checkout, entry, { requireRunnerInput: true });
   const restored = planned.restore();
-  if (restored instanceof Promise || restored.status !== "ok" || !isDeepStrictEqual(row.inputEvidence, projectInputEvidence(restored.input))) {
+  if (restored instanceof Promise || restored.status !== "ok" || !isDeepStrictEqual(row.inputEvidence, projectInputEvidence(restored.input, restored.blockedInvocation?.boundary))) {
     throw new Error(`${entry.id} input evidence disagrees with the pinned runner fixture`);
   }
   if (coverage.result !== "compared") return;

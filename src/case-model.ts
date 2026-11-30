@@ -144,6 +144,8 @@ export interface OfficialCompilerCaseSource {
   configurationOptions?: OfficialConfigurationOptions;
   /** The pinned Program supplies its options separately; do not encode test directives as CLI argv. */
   runnerProvidesProgramOptions?: boolean;
+  /** Restore the embedded config-parse tree without projecting its in-process invocation to CLI. */
+  restoreEmbeddedInput?: boolean;
   /** This adapter keeps the official virtual root, including absolute `/.lib` references. */
   preserveVirtualRoot?: boolean;
 }
