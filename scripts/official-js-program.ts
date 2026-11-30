@@ -332,9 +332,10 @@ export function reconcileProgramReference(items: readonly OfficialJsProgramInput
     if (entry.reference.path !== null) {
       const bytes = readFileSync(join(checkout, "tests/baselines/reference", entry.reference.path));
       if (sha256(bytes) !== entry.reference.sha256) throw new Error(`${item.id}: official baseline bytes changed`);
-      const baseline = readOfficialDiagnostics(bytes.toString("utf8"));
+      const baseline = readOfficialDiagnostics(bytes.toString("utf8"), undefined, { legacyJsPhaseNote: true });
       if (baseline.status !== "ok") stageGaps.push({ id: item.id, reason: baseline.reason });
-      else if (identity(baseline.diagnostics) !== identity(item.reference.diagnostics)) {
+      else if (identity(baseline.diagnostics) !== identity(item.reference.diagnostics) ||
+          baseline.diagnostics.find(({ code }) => code === -1)?.message !== item.reference.diagnostics.find(({ code }) => code === -1)?.message) {
         throw new Error(`${item.id}: diagnostic codes or categories disagree with the published baseline`);
       }
     }

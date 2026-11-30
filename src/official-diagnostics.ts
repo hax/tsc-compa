@@ -3,18 +3,20 @@ import type { Diagnostic } from "./types.ts";
 
 const positioned = /^(.+?)\((\d+),(\d+)\):\s+(error|warning|suggestion|message)\s+TS(\d+):\s?(.*)$/;
 const global = /^(error|warning|suggestion|message)\s+TS(\d+):\s?(.*)$/;
+const legacyNote = /^(error) TS(-1): (Pre-emit \(\d+\) and post-emit \(\d+\) diagnostic counts do not match!.*)$/;
 const categories = { warning: 0, error: 1, suggestion: 2, message: 3 } as const;
 
 type ParseResult = { status: "ok"; diagnostics: Diagnostic[]; fullText: string } | { status: "unsupported"; reason: string };
 
 /** The compiler runner's plaintext .errors.txt summary, before the annotated source body. */
-export function readOfficialDiagnostics(text: string, mapFile: (path: string) => string = (path) => path.replaceAll("\\", "/")): ParseResult {
+export function readOfficialDiagnostics(text: string, mapFile: (path: string) => string = (path) => path.replaceAll("\\", "/"), options: { legacyJsPhaseNote?: boolean } = {}): ParseResult {
   const diagnostics: Diagnostic[] = [];
   let current: Diagnostic | undefined;
   for (const line of text.replace(/^\ufeff/, "").split(/\r\n|\r|\n/)) {
-    if (line.startsWith("====") || /^!!! (?:error|warning|suggestion|message) TS\d+:/.test(line)) break;
+    if (line.startsWith("====") || /^!!! (?:error|warning|suggestion|message) TS\d+:/.test(line) ||
+        (options.legacyJsPhaseNote === true && line.startsWith("!!! ") && legacyNote.test(line.slice(4)))) break;
     if (line.trim().length === 0) continue;
-    const found = positioned.exec(line) ?? global.exec(line);
+    const found = positioned.exec(line) ?? global.exec(line) ?? (options.legacyJsPhaseNote === true ? legacyNote.exec(line) : null);
     if (found !== null) {
       const hasPosition = found.length === 7;
       const kind = found[hasPosition ? 4 : 1] as keyof typeof categories;

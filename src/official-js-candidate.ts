@@ -132,7 +132,7 @@ function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: st
     message: d.message, messageChain: d.messageChain, attributes: d.attributes } as const;
 }
 
-export function jsPhaseDiagnostics(trace: JsPhasesObserved, cwd: string, files: Map<string, string>,
+export function jsPhaseDiagnostics(trace: { diagnostics: readonly JsPhaseDiagnostic[] }, cwd: string, files: Map<string, string>,
   config?: { path: string; text: string }, readVirtual?: (path: string) => string | undefined): Diagnostic[] {
   const read = (path: string) => config?.path === path ? config.text : readVirtual === undefined ? files.get(path)?.replace(/^\uFEFF/, "") : readVirtual(path);
   return trace.diagnostics.filter(({ code }) => code !== -1).map((d) => ({ ...normalizedDiagnostic(d, cwd, read),
@@ -383,8 +383,6 @@ export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesOb
     return "different Program/emit/diagnostic sequence";
   }
   const vfs = officialJsVfs(input, files);
-  // The legacy note is retained as evidence, but not scored as a TS diagnostic.
-  if (reference.selection !== "post" || candidate.selection !== "post") return "legacy TS-1 count mismatch is not a compiler diagnostic";
   for (const key of ["pre", "post"] as const) {
     const wanted = reference[key], actual = candidate[key];
     if ((wanted === null) !== (actual === null)) return `${key}: Program presence disagrees`;

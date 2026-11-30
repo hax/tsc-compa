@@ -26,3 +26,13 @@ test("empty, pretty and partly unrecognized reference summaries are not evidence
   for (const input of ["", "a.ts:1:1 - \x1b[31merror\x1b[0m TS1005: text", "a.ts(1,1): error TS1005: text\nunknown output"])
     expect(readOfficialDiagnostics(input).status).toBe("unsupported");
 });
+
+
+test("old JS runner's TS-1 phase note is an opt-in baseline record", () => {
+  const note = "error TS-1: Pre-emit (1) and post-emit (2) diagnostic counts do not match!";
+  const input = `${note}\na.ts(1,1): error TS2322: mismatch\n\n!!! ${note}\n!!! related TS-1: The excess diagnostics are:\n`;
+  expect(readOfficialDiagnostics(input).status).toBe("unsupported");
+  const legacy = readOfficialDiagnostics(input, undefined, { legacyJsPhaseNote: true });
+  expect(legacy).toMatchObject({ status: "ok", diagnostics: [{ code: -1, category: 1, location: null }, { code: 2322, line: 0, col: 0 }] });
+  expect(readOfficialDiagnostics("error TS-1: unrelated", undefined, { legacyJsPhaseNote: true }).status).toBe("unsupported");
+});

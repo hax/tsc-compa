@@ -29,9 +29,9 @@ bun scripts/official-js-candidate-replay.ts --checkout "$ROOT" --inventory "$INV
 
 `phases.json` 保存选中实例的两侧阶段记录和不比较的原因；`scope.json` 逐案列出官方清单和参考状态，含没有捕捉和筛选未选中的实例。`report.md` 区分比较覆盖和诊断命中率。
 
-固定的 5.9.3 和 6.0.3 发行包均在本地完成 15 条兼容比较，诊断全部匹配。该样本包括配置文件内的 TS5063、数组形式的 `extends`、跨目录继承和从包 `exports` 继承配置。另外各重放了 4 条不区分大小写的用例，其中有 1 条同时包含 2 个跨目录符号链接。无配置的诊断阶段样本：`circularGetAccessor` 的两组配置各取到一条 `TS2502`；`ambientRequireFunction` 两组各确认零诊断；`overshifts` 取到建议诊断；`declarationEmitPrivatePromiseLikeInterface` 没有 pre Program，post 上取到三条 `TS7056`。固定 6.0.3 还捕捉 `constructorWithIncompleteTypeAnnotation` 的 `93 → 94` 选择分支及原始 `TS-1` 附注，不按普通诊断评分。
+固定的 5.9.3 和 6.0.3 发行包均在本地完成 15 条兼容比较，诊断全部匹配。该样本包括配置文件内的 TS5063、数组形式的 `extends`、跨目录继承和从包 `exports` 继承配置。另外各重放了 4 条不区分大小写的用例，其中有 1 条同时包含 2 个跨目录符号链接。无配置的诊断阶段样本：`circularGetAccessor` 的两组配置各取到一条 `TS2502`；`ambientRequireFunction` 两组各确认零诊断；`overshifts` 取到建议诊断；`declarationEmitPrivatePromiseLikeInterface` 没有 pre Program，post 上取到三条 `TS7056`。固定 6.0.3 的 `constructorWithIncompleteTypeAnnotation` 也单独跑通：发布版与官方两遍分别都有 93、94 条诊断，两遍各自比较均匹配。`TS-1` 是运行器附注，保留在原记录里，不当作编译器诊断；`phases.json` 额外列出两遍各自的比较；任何一遍有差异都不能靠短列表判为通过。诊断命中率仍按官方选择的列表统计，不重复计数。
 
-当前无法核实有重复或大小写冲突的配置输入、存在多个候选配置入口、非 ASCII 路径的大小写折叠、独立盘符、没有实测记录的符号链接、显式宿主库入口、无法保真传递的设置、不同的已加载文件集合，以及 `TS-1` 分支。参考结果仍保留。该入口不是全量覆盖或 TS7／第三方兼容性结论。
+当前无法核实有重复或大小写冲突的配置输入、存在多个候选配置入口、非 ASCII 路径的大小写折叠、独立盘符、没有实测记录的符号链接、显式宿主库入口、无法保真传递的设置、不同的已加载文件集合。参考结果仍保留。该入口不是全量覆盖或 TS7／第三方兼容性结论。
 
 ## 按官方清单分片
 

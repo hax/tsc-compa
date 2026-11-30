@@ -12,7 +12,7 @@ import { verifyOfficialJsInventory, type OfficialJsVersion } from "../src/offici
 import { verifyOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
 import { officialJsProgramShard } from "../src/official-js-program-shard.ts";
 import { officialJsVfs } from "../src/official-js-vfs.ts";
-import { officialJsPhaseEvidence } from "../src/official-js-phases.ts";
+import { combinedJsPhaseVerdict, officialJsPhaseEvidence } from "../src/official-js-phases.ts";
 import { sha256 } from "../src/provenance.ts";
 import { writeReport } from "../src/report.ts";
 import { reconcileProgramReference } from "./official-js-program.ts";
@@ -76,11 +76,23 @@ async function worker() {
   if (reference.status !== "observed") throw new Error("unverified reference phase passed replay boundary");
   let reason = jsReplayGap(input, reference, result.phases, files);
   let expected;
-  if (!reason) try { expected = jsPhaseDiagnostics(reference, input.vfsCwd, files,
-    input.options.configFile && input.options.configDocument ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined,
-    officialJsVfs(input, files).read); }
-  catch (error) { reason = `official diagnostic position unverified: ${String(error)}`; }
-  console.log(JSON.stringify({ ...result, expected, reason }));
+  let additionalPhaseComparison;
+  if (!reason) try {
+    const config = input.options.configFile && input.options.configDocument
+      ? { path: input.options.configFile.fileName, text: input.options.configDocument.text } : undefined;
+    const readVirtual = officialJsVfs(input, files).read;
+    const diagnostics = (phase: Parameters<typeof jsPhaseDiagnostics>[0]) => jsPhaseDiagnostics(phase, input.vfsCwd, files, config, readVirtual);
+    expected = diagnostics(reference);
+    if (reference.selection !== "post" || result.phases.selection !== "post") {
+      const comparePass = (before: Parameters<typeof jsPhaseDiagnostics>[0], after: Parameters<typeof jsPhaseDiagnostics>[0]) =>
+        compareCase(input.id, diagnostics(before), diagnostics(after)).comparison;
+      additionalPhaseComparison = {
+        pre: reference.pre !== null && result.phases.pre !== null ? comparePass(reference.pre, result.phases.pre) : null,
+        post: comparePass(reference.post, result.phases.post),
+      };
+    }
+  } catch (error) { reason = `official diagnostic position unverified: ${String(error)}`; }
+  console.log(JSON.stringify({ ...result, expected, reason, additionalPhaseComparison }));
 }
 
 function main() {
@@ -125,8 +137,7 @@ function main() {
   for (const input of inputs) {
     const { id } = input;
     const phases = officialJsPhaseEvidence(input.phases, input);
-    const referenceReason = input.reference.diagnostics.some(({ code }) => code === -1)
-      ? "legacy TS-1 count mismatch is retained as reference evidence, not a compiler diagnostic" : referenceGaps.get(id);
+    const referenceReason = referenceGaps.get(id);
     const inputGap = jsCandidateInputGap(input);
     if (referenceReason !== undefined || phases.status !== "observed" || inputGap !== undefined) {
       const coverage = referenceReason !== undefined ? uncovered("reference", referenceReason)
@@ -149,7 +160,8 @@ function main() {
         failure: { process: failure, signal: run.signal, exit: run.status, error: run.error?.message, stderr: run.stderr } });
       continue;
     }
-    let row: JsCandidateRun & { expected?: Parameters<typeof compareCase>[1]; reason?: string };
+    let row: JsCandidateRun & { expected?: Parameters<typeof compareCase>[1]; reason?: string;
+      additionalPhaseComparison?: { pre: CaseRecord["comparison"]; post: CaseRecord["comparison"] } };
     try { row = JSON.parse(run.stdout); } catch (error) {
       skipped(id, uncovered(candidateStarted ? "diagnostics" : "invocation", `candidate worker returned no usable evidence: ${String(error)}`, candidateStarted, candidateStarted),
         { reference: input.reference, referencePhases: phases, stderr: run.stderr, stdout: run.stdout.slice(0, 4096) });
@@ -162,6 +174,10 @@ function main() {
       continue;
     }
     const compared = compareCase(id, row.expected, row.actual, ["old-js-program"]);
+    const extra = row.additionalPhaseComparison;
+    if (extra?.post && compared.comparison) for (const profile of ["compatibility", "strict"] as const) {
+      compared.comparison[profile] = combinedJsPhaseVerdict(compared.comparison[profile], extra.pre?.[profile], extra.post[profile]);
+    }
     cases.set(id, { ...compared, coverage: { restored: true, executed: true, result: "compared" } });
   }
   const details = reconciliation.records.map((row) => {
