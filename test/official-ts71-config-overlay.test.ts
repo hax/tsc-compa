@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { API } from "typescript-7-1/async";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
-import { virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
+import { checkEmitSections, virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
 import type { ProjectInput } from "../src/project-input.ts";
 import { sha256 } from "../src/provenance.ts";
 
@@ -41,8 +41,21 @@ test("release API explicitly opens each config; overlay changes options without 
   } finally { await api.close(); }
 });
 
+test("duplicate emit basenames stay attached to their expected paths and source files", () => {
+  const baseline = "//// [index.js]\r\nfirst\r\n//// [index.js]\r\nsecond\r\n";
+  const expected = [{ path: "/a/index.js", source: "/a/index.ts" }, { path: "/b/index.js", source: "/b/index.ts" }];
+  const files = new Map([["/a/index.js", { text: "first\r\n", sourceFileName: "/a/index.ts" }],
+    ["/b/index.js", { text: "second\r\n", sourceFileName: "/b/index.ts" }]]);
+  expect(checkEmitSections(baseline, expected, files).entries.map(({ path }) => path)).toEqual(expected.map(({ path }) => path));
+  const first = files.get("/a/index.js")!;
+  files.set("/a/index.js", { ...first, text: "second\r\n" });
+  expect(() => checkEmitSections(baseline, expected, files)).toThrow("JS 文件路径、源或字节与官方基线不同");
+  files.set("/a/index.js", { ...first, sourceFileName: "/b/index.ts" });
+  expect(() => checkEmitSections(baseline, expected, files)).toThrow("JS 文件路径、源或字节与官方基线不同");
+});
+
 const pinnedCheckout = process.env.TSC_TS71_OVERLAY_CHECKOUT;
-test.skipIf(!pinnedCheckout)("checks all nine fixed cases, including diagnostics, package resolution, types and symbols", async () => {
+test.skipIf(!pinnedCheckout)("checks all twelve fixed cases, including diagnostics, types, symbols and multi-file emit", async () => {
   const { execFileSync } = await import("node:child_process");
   const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -52,8 +65,13 @@ test.skipIf(!pinnedCheckout)("checks all nine fixed cases, including diagnostics
   try {
     execFileSync(process.execPath, ["scripts/official-ts71-config-overlay.ts", pinnedCheckout!, output]);
     const report = JSON.parse(readFileSync(output, "utf8"));
-    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 9, selected: 9 });
+    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 12, selected: 12 });
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
+    expect(byId.get("compiler/pathMappingWithoutBaseUrl2.ts#default")).toMatchObject({
+      status: "verified-with-overlay", diagnostics: 0,
+      checks: { assertion: "multi-js-exact", entries: [{ path: "/other/lib/p1/index.js", source: "/other/lib/p1/index.ts" },
+        { path: "/project/index.js", source: "/project/index.ts" }] },
+    });
     expect(byId.get("compiler/tsconfigSimpleTest.ts#default")).toMatchObject({
       status: "verified-with-overlay", roots: ["/.src/foo.ts"], diagnostics: 1,
       checks: { assertion: "types-symbols-js-exact", diagnostics: [{ code: 2322, file: "/.src/foo.ts", pos: 17, end: 18 }],

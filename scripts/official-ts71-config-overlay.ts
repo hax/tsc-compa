@@ -35,6 +35,33 @@ const typedBaselines = {
   symbols: "e1c4876eb1a2d865fea5310fef967424f6a2ce4b0911d72d2a1cdcd6c71ef0b3",
   js: "ba7e473361ad946786750fc0c3c562ecdb97a8114e6c5c931e446900698eea98",
 } as const;
+const multiEmitCases = {
+  "compiler/pathMappingWithoutBaseUrl2.ts#default": {
+    options: target, baseline: "pathMappingWithoutBaseUrl2.js", sha256: "037c77f58e8904ec8f07ed51ef91e3f1239c5fc74a45dd3a0431f7245d32bdbf",
+    outputs: [
+      { path: "/other/lib/p1/index.js", source: "/other/lib/p1/index.ts" },
+      { path: "/project/index.js", source: "/project/index.ts" },
+    ],
+  },
+  "compiler/selfNameAndImportsEmitInclusion.ts#default": {
+    options: target, baseline: "selfNameAndImportsEmitInclusion.js", sha256: "8ac0a1ba5df2d43bc3e8c910a62526b2b94ad48928d46b77c97c427a9e1f9f39",
+    outputs: [
+      { path: "/dist/indirect1.js", source: "/src/indirect1.ts" },
+      { path: "/dist/indirect2.js", source: "/src/indirect2.ts" },
+      { path: "/dist/main.js", source: "/src/main.ts" },
+    ],
+  },
+  "compiler/symlinkedPackageReachedRelativelyIsNotExternalLibrary.ts#default": {
+    options: {}, baseline: "symlinkedPackageReachedRelativelyIsNotExternalLibrary.js", sha256: "f9c21167f7b4d745b35ee8f9ec22f84b8894fa36f88df62d0c0886ecff782cb1",
+    outputs: [
+      { path: "/src/out/lib/util.js", source: "/src/lib/util.ts" },
+      { path: "/src/out/lib/index.js", source: "/src/lib/index.ts" },
+      { path: "/src/out/a.js", source: "/src/a.ts" },
+      { path: "/src/out/b.js", source: "/src/b.ts" },
+    ],
+  },
+} satisfies Record<string, { options: Readonly<Record<string, unknown>>; baseline: string; sha256: string;
+  outputs: { path: string; source: string }[] }>;
 const diagnosticCases = {
   "compiler/tsconfigExtendsPackageJsonExportsWildcard.ts#default": {
     options: { ...target, noEmit: true }, baseline: "tsconfigExtendsPackageJsonExportsWildcard.errors.txt",
@@ -52,7 +79,7 @@ const diagnosticCases = {
 } satisfies Record<string, { options: Readonly<Record<string, unknown>>; baseline: string | null; sha256: string | null;
   resolution?: { from: string; specifier: string; target: string } }>;
 const reviewed = [...variants, { id: emitCase, options: target }, { id: typesCase, options: {} },
-  ...Object.entries(diagnosticCases).map(([id, { options }]) => ({ id, options }))];
+  ...Object.entries({ ...diagnosticCases, ...multiEmitCases }).map(([id, { options }]) => ({ id, options }))];
 
 /** Compare observable fields, not transport-only formatting or unknown internals. */
 export function overlayDiagnostic(d: ApiDiagnosticResponse): unknown {
@@ -80,6 +107,26 @@ function baseline(checkout: string, path: string, expectedHash: string) {
   const bytes = readFileSync(join(checkout, OFFICIAL_REFERENCE_ROOT, "compiler", path));
   if (sha256(bytes) !== expectedHash) throw new Error(`官方基线不符：${path}`);
   return bytes.toString("utf8");
+}
+
+// Reference output headers use only basenames. Keep their occurrences in order,
+// and independently require the audited full path and originating source.
+export function checkEmitSections(baselineText: string, expected: readonly { path: string; source: string }[],
+  emitted: ReadonlyMap<string, { text: string; sourceFileName?: string }>) {
+  const headers = [...baselineText.matchAll(/^\/\/\/\/ \[([^\]\r\n]+\.js)\]\r\n/gm)];
+  if (headers.length !== expected.length || emitted.size !== expected.length || new Set(expected.map(({ path }) => path)).size !== expected.length) {
+    throw new Error("JS 输出文件数与官方基线不同");
+  }
+  const entries = expected.map(({ path, source }, index) => {
+    const header = headers[index]!;
+    const text = baselineText.slice(header.index + header[0].length, headers[index + 1]?.index);
+    const actual = emitted.get(path);
+    if (header[1] !== posix.basename(path) || actual?.sourceFileName !== source || actual.text !== text) {
+      throw new Error(`JS 文件路径、源或字节与官方基线不同：${path}`);
+    }
+    return { path, source, sha256: sha256(actual.text) };
+  });
+  return { entries, outputSha256: sha256(JSON.stringify(entries)) };
 }
 
 async function checkTypedBaseline(checkout: string, project: Project, emitted: Awaited<ReturnType<Project["program"]["emitToString"]>>["outputFiles"]) {
@@ -194,6 +241,14 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
         checks: { assertion: "diagnostics-exact", baselineSha256: audited.sha256, resolution,
           diagnostics: diagnostics.selected.map(overlayDiagnostic) } } as const;
+    }
+    const emitAudit = multiEmitCases[entry.id as keyof typeof multiEmitCases];
+    if (emitAudit) {
+      if (expected.length !== 0) throw new Error("本用例应为零诊断");
+      const { entries, outputSha256 } = checkEmitSections(baseline(checkout, emitAudit.baseline, emitAudit.sha256), emitAudit.outputs, emitted);
+      return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+        overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0,
+        checks: { assertion: "multi-js-exact", baselineSha256: emitAudit.sha256, entries, outputSha256 } } as const;
     }
     if (entry.id === typesCase) {
       if (expected.length === 0 || reference.path !== "compiler/tsconfigSimpleTest.errors.txt" || reference.sha256 !== typedBaselines.errors) {

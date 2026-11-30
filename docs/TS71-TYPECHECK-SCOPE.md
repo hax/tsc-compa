@@ -33,7 +33,7 @@
 
 对不依赖原配置身份的实例，可以在原文件旁生成虚拟 `tsconfig-cli.json`，用 `extends` 保留原文件，再让检查器显式打开新配置。逐案核对官方入口和真正的断言，报告须列出虚拟文件内容与原配置摘要。通过这条路径的结果标为「通过虚拟继承配置验证」，与原样执行分开。
 
-[`official-ts71-config-overlay.ts`](../scripts/official-ts71-config-overlay.ts) 已验证 **9 条**：`sideEffectImports2` 四种组合、声明输出 `declarationEmitJsReExportDefault`、继承包导出配置并产生 TS2454 的 `tsconfigExtendsPackageJsonExportsWildcard`，两条包 `imports` 通配符用例（分别为 TS5097、零诊断；同时核对实际解析到的文件），以及 `tsconfigSimpleTest`（TS2322、类型和符号查询及生成的 `foo.js` 都与官方基线相符）。这不是 97 条的等价性结论，也不覆盖另外 28 个进程内内容映射用例。没有核实等价性或无法原样执行的实例仍逐条保留缺口。
+[`official-ts71-config-overlay.ts`](../scripts/official-ts71-config-overlay.ts) 已验证 **12 条**：`sideEffectImports2` 四种组合、声明输出 `declarationEmitJsReExportDefault`、继承包导出配置并产生 TS2454 的 `tsconfigExtendsPackageJsonExportsWildcard`，两条包 `imports` 通配符用例（分别为 TS5097、零诊断；同时核对实际解析到的文件），以及 `tsconfigSimpleTest`（TS2322、类型和符号查询及生成的 `foo.js` 都与官方基线相符）。另外三条逐文件核对了路径映射、包自引用及符号链接场景的完整 JS 产物，包含两个不同目录下同名的 `index.js`。这不是 97 条的等价性结论，也不覆盖另外 28 个进程内内容映射用例。没有核实等价性或无法原样执行的实例仍逐条保留缺口。
 
 ## 28 个内容映射 Program 实例
 
