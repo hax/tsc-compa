@@ -308,40 +308,51 @@ export function reconcileProgramReference(items: readonly OfficialJsProgramInput
     throw new Error("Independent inventory and pinned runner checkout disagree");
   }
   const entries = new Map(inventory.entries.map((entry) => [entry.id, entry]));
-  const seen = new Set<string>();
+  const claims = new Map<string, number>();
+  for (const { id } of items) claims.set(id, (claims.get(id) ?? 0) + 1);
   const identity = (items: readonly { code: number; category?: number }[]) => items.map(({ code, category }) => `${code}:${category}`).sort().join(",");
-  const stageGaps: { id: string; reason: string }[] = [];
+  const stageGaps: { id: string; stage: "input" | "reference"; reason: string }[] = [];
+  let reconciledReferenceIdentities = 0;
   for (const item of items) {
-    const entry = entries.get(item.id);
-    if (entry === undefined || seen.has(item.id) || item.corpus !== corpus.version || item.commit !== corpus.commit || item.runnerSha256 !== runnerSha256 ||
-        entry.source !== item.source || entry.configuration.label !== item.label || !entry.configuration.execution?.baselinePassed) {
-      throw new Error(`${item.id}: missing, duplicate or mismatched official execution identity`);
-    }
-    const title = officialJsProgramSuiteTitle({ suite: entry.suite, source: entry.source, label: item.label });
-    const source = readFileSync(join(checkout, "tests/cases", entry.source));
-    if (item.options.configInput !== undefined && item.options.configInput.sourceSha256 !== sha256(decodeCaseText(source))) {
-      stageGaps.push({ id: item.id, reason: "Config parser did not observe the pinned case source" });
-    }
-    if (item.suiteTitle !== title || sha256(source) !== entry.sourceSha256 ||
-        item.reference.path !== entry.reference.path || item.reference.sha256 !== entry.reference.sha256 ||
-        item.reference.diagnostics.length !== entry.configuration.execution.diagnosticCount) {
-      throw new Error(`${item.id}: capture disagrees with the official source, configured baseline or executed diagnostic count`);
-    }
-    try { verifyDocumentsAgainstExecution(item, entry.configuration.execution); }
-    catch (error) { stageGaps.push({ id: item.id, reason: error instanceof Error ? error.message : String(error) }); }
-    if (entry.reference.path !== null) {
-      const bytes = readFileSync(join(checkout, "tests/baselines/reference", entry.reference.path));
-      if (sha256(bytes) !== entry.reference.sha256) throw new Error(`${item.id}: official baseline bytes changed`);
-      const baseline = readOfficialDiagnostics(bytes.toString("utf8"), undefined, { legacyJsPhaseNote: true });
-      if (baseline.status !== "ok") stageGaps.push({ id: item.id, reason: baseline.reason });
-      else if (identity(baseline.diagnostics) !== identity(item.reference.diagnostics) ||
-          baseline.diagnostics.find(({ code }) => code === -1)?.message !== item.reference.diagnostics.find(({ code }) => code === -1)?.message) {
-        throw new Error(`${item.id}: diagnostic codes or categories disagree with the published baseline`);
+    const { id } = item;
+    // The runner and inventory are shared authorities. A missing or changed
+    // fixture/baseline, by contrast, must not erase the other instance rows.
+    let stage: "input" | "reference" = "input";
+    try {
+      const entry = entries.get(id);
+      if (entry === undefined || claims.get(id) !== 1 || item.corpus !== corpus.version || item.commit !== corpus.commit || item.runnerSha256 !== runnerSha256 ||
+          entry.source !== item.source || entry.configuration.label !== item.label || !entry.configuration.execution?.baselinePassed) {
+        throw new Error("missing, duplicate or mismatched official execution identity");
       }
+      const title = officialJsProgramSuiteTitle({ suite: entry.suite, source: entry.source, label: item.label });
+      const source = readFileSync(join(checkout, "tests/cases", entry.source));
+      if (item.suiteTitle !== title || sha256(source) !== entry.sourceSha256 ||
+          (item.options.configInput !== undefined && item.options.configInput.sourceSha256 !== sha256(decodeCaseText(source)))) {
+        throw new Error("capture disagrees with the pinned official source or suite");
+      }
+      verifyDocumentsAgainstExecution(item, entry.configuration.execution);
+      stage = "reference";
+      if (item.reference.path !== entry.reference.path || item.reference.sha256 !== entry.reference.sha256 ||
+          item.reference.diagnostics.length !== entry.configuration.execution.diagnosticCount) {
+        throw new Error("capture disagrees with the configured baseline or executed diagnostic count");
+      }
+      if (entry.reference.path !== null) {
+        const bytes = readFileSync(join(checkout, "tests/baselines/reference", entry.reference.path));
+        if (sha256(bytes) !== entry.reference.sha256) throw new Error("official baseline bytes changed");
+        const baseline = readOfficialDiagnostics(bytes.toString("utf8"), undefined, { legacyJsPhaseNote: true });
+        if (baseline.status !== "ok") throw new Error(baseline.reason);
+        if (identity(baseline.diagnostics) !== identity(item.reference.diagnostics) ||
+            baseline.diagnostics.find(({ code }) => code === -1)?.message !== item.reference.diagnostics.find(({ code }) => code === -1)?.message) {
+          throw new Error("diagnostic codes, categories or phase note disagree with the published baseline");
+        }
+      }
+      reconciledReferenceIdentities++;
+    } catch (error) {
+      stageGaps.push({ id, stage, reason: error instanceof Error ? error.message : String(error) });
     }
-    seen.add(item.id);
   }
-  return { reconciledReferenceIdentities: seen.size, unobservedInventoryInstances: entries.size - seen.size, stageGaps };
+  const observedInventory = [...claims.keys()].filter((id) => entries.has(id)).length;
+  return { reconciledReferenceIdentities, unobservedInventoryInstances: entries.size - observedInventory, stageGaps };
 }
 
 /**
