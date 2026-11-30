@@ -35,6 +35,12 @@
 
 [`official-ts71-config-overlay.ts`](../scripts/official-ts71-config-overlay.ts) 已验证 **8 条**：`sideEffectImports2` 四种组合、声明输出 `declarationEmitJsReExportDefault`、继承包导出配置并产生 TS2454 的 `tsconfigExtendsPackageJsonExportsWildcard`，以及两条包 `imports` 通配符用例（分别为 TS5097、零诊断；同时核对实际解析到的文件）。这不是 97 条的等价性结论，也不覆盖另外 28 个进程内内容映射用例。没有核实等价性或无法原样执行的实例仍逐条保留缺口。
 
+## 28 个内容映射 Program 实例
+
+这 28 个实例来自 25 个源用例，官方实际运行；不可归入官方排除。它们检查非 TypeScript 文件扩展名的转换、诊断位置映射、附加类型声明或输出文件名等行为。它们的原配置、入口和文件树已经核实，缺的是调用：官方测试用的[映射插件宿主][mapper-harness]把固定映射器名称交给[内置测试实现][mapper-registry]，并不执行用例配置里的外部命令。
+
+发布版 Async API 的 `runExternalCode` 使用[真实子进程入口][mapper-release]，不是官方测试的内置映射器。仅加 `extends`，或开启该选项去运行用例自带的命令，都不能还原官方调用。要补测，必须为固定语料提供经过校验的映射器实现，并证明转换文本、位置映射和相关断言等价；普通候选和上传项目不启用外部命令。逐案 ID 见[本地 Program 快照][program-local]的缺口记录。
+
 ## 命令行、构建与监听
 
 用例先按官方调用清单保留，再按**实际断言**分开记账：只检查帮助文字、配置模板、清理文件等行为的实例可暂缓；同时检查类型诊断的实例仍在覆盖范围内。`--listFilesOnly` 不能作为筛除条件：TS 7.1 发布版在跳过生成文件前仍收集语义诊断，而且官方增量用例后续阶段实际构建。对于监听与构建也看完整序列，不能用第一阶段的参数替整条用例分类。
@@ -53,3 +59,7 @@
 [snapshot]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/api/proto.go#L389-L411
 [create-program]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/api/proto.go#L454-L488
 [cli-parse]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/execute/tsc.go#L204-L226
+[mapper-harness]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/testutil/harnessutil/harnessutil.go#L194-L222
+[mapper-registry]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/testutil/contentmappertest/registry.go#L32-L60
+[mapper-release]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/cmd/tsc/api.go#L60-L70
+[program-local]: https://johnhax.net/tsc-compa/official-coverage/#snapshot-ts7-program-local
