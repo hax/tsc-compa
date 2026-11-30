@@ -11,3 +11,5 @@
 - `watch-exact-phases.json.gz`：历史 Watch／BuildWatch 的 107 条官方模拟调用、399 个阶段；只读参考，未执行候选。原始 JSON SHA-256 与压缩 SHA-256 见 `config/official-ts71-watch-reference.json`。
 
 [`reuse-official-ts71-reference.ts`](../../../scripts/reuse-official-ts71-reference.ts) 先校验原始字节，再做结构验证和必要的安全投影，并输出逐案舍弃记录与摘要。更新版本时，必须重新独立核对证据来源和范围；缺证据的用例按缺口记账。
+
+`fourslash-*.gz` 固定的是本地历史官方 FourSlash 运行的三份原始记录：Go 注册清单、Go 执行事件及官方客户端的文档诊断请求／响应。来源与原始摘要见 [`official-ts71-fourslash-reference.json`](../../official-ts71-fourslash-reference.json)。[校验入口](../../../scripts/official-ts71-fourslash.ts) 重新从原始记录对账，不使用旧汇总、不启动 Go，不把任何参考结果算作候选覆盖。

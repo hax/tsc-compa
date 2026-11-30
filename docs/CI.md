@@ -27,6 +27,14 @@ Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-
 
 历史 Watch inventory 的 SHA-256 是 `0aa207ee…dea6`，不同于当前 CLI reference lock 的 `99a15517…c3f4`。前者是产生这批 phase 观察的历史生产输入，后者是独立运行时用于核对同一 107 个 ID 的输入；两者分开校验，不互相冒充。可移植的锁定输入包括 manifest 摘要和完整 ID 集摘要、真实 runner／testmain／probe 字节、原始与压缩证据摘要，以及真实 baseline 哈希表；`verify-history <pinned-checkout>` 固定从仓库锁读取这些值，不接受调用方传入任意 SHA。
 
+### 核对 TS 7.1 FourSlash 的历史文档诊断记录
+
+```sh
+bun scripts/official-ts71-fourslash.ts .cache/official-ts71-fourslash.json
+```
+
+此命令只读取锁定的官方运行记录，不编译 Go，也不运行候选。报告逐案保留官方注册、执行结果、跳过理由和实际 `textDocument/diagnostic` 请求及响应。没有观察到该请求的用例不等于不涉及类型检查；候选会话及编辑序列尚未还原，不计为比较。
+
 ### 公开官方覆盖证据
 
 从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program、真实 CLI 和缓存参考校验器。TranspileRunner 子任务只校验 0788bb0 锁定的既有官方记录，不构建 Go；CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
