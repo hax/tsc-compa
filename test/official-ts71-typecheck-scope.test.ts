@@ -2,8 +2,11 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import program from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
+import cli from "../config/evidence/ts71/cli-typecheck-scope.json" with { type: "json" };
 import pin from "../config/official-ts71-reference.json" with { type: "json" };
 import { executableEntries, verifyOfficialInventory } from "../src/official-inventory.ts";
+import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
+import { prepareReference } from "../scripts/reuse-official-ts71-reference.ts";
 import { sha256 } from "../src/provenance.ts";
 
 const evidence = (name: string) => gunzipSync(readFileSync(new URL(`../config/evidence/ts71/${name}.json.gz`, import.meta.url)));
@@ -46,4 +49,34 @@ test("the 97 embedded-config observations retain executable official IDs and the
       expect(fromConfig).not.toEqual(runner);
     }
   }
+});
+
+
+test("only explicitly audited CLI IDs can be marked as non-typecheck", () => {
+  const raw = evidence("cli");
+  expect(sha256(raw)).toBe(pin.cli.inventorySha256);
+  expect(cli.inventorySha256).toBe(pin.cli.inventorySha256);
+  expect(cli.runnerCommit).toBe(pin.typescriptCommit);
+  const { output } = prepareReference("cli", raw);
+  const inventory = verifyCliInventory(JSON.parse(output.toString("utf8")));
+  const byId = new Map(inventory.records.map((row) => [row.id, row]));
+  expect(byId.size).toBe(550);
+  expect(new Set(cli.cases.map((row) => row.id)).size).toBe(cli.cases.length);
+  const deferred = cli.cases.filter((row) => row.status === "deferred-non-typecheck");
+  expect(["check", "build", "watch"].map((kind) => deferred.filter((row) => row.kind === kind).length)).toEqual([38, 7, 3]);
+  expect(cli.cases.filter((row) => row.status === "typecheck")).toHaveLength(16);
+  for (const row of cli.cases) {
+    const entry = byId.get(row.id);
+    if (!entry) throw new Error(`Unknown official CLI ID: ${row.id}`);
+    expect(row.kind).toBe(entry.kind);
+    expect(row.reason.length).toBeGreaterThan(0);
+    expect(row.revisit.length).toBeGreaterThan(0);
+    expect(row.baselineSha256).toMatch(/^[a-f0-9]{64}$/);
+    if (row.status === "deferred-non-typecheck") expect(entry.edits).toBe(0);
+  }
+  for (const row of cli.cases.filter((row) => row.group === "list-files-only" || row.group === "color_diagnostics")) {
+    expect(row.status).toBe("typecheck");
+  }
+  // A build followed by a clean is not the same as a clean-only invocation.
+  expect(deferred.some((row) => row.id === "TestBuildClean/tsbuild/tsx_with_dts_emit")).toBe(false);
 });
