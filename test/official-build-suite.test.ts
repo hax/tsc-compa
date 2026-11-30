@@ -273,3 +273,19 @@ test("Build preserves a verified symlink alias in a trace and rejects an escape"
       .toMatchObject({ status: "unsupported" });
   }
 });
+
+
+test("sibling build outputs do not become inputs and stdout/stderr remain separate evidence", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-official-build-output-sibling-"));
+  try {
+    const checker = join(root, "tsc");
+    writeFileSync(checker, "#!/bin/sh\nset -eu\ntest ! -e ../generated/a.js\nmkdir ../generated\nprintf 'generated' > ../generated/a.js\necho 'error TS2307: expected' >&2\nexit 1\n");
+    chmodSync(checker, 0o700);
+    const own = { ...capture, output: "error TS2307: expected\n", status: 1, postFiles: [...capture.files,
+      { path: "/work/generated/a.js", content: "generated" }] };
+    const proof = { fixture: { libHashes: new Map<string, string>(), syntheticLibBytes: 0 },
+      receipts: [{ id: own.id, pass: "build" as const, sourceFileCount: 1, defaultLibs: [], testLibs: [] }] };
+    expect(runOne(own, checker, 5_000, proof)).toMatchObject({ status: "diagnostics-and-emit", diagnostics: { equal: true },
+      emit: { exact: true }, output: { stdout: "", stderr: own.output }, text: { equal: false, stdoutSha256: sha256(""), stderrSha256: sha256(own.output) } });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

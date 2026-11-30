@@ -139,8 +139,9 @@ function filesForCapture(capture: CliCaptureCase, corpus?: string) {
   const gap = (reason: string) => ({ status: "uncovered" as const, reason });
   const split = splitBuildLibraries(recovery.files);
   if (typeof split === "string") return gap(split);
-  const outputLocations = split.libraries.size === 0 ? [] : (capture.postFiles ?? [])
-    .map(({ path }) => path).filter((path) => !isRunnerLibraryPath(path));
+  // Output locations select the root only; their bytes must not be present
+  // before the invocation. This also retains targets above the build cwd.
+  const outputLocations = (capture.postFiles ?? []).map(({ path }) => path).filter((path) => !isRunnerLibraryPath(path));
   const rebased = rebaseCapturedVfs(capture.cwd, split.files, outputLocations);
   if (rebased.status !== "ok") return rebased;
   const args = capture.args ?? [];
@@ -349,7 +350,8 @@ export interface BuildCaseResult {
     expected?: readonly string[]; actual?: readonly string[];
   };
   emit?: { expectedFiles: number; actualFiles: number } & ReturnType<typeof classifyEmit>;
-  text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; actualSha256: string; equal: boolean };
+  text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; stdoutSha256: string; stderrSha256: string; equal: boolean };
+  output?: { stdout: string; stderr: string };
   /** Orchestrator status lines are presentation, not diagnostics. */
   actor?: { expectedLines: number; actualLines: number };
   fileOutput?: { official: readonly BuildFileObservation[]; candidate: readonly BuildFileObservation[]; sameFileIdentities: boolean; sameRecordedReasons: boolean };
@@ -407,6 +409,8 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
     if (process.env.TSC_BUILD_DEBUG_PWD !== undefined) {
       process.stderr.write(`[build-replay] cwd=${materialized.cwd} status=${result.status}\n`);
     }
+    const stdout = result.stdout ?? "", stderr = result.stderr ?? "";
+    const output = { stdout, stderr };
     const errorCode = result.error === undefined ? undefined : (result.error as NodeJS.ErrnoException).code;
     // TS7 CLI documents 3 (invalid project), 4 (reference cycle) and
     // 5 (not implemented) as returned outcomes, not process crashes.
@@ -417,16 +421,14 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
       sameExit: result.status === null || result.error !== undefined ? null : capture.status === result.status };
     if (failure !== undefined) {
       return { id, restored: true, executed: true, status: failure.kind === "deadline" ? "timeout" : "crash", reason: `构建进程未正常结束：${JSON.stringify(failure)}`,
-        argv, process: outcome, ...libraryProof };
+        argv, process: outcome, output, ...libraryProof };
     }
     if (result.error !== undefined || result.status === null || result.status > lastOfficialExit || capture.status < 0 || capture.status > lastOfficialExit) {
-      return { id, restored: true, executed: result.error === undefined, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome, ...libraryProof };
+      return { id, restored: true, executed: result.error === undefined, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome, output, ...libraryProof };
     }
     if ((capture.status >= 3 || result.status >= 3) && capture.status !== result.status) {
-      return { id, restored: true, executed: true, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome, ...libraryProof };
+      return { id, restored: true, executed: true, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome, output, ...libraryProof };
     }
-    const stdout = result.stdout ?? "";
-    const stderr = result.stderr ?? "";
     let actualTape: Map<string, string> | undefined;
     let actualEmitGap: string | undefined;
     try {
@@ -446,7 +448,7 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
       ? "官方历史捕捉缺少构建后符号链接；只比较可核实的文件效果" : undefined);
     const text = {
       expectedBytes: Buffer.byteLength(capture.output), actualBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
-      expectedSha256: sha256(capture.output), actualSha256: sha256(`${stdout}`),
+      expectedSha256: sha256(capture.output), stdoutSha256: sha256(stdout), stderrSha256: sha256(stderr),
       equal: capture.output === stdout && stderr.length === 0,
     };
     const emit = unavailableEmit !== undefined || expectedTape === undefined || actualTape === undefined ? undefined : {
@@ -507,7 +509,7 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
         })();
     const status = emit?.scope === "project-tree" && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
     return { id, restored: true, executed: true, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap, ...libraryProof, fileOutput, resolution,
-      ...(files.missingPostLinks.length === 0 ? {} : { unobservedPostLinks: files.missingPostLinks }), text, actor };
+      ...(files.missingPostLinks.length === 0 ? {} : { unobservedPostLinks: files.missingPostLinks }), text, output, actor };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

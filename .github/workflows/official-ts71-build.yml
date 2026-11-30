@@ -80,7 +80,7 @@ jobs:
               jq -r '"file list identities equal \(.fileOutputIdentitiesEqual)/\(.fileOutputCompared) compared; module resolution outcomes equal \(.resolutionEqual)/\(.resolutionCompared) compared."' official-build/replay.json
               jq -r '"observed-file subset equal \(.partialFileEffectsEqual)/\(.partialFileEffectsCompared); missing link evidence is excluded from those comparisons."' official-build/replay.json
               echo
-              echo 'Orchestrator status lines and `--traceResolution`/`--explainFiles` prose are not compared;'
+              echo 'File lists and resolution outcomes are compared separately from diagnostics. Timing and status messages do not enter the verdict.'
               echo '`*.tsbuildinfo` existence is checked, not bytes; runner-written `.readable.baseline.txt` is separate.'
             else
               echo 'No build replay report was produced.'
