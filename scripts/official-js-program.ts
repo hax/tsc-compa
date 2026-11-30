@@ -339,7 +339,7 @@ export function reconcileProgramReference(items: readonly OfficialJsProgramInput
       if (entry.reference.path !== null) {
         const bytes = readFileSync(join(checkout, "tests/baselines/reference", entry.reference.path));
         if (sha256(bytes) !== entry.reference.sha256) throw new Error("official baseline bytes changed");
-        const baseline = readOfficialDiagnostics(bytes.toString("utf8"), undefined, { legacyJsPhaseNote: true, legacyJsPretty: true });
+        const baseline = readOfficialDiagnostics(bytes.toString("utf8"), undefined, { legacyJsPhaseNote: true, legacyJsPretty: true, legacyJsLibPosition: true });
         if (baseline.status !== "ok") throw new Error(baseline.reason);
         if (identity(baseline.diagnostics) !== identity(item.reference.diagnostics) ||
             baseline.diagnostics.find(({ code }) => code === -1)?.message !== item.reference.diagnostics.find(({ code }) => code === -1)?.message) {

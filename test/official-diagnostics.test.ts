@@ -54,3 +54,18 @@ test("only the legacy JS reference accepts the colored related location, snippet
   expect(read(content.filter((line) => !line.includes("Other declaration.")))).toMatchObject({ status: "unsupported" });
   expect(read(content.slice(0, 7))).toMatchObject({ status: "unsupported" });
 });
+
+
+test("old JS built-in-library placeholders preserve known fields without supplying a position", () => {
+  const input = "a.ts(1,1): error TS2300: duplicate\r\nlib.es5.d.ts(--,--): error TS2300: duplicate\r\n==== a.ts (1 errors) ====\r\n";
+  const old = (text: string) => readOfficialDiagnostics(text, undefined, { legacyJsLibPosition: true });
+  expect(readOfficialDiagnostics(input).status).toBe("unsupported");
+  const parsed = old(input);
+  expect(parsed).toMatchObject({ status: "ok", diagnostics: [{ code: 2300, line: 0, col: 0 }, { file: "lib.es5.d.ts", code: 2300, message: "duplicate" }] });
+  if (parsed.status !== "ok") return;
+  expect(parsed.diagnostics[1]).not.toHaveProperty("line");
+  expect(parsed.diagnostics[1]).not.toHaveProperty("col");
+  expect(parsed.diagnostics[1]).not.toHaveProperty("location");
+  expect(old(input.replace("lib.es5.d.ts", "src/a.ts")).status).toBe("unsupported");
+  expect(old(input.replace("--,--", "0,--")).status).toBe("unsupported");
+});
