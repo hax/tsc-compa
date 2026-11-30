@@ -32,3 +32,19 @@ bun scripts/official-js-candidate-replay.ts --checkout "$ROOT" --inventory "$INV
 固定的 5.9.3 和 6.0.3 发行包均在本地完成 15 条兼容比较，诊断全部匹配。该样本包括配置文件内的 TS5063、数组形式的 `extends`、跨目录继承和从包 `exports` 继承配置。另外各重放了 4 条不区分大小写的用例，其中有 1 条同时包含 2 个跨目录符号链接。无配置的诊断阶段样本：`circularGetAccessor` 的两组配置各取到一条 `TS2502`；`ambientRequireFunction` 两组各确认零诊断；`overshifts` 取到建议诊断；`declarationEmitPrivatePromiseLikeInterface` 没有 pre Program，post 上取到三条 `TS7056`。固定 6.0.3 还捕捉 `constructorWithIncompleteTypeAnnotation` 的 `93 → 94` 选择分支及原始 `TS-1` 附注，不按普通诊断评分。
 
 当前无法核实有重复或大小写冲突的配置输入、存在多个候选配置入口、非 ASCII 路径的大小写折叠、独立盘符、没有实测记录的符号链接、显式宿主库入口、无法保真传递的设置、不同的已加载文件集合，以及 `TS-1` 分支。参考结果仍保留。该入口不是全量覆盖或 TS7／第三方兼容性结论。
+
+## 按官方清单分片
+
+给捕捉和重放传同一份已执行的官方清单、相同的分片编号，不能再加 `--grep` 或在重放时截断。
+每片最多 50 个配置。5.9.3 可分成 280 片，6.0.3 可分成 300 片；这里演示只跑第一片，不触发 GitHub Actions。
+
+```sh
+SHARDS=300 # 5.9.3 使用 280
+bun scripts/official-js-program.ts capture "$V" "$ROOT" out/shard-1.json \
+  --phases "--inventory=$INVENTORY" "--shard=1/$SHARDS"
+bun scripts/official-js-candidate-replay.ts --checkout "$ROOT" --inventory "$INVENTORY" \
+  --captures out/shard-1.json --out out/shard-1 --shard "1/$SHARDS"
+bun scripts/aggregate-official-js-program.ts "$INVENTORY" "$SHARDS" out/coverage.json out/shard-1/scope.json
+```
+
+单片 `scope.json` 只记录它负责的 ID，明示完整官方清单大小。汇总核对清单、官方运行器与候选摘要、每片的精确 ID 和顺序；整片没跑时，为片内每个 ID 记一条缺口，不缩小分母。本地汇总只核对各分片的结果记录；诊断原文及阶段仍在各片的 `phases.json`，该命令不发布公开报告。
