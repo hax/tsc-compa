@@ -13,7 +13,9 @@
 //   `executed-inventory.json` (compiler/conformance reference executions) and,
 //   optionally, `projects-inventory.json` from the separate ProjectRunner
 //   producer. The latter contributes only `js-projects-reference` evidence.
-// - `program-summary=<summary.json> --version=7.1.0-beta`: TS7 Program aggregate.
+// - `js-project-calibration`: same-version ProjectRunner diagnostic replay.
+// - `--program 7.1.0-beta <summary.json>`: TS7 CI Program aggregate.
+// - `--local-program 7.1.0-beta <summary.json>`: locked local TS7 Program replay.
 // - `cli-report=<dir> --version=7.1.0-beta`: TS7 real-CLI metrics/details.
 //
 // The output is written to a fresh or empty directory so a failed verification
@@ -25,7 +27,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gzipSync } from "node:zlib";
-import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
+import { TS71_LOCAL_PROGRAM, TS71_LOCAL_PROGRAM_KIND, TS71_LOCAL_PROGRAM_SOURCE } from "./official-ts71-local-program-pins.ts";
+import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
+import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCandidateIdentity, type OfficialCoverageIndex,
+  type OfficialCoverageSnapshot } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
 import { OFFICIAL_TRANSPILE_REFERENCE, lockedTranspileProjectionSha256, transpileProjectionSha256,
@@ -49,7 +54,7 @@ export interface OfficialProducerInput {
 
 const WORKFLOW = "official-project-coverage";
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
-const KINDS = ["js-reference", "js-projects-reference", "transpile-reference", "ts7-program", "ts7-cli", "ts7-cli-fixture"] as const;
+const KINDS = ["js-reference", "js-projects-reference", "js-projects-calibration", "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture"] as const;
 type Kind = (typeof KINDS)[number];
 type Version = keyof typeof PINS;
 type Row = Record<string, unknown>;
@@ -382,6 +387,70 @@ function jsProjects(inputPath: string, version: Version, workflowNameOverride?: 
   };
 }
 
+function validateProjectDiagnostic(value: unknown, field: string, depth = 0): void {
+  if (depth > 32) fail(`${field} ProjectRunner diagnostic nesting exceeds the limit`);
+  const item = object(value, field);
+  if (!exactKeys(item, "file start length code category message related") ||
+      (item.file !== null && (typeof item.file !== "string" || item.file.length === 0)) ||
+      (item.start !== null && (!Number.isSafeInteger(item.start) || Number(item.start) < 0)) ||
+      (item.length !== null && (!Number.isSafeInteger(item.length) || Number(item.length) < 0)) ||
+      !Number.isSafeInteger(item.code) || Number(item.code) < 0 ||
+      !Number.isSafeInteger(item.category) || Number(item.category) < 0 || Number(item.category) > 3 ||
+      typeof item.message !== "string") fail(`${field} is not a ProjectRunner diagnostic`);
+  for (const [i, related] of array(item.related, `${field}.related`).entries()) validateProjectDiagnostic(related, `${field}.related[${i}]`, depth + 1);
+}
+
+function jsProjectCalibration(path: string, version: Exclude<Version, "7.1.0-beta">, generatedAt: string) {
+  const bytes = readFileSync(path);
+  const report = object(JSON.parse(bytes.toString("utf8")), "ProjectRunner calibration");
+  const pin = JS_PROJECT_CALIBRATION_PINS[version];
+  if (report.version !== version || report.scope !== "official-js-project-runner-diagnostics") fail("invalid ProjectRunner calibration scope");
+  const authority = object(report.authority, "ProjectRunner calibration authority");
+  const compiler = object(report.candidate, "ProjectRunner calibration compiler");
+  if (authority.commit !== PINS[version].commit || authority.packageVersion !== version || authority.runnerSha256 !== pin.runnerSha256 ||
+      compiler.version !== version || compiler.sha256 !== pin.compilerSha256) fail("ProjectRunner calibration does not use the pinned runner and npm compiler");
+  if (report.captureSha256 !== pin.captureSha256) fail("ProjectRunner replay does not identify the pinned official capture");
+  const records = array(report.rows, "ProjectRunner rows");
+  const rows = records.map((value) => {
+    const record = object(value, "ProjectRunner row");
+    const id = text(record.id, "ProjectRunner ID");
+    const coverage = coverageOf(record.coverage, id);
+    if (coverage.result === "compared") {
+      const expected = array(record.expected, `${id}.expected`);
+      const actual = array(record.actual, `${id}.actual`);
+      expected.forEach((item, i) => validateProjectDiagnostic(item, `${id}.expected[${i}]`));
+      actual.forEach((item, i) => validateProjectDiagnostic(item, `${id}.actual[${i}]`));
+      // The producer uses deep diagnostic comparison, not string formatting.
+      const equal = isDeepStrictEqual(expected, actual);
+      if (record.equal !== equal) fail(`${id} ProjectRunner verdict contradicts its diagnostics`);
+      return { id, coverage, verdict: equal ? "pass" : "fail" };
+    }
+    if (Object.hasOwn(record, "equal")) fail(`${id} has a ProjectRunner verdict without comparison`);
+    return { id, coverage, verdict: coverage.result === "uncovered" ? null : "fail" };
+  });
+  if (rows.length !== pin.instances || sha256(JSON.stringify(rows.map(({ id }) => id).sort())) !== pin.idsSha256) {
+    fail("ProjectRunner calibration does not match the fixed official IDs");
+  }
+  if (sha256(bytes) !== pin.replaySha256) fail("ProjectRunner replay bytes do not match the pinned verified report");
+  if (jsProjectCalibrationProjectionSha256(rows) !== pin.projectionSha256) fail("ProjectRunner replay does not match the pinned published projection");
+  const matched = rows.filter(({ verdict }) => verdict === "pass").length;
+  const different = rows.filter(({ coverage, verdict }) => coverage.result === "compared" && verdict === "fail").length;
+  if (report.matched !== matched || report.different !== different) fail("ProjectRunner calibration totals contradict its cases");
+  const coverage = object(report.coverage, "ProjectRunner coverage");
+  const n = (key: string) => count(coverage[key], `ProjectRunner coverage.${key}`);
+  if (n("official") !== pin.instances || n("records") !== pin.instances) fail("invalid ProjectRunner calibration denominator");
+  const snapshot = calibrationCoverage({ kind: "js-projects-calibration", version, generatedAt, label: `TypeScript ${version} · ProjectRunner 诊断自校准`,
+    runnerSha256: pin.runnerSha256, categories: [{ name: "project", instances: pin.instances }],
+    counts: { enumeratedInstances: pin.instances, executionGatedInstances: 0, plannedInstances: pin.instances,
+      restoredInstances: n("restored"), executedInstances: n("executed"), comparedInstances: n("compared"),
+      configurationRejectedInstances: n("rejected"), crashedInstances: n("crashed"), timedOutInstances: n("timedOut"),
+      uncoveredInstances: n("uncovered"), uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage,
+        count(object(coverage.byStage, "ProjectRunner coverage.byStage")[stage], `ProjectRunner coverage.byStage.${stage}`)])) }, rows,
+    candidate: { adapter: "js-project-runner", version, compilerSha256: pin.compilerSha256 }, selfCalibrationStatus: "verified",
+    workflow: JS_PROJECT_CALIBRATION_SOURCE });
+  return { ...snapshot, projectCalibrationEvidence: { captureSha256: pin.captureSha256, replaySha256: pin.replaySha256 } };
+}
+
 /* ---------------------------------- TS7 Program / CLI ---------------------------------- */
 
 type CoverageRow = { id: string; coverage: Row; verdict?: "pass" | "fail" | null };
@@ -406,16 +475,16 @@ function coverageOf(value: unknown, id: string): Row {
   return coverage;
 }
 
-function ts7Coverage(input: { kind: "ts7-program" | "ts7-cli"; version: Version; label: string;
+function calibrationCoverage(input: { kind: "ts7-program" | "ts7-cli" | "js-projects-calibration"; version: Version; label: string;
   runnerSha256: string | null; categories: unknown; counts: Record<string, number | Record<string, number>>;
-  rows: unknown[]; generatedAt: string; candidate: CandidateIdentity | null; selfCalibrationStatus: "verified" | "unverifiable" | null;
+  rows: unknown[]; generatedAt: string; candidate: OfficialCandidateIdentity | null; selfCalibrationStatus: "verified" | "unverifiable" | null;
   workflow?: string; fixture?: { rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
     delivered: number; scope: string } | null; kindOverride?: Kind }) {
   const seen = new Set<string>();
   const rows: CoverageRow[] = input.rows.map((value, index) => {
     const row = object(value, `evidence[${index}]`);
     const id = text(row.id, `evidence[${index}].id`);
-    if (seen.has(id)) fail(`TS7 evidence has a duplicate ID ${id}`);
+    if (seen.has(id)) fail(`calibration evidence has a duplicate ID ${id}`);
     seen.add(id);
     const coverage = coverageOf(row.coverage, id);
     const result = coverage.result as string;
@@ -481,7 +550,7 @@ function ts7Coverage(input: { kind: "ts7-program" | "ts7-cli"; version: Version;
   };
 }
 
-function candidateIdentity(summary: Record<string, unknown>, requireTs7: boolean): CandidateIdentity | null {
+function candidateIdentity(summary: Record<string, unknown>, local: boolean): CandidateIdentity | null {
   if (summary.evidence === undefined) return null;
   const evidence = object(summary.evidence, "summary.evidence");
   const rawCandidate = evidence.candidate;
@@ -492,17 +561,21 @@ function candidateIdentity(summary: Record<string, unknown>, requireTs7: boolean
   const wrapperSha256 = hash(candidate.wrapperSha256, "summary.evidence.candidate.wrapperSha256")!;
   const sdkSha256 = hash(candidate.sdkSha256, "summary.evidence.candidate.sdkSha256")!;
   const nativeSha256 = hash(candidate.nativeSha256, "summary.evidence.candidate.nativeSha256")!;
-  if (requireTs7 && (adapter !== TS7_IDENTITY.adapter || version !== TS7_IDENTITY.version ||
-      wrapperSha256 !== TS7_IDENTITY.wrapperSha256 || sdkSha256 !== TS7_IDENTITY.sdkSha256 || nativeSha256 !== TS7_IDENTITY.nativeSha256)) {
-    fail("Program summary candidate identity does not match the pinned TS7 npm Linux/x64 reference");
+  const pin = local ? TS71_LOCAL_PROGRAM.candidate : TS7_IDENTITY;
+  if (adapter !== pin.adapter || version !== pin.version || wrapperSha256 !== pin.wrapperSha256 ||
+      sdkSha256 !== pin.sdkSha256 || nativeSha256 !== pin.nativeSha256) {
+    fail(`Program summary candidate identity does not match the pinned TS7 npm ${local ? TS71_LOCAL_PROGRAM.platform : "Linux/x64"} reference`);
   }
   return { adapter, version, wrapperSha256, sdkSha256, nativeSha256 };
 }
 
-function programSnapshot(inputPath: string, version: Version, generatedAt: string, workflowNameOverride?: string) {
+function programSnapshot(inputPath: string, version: Version, generatedAt: string, workflowNameOverride?: string, local = false) {
   rejectTransientFile(inputPath);
-  const summary = object(readJson(inputPath), "summary.json");
-  const candidate = candidateIdentity(summary, true);
+  const raw = local ? readFileSync(inputPath) : null;
+  if (raw !== null && sha256(raw) !== TS71_LOCAL_PROGRAM.summarySha256) fail("local Program aggregate does not match the fixed replay");
+  const summary = object(raw === null ? readJson(inputPath) : JSON.parse(raw.toString("utf8")), "summary.json");
+  const candidate = candidateIdentity(summary, local);
+  if (local && candidate === null) fail("local Program aggregate requires the pinned compiler identity");
   const selfCalibrationStatus = candidate === null ? "unverifiable" as const : "verified" as const;
   const inventory = object(summary.summary, "summary.summary");
   const coverage = object(summary.coverage, "summary.coverage");
@@ -542,8 +615,11 @@ function programSnapshot(inputPath: string, version: Version, generatedAt: strin
       !isDeepStrictEqual(summary.executableCategories, exclusionCounts.executableCategories))) {
     fail("Program executable categories contradict the pinned runner evidence");
   }
-  const snapshot = ts7Coverage({
-    kind: "ts7-program", version, label: "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
+  if (local && exclusionCounts === null) fail("local Program aggregate lacks the official exclusions");
+  const snapshot = calibrationCoverage({
+    kind: "ts7-program", ...(local ? { kindOverride: TS71_LOCAL_PROGRAM_KIND } : {}), version,
+    label: local ? "TypeScript 7.1.0-beta · 官方 Program（macOS arm64 本地自校准）"
+      : "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
     runnerSha256: null, categories, counts, rows, generatedAt, candidate, selfCalibrationStatus,
     workflow: sourceWorkflow(workflowNameOverride, "official-project-coverage"),
   });
@@ -710,7 +786,7 @@ function cliSnapshot(inputDir: string, version: Version, generatedAt: string, wo
     uncoveredInstances: count(coverage.uncovered, "coverage.uncovered"),
     uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage, count(stages[stage], `coverage.byStage.${stage}`)])),
   };
-  return ts7Coverage({
+  return calibrationCoverage({
     kind: "ts7-cli", kindOverride: fixture === null ? undefined : "ts7-cli-fixture", version,
     label: fixture === null
       ? "TypeScript 7.1.0-beta · 真实 CLI（官方自校准与测试器覆盖）"
@@ -751,7 +827,9 @@ function validateGaps(value: readonly OfficialCoverageGapInput[] | undefined): O
 export interface OfficialCoverageBuildOptions {
   jsInventory?: { version: Version; directory: string; workflow?: string }[];
   jsProjects?: { version: Version; file: string; workflow?: string }[];
+  jsProjectCalibration?: { version: Version; file: string }[];
   program?: { version: Version; summary: string; workflow?: string };
+  localProgram?: { version: Version; summary: string };
   cli?: { version: Version; directory: string; workflow?: string };
   cliFixture?: { version: Version; report: string; libs: string; workflow?: string };
   transpile?: { version: Version; inventory: string; workflow?: string }[];
@@ -768,11 +846,12 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     categories: { name: string; instances: number }[]; counts: Record<string, number | Record<string, number>>;
     referenceChecks: { executed: number; passed: number; failed: number; notRun: number } | null;
     selfCalibration: SelfCalibration;
-    candidate: CandidateIdentity | null;
+    candidate: OfficialCandidateIdentity | null;
     fixture: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
       delivered: number; scope: string } | null;
     rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
     transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null;
+    projectCalibrationEvidence?: OfficialCoverageSnapshot["projectCalibrationEvidence"];
     runnerExclusions?: { sources: number; configurations: number };
     executableCategories?: { name: string; instances: number }[] };
   const candidates: Candidate[] = [];
@@ -793,9 +872,21 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     const snapshot = jsProjects(input.file, input.version, input.workflow);
     candidates.push({ ...snapshot, generatedAt, producer });
   }
+  for (const input of options.jsProjectCalibration ?? []) {
+    const { version } = input;
+    if (version === "7.1.0-beta") return fail("JS ProjectRunner calibration requires TS 5.9.3 or 6.0.3");
+    if (producer !== null) fail("ProjectRunner calibration is fixed local evidence, not a CI producer artifact");
+    candidates.push({ ...jsProjectCalibration(input.file, version, generatedAt), producer: null });
+  }
   if (options.program !== undefined) {
     if (options.program.version !== "7.1.0-beta") fail("Program summary requires TS 7.1.0-beta");
     candidates.push({ ...programSnapshot(options.program.summary, options.program.version, generatedAt, options.program.workflow), producer });
+  }
+  if (options.localProgram !== undefined) {
+    const { version, summary } = options.localProgram;
+    if (version !== "7.1.0-beta") fail("local Program summary requires TS 7.1.0-beta");
+    if (producer !== null) fail("local Program replay is not a CI producer artifact");
+    candidates.push({ ...programSnapshot(summary, version, generatedAt, TS71_LOCAL_PROGRAM_SOURCE, true), producer: null });
   }
   if (options.cli !== undefined) {
     if (options.cli.version !== "7.1.0-beta") fail("TS7 CLI report requires TS 7.1.0-beta");
@@ -829,8 +920,9 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   const evidence = candidates.map((snapshot) => {
     const id = snapshot.kind === "js-reference" ? `js-${snapshot.version}` :
       snapshot.kind === "js-projects-reference" ? `js-projects-${snapshot.version}` :
+      snapshot.kind === "js-projects-calibration" ? `js-projects-calibration-${snapshot.version}` :
       snapshot.kind === "transpile-reference" ? `transpile-${snapshot.version}` :
-      snapshot.kind === "ts7-program" ? "ts7-program" :
+      (snapshot.kind === "ts7-program" || snapshot.kind === TS71_LOCAL_PROGRAM_KIND) ? snapshot.kind :
       snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" : "ts7-cli";
     const records = snapshot.rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
     const bytes = gzipSync(Buffer.from(records));
@@ -929,7 +1021,9 @@ function main(args: string[]): void {
     if (!path) throw new Error(`${name} requires a version and a path`);
     if (name === "--js-inventory") options.jsInventory!.push({ version: versionValue, directory: path });
     else if (name === "--js-projects") options.jsProjects!.push({ version: versionValue, file: path });
+    else if (name === "--js-project-calibration") (options.jsProjectCalibration ??= []).push({ version: versionValue, file: path });
     else if (name === "--program") options.program = { version: versionValue, summary: path };
+    else if (name === "--local-program") options.localProgram = { version: versionValue, summary: path };
     else if (name === "--cli") options.cli = { version: versionValue, directory: path };
     else if (name === "--transpile") (options.transpile ??= []).push({ version: versionValue, inventory: path });
     else if (name === "--cli-fixture") {

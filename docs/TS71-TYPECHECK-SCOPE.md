@@ -4,7 +4,7 @@
 
 ## 97 个嵌入 `tsconfig.json` 的 Program 实例
 
-**这 97 个实例仍是覆盖缺口，不是 97 个设置冲突测试。** 它们来自 94 个源用例。本地对账从固定官方清单取出这 97 个 ID，用 TS 7.1.0-beta 发布版 `openProjects` 读取未改写的配置和文件树，再把读取结果与官方运行器实际使用的设置、入口和参考结果对照。这一步用于了解缺口，不计作候选执行或比较。
+**这 97 个实例仍是覆盖缺口，不是 97 个设置冲突测试。** 它们来自 94 个源用例。本地对账从固定官方清单取出这 97 个 ID，用 TS 7.1.0-beta 发布版 `openProjects` 读取未改写的配置和文件树，再把读取结果与官方运行器实际使用的设置、入口和参考结果对照。这一步用于了解缺口，不计作候选执行或比较。另见[改写配置的对照实验](RESULTS.md#2026-11-30把-ts-71-program-指令写入项目配置的对照)。
 
 | 官方测试指令对已解析配置的影响 | 实例数 |
 | --- | ---: |
@@ -12,7 +12,8 @@
 | 只补了配置未设置的选项，没有替换不同值 | 67 |
 | 既不补选项、也不替换不同值（可能重复指定同一值） | 22 |
 
-8 条替换值的用例都检查替换之后的编译结果，而不是设置优先级本身。7 条替换 `target`：3 条检查符号链接下的声明生成或类型可移植性（包括 TS2883），3 条检查 `tslib` 或辅助函数缺失（TS2343／TS2354），1 条检查 JavaScript 包的自引用。另 1 条替换 `moduleResolution`，断言源码的类型错误 TS2339。
+8 条替换值的用例都检查替换之后的编译结果，而不是设置优先级本身。7 条替换 `target`：3 条检查符号链接下的声明生成或类型可移植性（包括 TS2883），3 条检查 `tslib` 或辅助函数缺失（TS2343／TS2354），1 条检查 JavaScript 包的自引用。另 1 条替换 `moduleResolution`，断言源码的类型错误 TS2339。这里按解析成功的选项计数，不表示原文件没有无效值：
+例如 `deprecatedCompilerOptions2` 的 `target: "ES3"` 在解析时已被拒绝，因此用例指令的 `es2015` 被归为补值，而非替换。
 
 下列运行器统一设置不计入上表的用例级指令差异。三组都有运行器统一加的 `newLine`、`noErrorTruncation`、`skipDefaultLibCheck`，不是编译器默认值。也不只是选项问题：9 条的入口顺序不同；另 1 条（`moduleResolutionWithSymlinks_notInNodeModules`）连入口集合都不同。
 
@@ -28,7 +29,17 @@
 
 [逐案记录](../config/evidence/ts71/embedded-config-gaps.json)列出完整 ID、选项替换、入口差异、诊断码和现有官方基线类型；另有 28 个需要官方进程内内容映射的实例，不属于这 97 个。`no-additional-case-options` 不代表没有额外运行条件。
 
-要补上这些 Program 缺口，检查器入口必须同时使用原配置、官方运行条件和官方规定的入口。先用没有用例级选项差异、但有可核对诊断的实例验证，再扩到有覆盖值和入口差异的实例。不把改写配置或另跑一次普通 `tsc -p` 得到的诊断算成这批实例已覆盖。若当前公开接口无法提供同样的调用，逐案维持「未覆盖」。
+这两层输入还缺一个发布版调用入口。[`openProjects`][snapshot] 只接收配置路径；[`createPrograms`][create-program] 接收入口和选项，创建的却是没有原配置语法树的另一个 Program。本地用发布版在同一个快照里同时调用两者：配置打开的 Program 保留 `strictNullChecks: true` 和配置文件，并报 TS2322；显式设为 `false` 的 Program 不报错，但没有配置文件。两个 Program 并未合并。真实 `tsc -p` 的旗标则[在配置解析时传入][cli-parse]，与这批官方测试解析后再施加条件的顺序不同。
+
+对不依赖原配置身份的实例，可以在原文件旁生成虚拟 `tsconfig-cli.json`，用 `extends` 保留原文件，再让检查器显式打开新配置。逐案核对官方入口和真正的断言，报告须列出虚拟文件内容与原配置摘要。通过这条路径的结果标为「通过虚拟继承配置验证」，与原样执行分开。
+
+[`official-ts71-config-overlay.ts`](../scripts/official-ts71-config-overlay.ts) 已验证 **9 条**：`sideEffectImports2` 四种组合、声明输出 `declarationEmitJsReExportDefault`、继承包导出配置并产生 TS2454 的 `tsconfigExtendsPackageJsonExportsWildcard`，两条包 `imports` 通配符用例（分别为 TS5097、零诊断；同时核对实际解析到的文件），以及 `tsconfigSimpleTest`（TS2322、类型和符号查询及生成的 `foo.js` 都与官方基线相符）。这不是 97 条的等价性结论，也不覆盖另外 28 个进程内内容映射用例。没有核实等价性或无法原样执行的实例仍逐条保留缺口。
+
+## 28 个内容映射 Program 实例
+
+这 28 个实例来自 25 个源用例，官方实际运行；不可归入官方排除。它们检查非 TypeScript 文件扩展名的转换、诊断位置映射、附加类型声明或输出文件名等行为。它们的原配置、入口和文件树已经核实，缺的是调用：官方测试用的[映射插件宿主][mapper-harness]把固定映射器名称交给[内置测试实现][mapper-registry]，并不执行用例配置里的外部命令。
+
+发布版 Async API 的 `runExternalCode` 使用[真实子进程入口][mapper-release]，不是官方测试的内置映射器。仅加 `extends`，或开启该选项去运行用例自带的命令，都不能还原官方调用。要补测，必须为固定语料提供经过校验的映射器实现，并证明转换文本、位置映射和相关断言等价；普通候选和上传项目不启用外部命令。逐案 ID 见[本地 Program 快照][program-local]的缺口记录。
 
 ## 命令行、构建与监听
 
@@ -44,3 +55,11 @@
 [paths]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/testdata/tests/cases/compiler/pathsAliasTrailingSlashConflictWithAtTypes.ts
 [sideeffect]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/testdata/tests/cases/compiler/sideEffectImports2.ts
 [jsdepth]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/testdata/tests/cases/compiler/maxNodeModuleJsDepthDefaultsToZero.ts
+
+[snapshot]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/api/proto.go#L389-L411
+[create-program]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/api/proto.go#L454-L488
+[cli-parse]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/execute/tsc.go#L204-L226
+[mapper-harness]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/testutil/harnessutil/harnessutil.go#L194-L222
+[mapper-registry]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/testutil/contentmappertest/registry.go#L32-L60
+[mapper-release]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/cmd/tsc/api.go#L60-L70
+[program-local]: https://johnhax.net/tsc-compa/official-coverage/#snapshot-ts7-program-local
