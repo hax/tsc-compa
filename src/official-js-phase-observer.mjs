@@ -20,10 +20,18 @@ export function phaseObserver(ts) {
   const events = [];
   const diagnostics = (items) => items.map((d) => diagnosticOf(ts, d));
   let captureSuggestions;
+  const getPass = (program) => {
+    const pass = passes.get(program);
+    if (!pass) throw new Error("phase event from an unregistered Program");
+    return pass;
+  };
   return {
     start(value) { captureSuggestions = value; events.length = 0; passes.clear(); },
     program(name, program, host) {
       if (!program) return;
+      if (passes.has(program) || [...passes.values()].some((pass) => pass.name === name)) {
+        throw new Error("each phase requires its own Program");
+      }
       const options = program.getCompilerOptions();
       passes.set(program, { name, cwd: program.getCurrentDirectory(), roots: [...program.getRootFileNames()],
         traceResolution: options.traceResolution ?? null,
@@ -35,24 +43,23 @@ export function phaseObserver(ts) {
       events.push(name);
     },
     group(program, name, items) {
-      passes.get(program)?.groups.push({ name, diagnostics: diagnostics(items ?? []) });
+      getPass(program).groups.push({ name, diagnostics: diagnostics(items ?? []) });
       return items;
     },
     sorted(program, items) {
-      const pass = passes.get(program);
-      if (pass) pass.sorted = diagnostics(items);
+      getPass(program).sorted = diagnostics(items);
       return items;
     },
     end(program, items) {
-      const pass = passes.get(program);
-      if (!pass) return;
+      const pass = getPass(program);
       if (captureSuggestions) pass.groups.push({ name: "suggestion", diagnostics: diagnostics(items.slice(pass.sorted.length)) });
       pass.diagnostics = diagnostics(items);
       events.push(`${pass.name}-diagnostics`);
     },
     emit(program, result, outputs) {
-      const pass = passes.get(program);
-      if (pass) pass.emit = { skipped: result.emitSkipped, diagnostics: diagnostics(result.diagnostics),
+      const pass = getPass(program);
+      if (pass.name !== "post" || pass.emit !== undefined || pass.diagnostics !== undefined) throw new Error("emit must belong to the live post Program");
+      pass.emit = { skipped: result.emitSkipped, diagnostics: diagnostics(result.diagnostics),
         files: outputs.map(({ file, text }) => ({ file, sha256: hash(text) })) };
       events.push("emit");
     },

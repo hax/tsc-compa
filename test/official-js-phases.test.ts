@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
+import ts5 from "typescript-5-9";
 import ts6 from "typescript-6-0";
 import { compareCase } from "../src/compare.ts";
 import { executeJsCandidate, jsPhaseDiagnostics, jsReferenceProjectionGap, jsReplayGap, type JsCompiler } from "../src/official-js-candidate.ts";
 import { buildOfficialJsProgramInput, verifyOfficialJsProgramInput, type RawOfficialJsProgramInput } from "../src/official-js-program.ts";
 import { officialJsPhaseEvidence, validateJsPhaseTrace } from "../src/official-js-phases.ts";
+import { phaseObserver } from "../src/official-js-phase-observer.mjs";
 import { sha256 } from "../src/provenance.ts";
+
+import pathsValidation5 from "./fixtures/official-js-phases/pathsValidation1-5.9.3.json" with { type: "json" };
+import pathsValidation6 from "./fixtures/official-js-phases/pathsValidation1-6.0.3.json" with { type: "json" };
 
 const compiler = ts6 as JsCompiler;
 const defaults = { noResolve: false, newLine: 0, skipDefaultLibCheck: true, noErrorTruncation: true, noLib: true };
@@ -56,6 +61,21 @@ test("declaration plus skipLibCheck omits pre, but still asks for declaration di
   expect(result.phases.pre).toBeNull();
   expect(result.phases.events).toEqual(["post", "emit", "post-diagnostics"]);
   expect(result.phases.post.groups.map((g) => g.name)).toEqual([...groupOrder, "declaration"]);
+});
+
+test("emit observation rejects an unregistered Program or the pre-emit Program", () => {
+  const observer = phaseObserver(compiler);
+  const host = compiler.createCompilerHost({ noLib: true });
+  const pre = compiler.createProgram([], { noLib: true, traceResolution: false }, host);
+  const post = compiler.createProgram([], { noLib: true }, host);
+  observer.start(false);
+  observer.program("pre", pre, host);
+  expect(() => observer.emit(pre, { diagnostics: [], emitSkipped: true }, [])).toThrow("live post Program");
+  expect(() => observer.emit(post, { diagnostics: [], emitSkipped: true }, [])).toThrow("unregistered Program");
+  expect(() => observer.program("post", pre, host)).toThrow("its own Program");
+  observer.program("post", post, host);
+  observer.emit(post, { diagnostics: [], emitSkipped: true }, []);
+  expect(() => observer.emit(post, { diagnostics: [], emitSkipped: true }, [])).toThrow("live post Program");
 });
 
 test("invalid parser input stops before Program; config captures never use parsed reference options", () => {
@@ -173,6 +193,22 @@ test("relative config AST keeps parseJsonText's spelling but parses against the 
   expect(executeJsCandidate(rebasedAst, input, files)).toMatchObject({ status: "uncovered", stage: "input",
     reason: expect.stringContaining("official AST source fileName") });
 });
+
+test.each([["5.9.3", ts5 as unknown as JsCompiler, pathsValidation5], ["6.0.3", compiler, pathsValidation6]] as const)(
+  "real pathsValidation1 capture on %s keeps the parser-only configuration separate", (_version, candidate, capture) => {
+    const input = verifyOfficialJsProgramInput(capture);
+    expect(input.tree.map(({ unitName }) => unitName)).toEqual(["/.src/a.ts"]);
+    expect(input.options.configInput?.units.map(({ name }) => name)).toEqual(["tsconfig.json", "a.ts"]);
+    expect(jsReferenceProjectionGap(candidate, input)).toBeUndefined();
+    const result = executeJsCandidate(candidate, input, new Map(input.tree.map(({ unitName, content }) => [unitName, content])));
+    if (result.status !== "executed" || !("phases" in result)) throw new Error(JSON.stringify(result));
+    expect(result.config).toMatchObject({ astFileName: "tsconfig.json", programFileName: "/.src/tsconfig.json", fileNames: ["/.src/a.ts"] });
+    expect(result.phases.post.configSource).toMatchObject({ file: "/.src/tsconfig.json", sha256: input.options.configFile?.sha256 });
+    for (const reference of input.reference.diagnostics) {
+      expect(result.phases.post.diagnostics).toContainEqual(expect.objectContaining({ code: reference.code, file: reference.file,
+        start: reference.start, length: reference.length, message: reference.message }));
+    }
+  });
 
 test("relative extends keeps the pinned runner's raw-name lookup failure", () => {
   const configText = `{\n  "extends": "./base.json",\n  "include": ["src/**/*.ts"]\n}`;

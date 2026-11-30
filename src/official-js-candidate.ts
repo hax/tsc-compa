@@ -282,7 +282,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   let vfs;
   try { vfs = officialJsVfs(input, files); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
-  const outputs = new Map<string, string>();
+  let emitWrites: Map<string, string> | undefined;
   const sources = new Map<string, ts.SourceFile>();
   const host: ts.CompilerHost = {
     getSourceFile(file, language) {
@@ -300,8 +300,9 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     getDefaultLibFileName: (o) => posix.join(defaultLibLocation, ts.getDefaultLibFileName(o)),
     writeFile(file, text, bom) {
       const bytes = bom ? `\uFEFF${text}` : text;
+      if (emitWrites === undefined) throw new Error("unexpected write outside the post Program emit");
       vfs.write(file, bytes);
-      outputs.set(file, bytes);
+      emitWrites.set(file, bytes);
     },
     getCurrentDirectory: () => cwd,
     getCanonicalFileName: vfs.key,
@@ -346,8 +347,14 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   }
   const program = ts.createProgram({ rootNames: roots, options, host });
   observe.program("post", program, host);
-  const emit = program.emit();
-  observe.emit(program, emit, [...outputs].map(([file, text]) => ({ file, text })));
+  // Count only writes made during this Program's emit. The pre pass and
+  // diagnostics collection may neither write nor contribute stale output.
+  const outputs = new Map<string, string>();
+  emitWrites = outputs;
+  try {
+    const emit = program.emit();
+    observe.emit(program, emit, [...outputs].map(([file, text]) => ({ file, text })));
+  } finally { emitWrites = undefined; }
   const post = collect(program);
   // The note is a harness result, never a compiler diagnostic in the comparator.
   const shorter = pre !== undefined && pre.length < post.length ? pre : post;
