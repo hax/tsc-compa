@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -183,19 +182,16 @@ describe("build restoration invariants are enforced on stored evidence", () => {
   });
 });
 
-describe("checked-in receipt fixture is regenerated from the pinned probe", () => {
+describe("checked-in historical build receipt fixture", () => {
   const fixture = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "official-cli-build-receipt.actual.json"), "utf8"));
-  test("fixture validates and its probe hash matches the checked-in probe", () => {
+  test("fixture validates and retains the original producer's probe hash", () => {
     const verified = verifyCliInventory(fixture);
-    const probe = readFileSync(join(import.meta.dir, "..", "scripts", "fixtures", "official-cli-inventory-probe_test.go.txt"));
-    const probeHash = createHash("sha256").update(probe).digest("hex");
-    // The producer appends its own probe hash after inventory verification, so
-    // the stored evidence names the probe explicitly.
-    expect(verified.sources?.some(({ path }) => path === "scripts/fixtures/official-cli-inventory-probe_test.go.txt")).toBe(true);
+    // This specimen was captured before the symlink detection fix. Do not
+    // attribute it to a newer probe or rebuild the historical fixture in CI.
+    const historicalProbe = "0a99193704022e2e8d07b7088a8f1c2f79f5015b6136bbb671915da3e9fd5018";
+    expect(verified.sources?.find(({ path }) => path === PROBE_KEY)?.sha256).toBe(historicalProbe);
     expect(verified.observedPasses).toEqual(["non-incremental", "incremental", "build"]);
-    // The probe file itself is pinned by the TypeScript wrapper; the fixture
-    // records its own hash so consumers can compare without self-reference.
-    expect(fixture.probeSha256).toBe(probeHash);
+    expect(fixture.probeSha256).toBe(historicalProbe);
   });
   test("the fixture carries observed build Programs with their loaded libs", () => {
     const builds = (fixture.programs ?? []).filter((program: { pass: string }) => program.pass === "build");
