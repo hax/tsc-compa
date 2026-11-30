@@ -296,14 +296,18 @@ export function parsePrettyDiagnostics(text: string): PrettyParseOutcome {
 // Both sides normalize exactly the same path fields/text. A path mentioned in
 // prose can be unrelated to the project, and is preserved rather than guessed.
 const ABSOLUTE_POSIX_TOKEN = /(?<![\p{L}\p{N}_.@+~\-/\\:])\/(?:[\p{L}\p{N}_.@+~-]+\/)*[\p{L}\p{N}_.@+~-]+/gu;
+export function normalizeProjectDiagnosticText(root: string, value: string): string {
+  return value.replace(ABSOLUTE_POSIX_TOKEN, (token) => {
+    const path = token.replace(/\.+$/, "");
+    return path === root ? `.${token.slice(path.length)}` : `${caseRelativePath(root, path) ?? path}${token.slice(path.length)}`;
+  });
+}
+
 export function parseProjectPrettyDiagnostics(root: string, cwd: string, text: string): PrettyParseOutcome {
   const parsed = parsePrettyDiagnostics(text);
   if (parsed.status !== "ok") return parsed;
   const mapLocation = (file: string) => caseRelativePath(root, isAbsolute(file) ? file : resolve(cwd, file));
-  const mapText = (value: string) => value.replace(ABSOLUTE_POSIX_TOKEN, (token) => {
-    const path = token.replace(/\.+$/, "");
-    return path === root ? `.${token.slice(path.length)}` : `${mapLocation(path) ?? path}${token.slice(path.length)}`;
-  });
+  const mapText = (value: string) => normalizeProjectDiagnosticText(root, value);
   const diagnostics: Diagnostic[] = [];
   for (const diagnostic of parsed.diagnostics) {
     const file = diagnostic.file === undefined ? undefined : mapLocation(diagnostic.file);

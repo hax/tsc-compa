@@ -1,0 +1,50 @@
+{
+  "TestBuildDeclarationEmitForReferencedProjectTypesSubpath/tsbuild/declaration_emit_names_referenced_project_type_via_types_subpath": {
+    "path": "declarationEmitForReferencedProjectTypesSubpath/declaration-emit-names-referenced-project-type-via-types-subpath.js",
+    "sha256": "d40f3bb6879d4b78aa3992c73edc1d652446bd1fe48e196a0b38cf14f0c28223",
+    "captureSha256": "826778b14fb76593fa323eded466ce4d275165a090b7d73519b425cf29b84263",
+    "links": 2
+  },
+  "TestBuildInferredTypeFromMonorepoReference/tsbuild/inferred_type_from_referenced_project_that_references_another_project_in_monorepo": {
+    "path": "inferredTypeFromMonorepoReference/inferred-type-from-referenced-project-that-references-another-project-in-monorepo.js",
+    "sha256": "e2fcc5ede69c44d95919a01a5e3dd12c10873ab4b5d6bb09642bdb1aac106b58",
+    "captureSha256": "79282ef9ee5508411985ad77016ca868cae29aa0129adc4d095bc613cfd4a79f",
+    "links": 3
+  },
+  "TestBuildModuleSpecifiers/tsbuild/synthesized_module_specifiers_across_projects_resolve_correctly": {
+    "path": "moduleSpecifiers/synthesized-module-specifiers-across-projects-resolve-correctly.js",
+    "sha256": "457a701ae4ddcf72fe70c6f7842d788e20b30f34b39d6092f4cbaa60716a72c4",
+    "captureSha256": "e6b17574763cedc7277cac82f780f74c792d23274cbb2207699d61940cf5872d",
+    "links": 2
+  },
+  "TestBuildProjectReferenceRedirectWithMultipleSubProjects/tsbuild/uses_correct_project_reference_redirect_when_file_belongs_to_multiple_sub-projects": {
+    "path": "projectReferenceRedirect/uses-correct-project-reference-redirect-when-file-belongs-to-multiple-sub-projects.js",
+    "sha256": "e07d86504d1450dbed8b0aaf79c36073918af773f623f1631581aa2f25c350cb",
+    "captureSha256": "e7b2d435a5cddcefebd53fe77e0a059a9538b7fd7fe21789ffbaa1b2a5c2721c",
+    "links": 1
+  },
+  "TestTscExtends/tsbuild/resolves_the_symlink_path": {
+    "path": "extends/resolves-the-symlink-path.js",
+    "sha256": "479c5439b23d60b8ae9f1ea22690b06bde5ad2bc55200d0aaca963b8ae5bf74f",
+    "captureSha256": "56f0838da5d663ac38e999367021104e1f9f3a7393c6d57a42029120f6f678c5",
+    "links": 1
+  },
+  "TestTscModuleResolution/tsbuild/resolves_specifier_in_output_declaration_file_from_referenced_project_correctly": {
+    "path": "moduleResolution/resolves-specifier-in-output-declaration-file-from-referenced-project-correctly.js",
+    "sha256": "81dcd488fe315132dc66b67df5a24bf56843675c4f5f93387401ae939be72f9a",
+    "captureSha256": "3b9b296dfe6d697e9fa8a7c7443c6bc51b688fe6231522feecc35ae49dc6fb2e",
+    "links": 1
+  },
+  "TestTscModuleResolution/tsbuild/resolves_specifier_in_output_declaration_file_from_referenced_project_correctly_with_preserveSymlinks": {
+    "path": "moduleResolution/resolves-specifier-in-output-declaration-file-from-referenced-project-correctly-with-preserveSymlinks.js",
+    "sha256": "712147320c0d21b9374efbaf39f0ed3210cfb0ccb150b307c2dab71121dabf9c",
+    "captureSha256": "2e219585c2c04fbad825f67e221c142773da58988bca1a134c75ccb58644d46a",
+    "links": 1
+  },
+  "TestTscModuleResolution/tsbuild/shared_resolution_should_not_report_error": {
+    "path": "moduleResolution/shared-resolution-should-not-report-error.js",
+    "sha256": "786532000a1ca02d3d219dc2e1ab03b558da0bde780a3842d36a1845310edfa8",
+    "captureSha256": "e0756b3d922f05a13ec7619c896c7275b75aae3a14a362d831eff4e7a8987dbd",
+    "links": 1
+  }
+}
