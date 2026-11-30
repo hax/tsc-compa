@@ -1,11 +1,12 @@
 // Capture the exact input the pinned official JavaScript compiler runner hands
 // to its in-process Program, one record per executed configuration.
 //
-// Usage: node official-js-program-capture.mjs <runner-root> <config-path> <output-path> [grep]
+// Usage: node official-js-program-capture.mjs <runner-root> <config-path> <output-path> [grep] [--phases]
 //
-// The runner is loaded unmodified. `Compiler.compileFiles` is wrapped only to
+// `Compiler.compileFiles` is wrapped to
 // record arguments and the resulting Program identity; the original function
-// still creates the Program, emits, and compares the official baseline.
+// still creates the Program, emits, and compares the official baseline. The
+// optional phase taps observe its actual calls without changing their results.
 //
 // For each call this records:
 // - the complete document setup actually written into the harness VFS,
@@ -19,8 +20,9 @@ import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { loadPhaseRunner } from "./official-js-phase-instrument.mjs";
 
-const [runnerRootArg, configPathArg, outputPathArg, grepArg] = process.argv.slice(2);
+const [runnerRootArg, configPathArg, outputPathArg, grepArg, phaseArg] = process.argv.slice(2);
 if (!runnerRootArg || !configPathArg || !outputPathArg) {
   throw new Error("usage: node official-js-program-capture.mjs <runner-root> <config-path> <output-path> [grep]");
 }
@@ -34,6 +36,7 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const { default: Mocha } = await import(pathToFileURL(join(runnerRoot, "node_modules", "mocha", "index.js")).href);
 const mochaDir = mkdtempSync(join(tmpdir(), "tsc-js-program-capture-"));
 const mochaOutput = join(mochaDir, "mocha.json");
+if (phaseArg === "--phases" && !grepArg) throw new Error("phase capture needs an explicit grep");
 const mocha = new Mocha({ reporter: "json", reporterOptions: { output: mochaOutput }, timeout: 120_000 });
 mocha.grep(grep);
 mocha.suite.emit("pre-require", globalThis, entry, mocha);
@@ -228,14 +231,20 @@ function hostMountsOf(runnerRoot) {
   return mounts;
 }
 
-const originalCompileFiles = globalThis.ts === undefined ? undefined : undefined;
+let phaseRunner;
+let observedRunnerSha256;
 let Harness;
 const previousArgv = process.argv;
 let loadError = null;
 try {
   process.argv = [process.execPath, entry, `--config=${configPath}`];
   process.chdir(runnerRoot);
-  Harness = createRequire(pathToFileURL(entry).href)(entry);
+  if (phaseArg === "--phases") {
+    const bytes = readFileSync(entry);
+    observedRunnerSha256 = sha256(bytes);
+    phaseRunner = loadPhaseRunner(entry, bytes.toString("utf8"), join(mochaDir, "baselines"));
+    Harness = phaseRunner.harness;
+  } else Harness = createRequire(pathToFileURL(entry).href)(entry);
 } catch (error) {
   loadError = error instanceof Error ? `${error.stack ?? error.message}` : String(error);
 } finally {
@@ -247,7 +256,9 @@ const baselineResults = new Map();
 if (loadError === null) {
   const originalCompile = Harness.Compiler.compileFiles;
   Harness.Compiler.compileFiles = function (inputFiles, otherFiles, harnessSettings, compilerOptions, currentDirectory, symlinks) {
+    if (currentCase !== null) phaseRunner?.begin();
     const result = originalCompile.apply(this, arguments);
+    const phases = currentCase === null ? undefined : phaseRunner?.take();
     if (currentCase !== null) {
       const suiteTitle = currentCase.chain[currentCase.chain.length - 1] ?? "";
       const key = suiteTitle;
@@ -257,6 +268,7 @@ if (loadError === null) {
       if (prior !== undefined) throw new Error(`suite ${suiteTitle} compiled more than once`);
       compileCalls.set(key, {
         suiteTitle,
+        phases,
         testTitle: currentCase.title,
         inputFiles: inputFiles.map((file) => ({
           unitName: String(file.unitName),
@@ -345,6 +357,11 @@ const testResults = new Map();
 let runError = null;
 if (loadError === null) {
   try {
+    if (phaseRunner) {
+      let count = 0;
+      mocha.suite.eachTest((test) => { if (grep.test(test.fullTitle())) count++; });
+      if (count > 50) throw new Error(`phase capture selection matched ${count} tests; limit is 50`);
+    }
     await new Promise((resolveRun) => {
       const runner = mocha.run(resolveRun);
       runner.on("pass", (test) => testResults.set(test.fullTitle(), { passed: true, message: null }));
@@ -383,8 +400,10 @@ writeFileSync(outputPath, `${JSON.stringify({
   runner: {
     root: runnerRoot,
     entry: "built/local/run.js",
+    observedRunnerSha256,
     packageVersion: JSON.parse(readFileSync(join(runnerRoot, "package.json"), "utf8")).version,
-    instrumentation: "runtime wrapper around Compiler.compileFiles and doErrorBaseline",
+    instrumentation: phaseRunner ? "runtime baseline/input wrapper + compilerImpl/getPreEmitDiagnostics phase taps"
+      : "runtime wrapper around Compiler.compileFiles and doErrorBaseline",
   },
   registration,
   mocha: mochaResult,

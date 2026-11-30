@@ -3,14 +3,15 @@
 //
 // Usage:
 //   bun scripts/official-js-program.ts capture <5.9.3|6.0.3> <runner-root> <output> \
-//     [--inventory=PATH] [--grep=REGEX]
+//     [--inventory=PATH] [--grep=REGEX] [--phases]
 //   bun scripts/official-js-program.ts verify <input.json> [<pinned-checkout> <executed-inventory.json>]
 //
-// Capture loads the unmodified runner, wraps `Compiler.compileFiles` (and
+// Capture loads the pinned bundle from disk, wraps `Compiler.compileFiles` (and
 // `doErrorBaseline`) at runtime, and records the document tree, roots, options,
 // cwd, links, and the official comparison result for each instance. It does not
 // translate any option into TS7 `RawCompilerOptions`: the JavaScript compiler's
-// numeric values are release-specific.
+// numeric values are release-specific. --phases additionally observes the
+// pinned JS compiler internals in memory and never changes the runner files.
 //
 // Full capture without `--grep` requires `--inventory=` and must reconcile every
 // inventory instance. Any missing record, duplicate, or failed baseline
@@ -36,6 +37,7 @@ export const PROGRAM_CONFIG = { light: true, runners: ["compiler"], runUnitTests
 
 export interface ProgramCompileCall {
   suiteTitle: string;
+  phases?: unknown;
   testTitle: string;
   compileRoots: string[];
   inputFiles: { unitName: string; sha256: string; fileOptions: Record<string, string> }[];
@@ -64,7 +66,7 @@ export interface ProgramCompileCall {
 export interface ProgramCapture {
   schema: string;
   version: number;
-  runner: { root: string; entry: string; packageVersion: string; instrumentation: string };
+  runner: { root: string; entry: string; packageVersion: string; instrumentation: string; observedRunnerSha256?: string };
   registration: { describeCalls: number; itCalls: number; errors: unknown[] };
   mocha: { stats: unknown; passes: string[]; failures: { fullTitle: string; message: string | null }[] };
   loadError: string | null;
@@ -217,6 +219,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
       failure: record.baselineFailure,
     },
     officialDiagnostics: record.baseline.diagnostics,
+    ...(record.phases === undefined ? {} : { phases: record.phases }),
   };
 }
 
@@ -353,7 +356,7 @@ export function checkoutCommit(runnerRoot: string): string {
 
 function capture(): void {
   const [versionArg, runnerRootArg, outputArg, ...rest] = process.argv.slice(3);
-  if (!versionArg || !runnerRootArg || !outputArg) throw new Error("Usage: official-js-program.ts capture <5.9.3|6.0.3> <runner-root> <output> [--inventory=PATH] [--grep=REGEX]");
+  if (!versionArg || !runnerRootArg || !outputArg) throw new Error("Usage: official-js-program.ts capture <5.9.3|6.0.3> <runner-root> <output> [--inventory=PATH] [--grep=REGEX] [--phases]");
   const version = versionArg as OfficialJsVersion;
   const pin = OFFICIAL_JS_CORPORA[version];
   if (pin === undefined) throw new Error(`unknown version ${versionArg}`);
@@ -361,6 +364,8 @@ function capture(): void {
   const output = resolve(outputArg);
   const grep = rest.find((arg) => arg.startsWith("--grep="))?.slice("--grep=".length);
   const inventoryPath = rest.find((arg) => arg.startsWith("--inventory="))?.slice("--inventory=".length);
+  const phases = rest.includes("--phases");
+  if (phases && !grep) throw new Error("--phases requires a bounded --grep selection");
   const expected = grep === undefined
     ? inventoryEntries(inventoryPath ?? join(".cache", `official-js-inventory-${version}.json`), version)
     : inventoryPath === undefined ? undefined : inventoryEntries(inventoryPath, version);
@@ -374,16 +379,21 @@ function capture(): void {
   try {
     const args = [PROGRAM_CAPTURE_SOURCE, runnerRoot, configPath, capturePath];
     if (grep !== undefined) args.push(grep);
-    const run = spawnSync(process.execPath, args, { cwd: runnerRoot, encoding: "utf8", timeout: 60 * 60_000 });
+    if (phases) args.push("--phases");
+    // The opt-in observer uses the Node CommonJS loader at the original bundle path.
+    const run = spawnSync(phases ? "node" : process.execPath, args, { cwd: runnerRoot, encoding: "utf8", timeout: phases ? 120_000 : 60 * 60_000 });
     if (run.status !== 0) throw new Error(`official program capture failed (${run.status}): ${run.stderr || run.stdout || run.error}`);
     const raw = readCapture(capturePath, version);
     const runnerSha256 = sha256(readFileSync(join(runnerRoot, "built", "local", "run.js")));
+    if (phases && raw.runner.observedRunnerSha256 !== runnerSha256) throw new Error("phase observer did not load the authenticated runner bytes");
     const referenceRoot = join(runnerRoot, "tests", "baselines", "reference");
     const converted = expected === undefined
       ? { ...convertRecords(raw, runnerRoot, referenceRoot, version, commit, runnerSha256), errors: [] as string[] }
       : byLabels(raw, expected, runnerRoot, referenceRoot, version, commit, runnerSha256);
     const records = converted.inputs;
     const errors = converted.errors;
+    const phaseCounts = phases ? { observed: records.filter((r) => r.phases?.status === "observed").length,
+      uncovered: records.filter((r) => r.phases?.status !== "observed").length } : undefined;
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, `${JSON.stringify(records, null, 2)}\n`);
     const gapPath = `${output}.gaps.json`;
@@ -392,7 +402,7 @@ function capture(): void {
     const errorsPath = `${output}.errors.json`;
     if (errors.length > 0) writeFileSync(errorsPath, `${JSON.stringify(errors, null, 2)}\n`);
     else rmSync(errorsPath, { force: true });
-    console.log(JSON.stringify({ output, corpus: version, records: records.length, gaps: converted.gaps.length,
+    console.log(JSON.stringify({ output, corpus: version, records: records.length, gaps: converted.gaps.length, phaseCounts,
       ...(converted.gaps.length > 0 ? { gapOutput: gapPath } : {}),
       ...(errors.length > 0 ? { errors: errors.length, errorsOutput: errorsPath } : {}),
       officialInventoryInstances: expected?.length ?? null,

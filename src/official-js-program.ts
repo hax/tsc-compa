@@ -17,6 +17,7 @@
 // Later candidate execution must consume this record, not re-derive it.
 
 import { sha256 } from "./provenance.ts";
+import { officialJsPhaseEvidence, type JsPhaseEvidence } from "./official-js-phases.ts";
 
 export const OFFICIAL_JS_PROGRAM_SCHEMA = "tsc-compa-official-js-program-input";
 export const OFFICIAL_JS_PROGRAM_VERSION = 1;
@@ -197,6 +198,8 @@ export interface OfficialJsProgramInput {
   hostMounts: readonly OfficialJsHostMount[];
   options: OfficialJsProgramOptions;
   reference: OfficialJsProgramReference;
+  /** Optional independent observation of the runner’s actual diagnostic stages. */
+  phases?: JsPhaseEvidence;
   /** True when every input above came from the same runner invocation. */
   complete: true;
 }
@@ -241,6 +244,7 @@ export interface RawOfficialJsProgramInput {
   configDocument?: OfficialJsConfigDocument;
   reference: { path: string | null; sha256: string | null; baselineText: string | null; passed: boolean; failure: string | null };
   officialDiagnostics: readonly OfficialJsProgramDiagnostic[];
+  phases?: unknown;
 }
 
 /** Stable JSON: object keys sorted, so hashes do not depend on insertion order. */
@@ -587,7 +591,7 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
   }
   const effective = { ...raw.effectiveOptions };
   const configDocument = verifyConfigDocument(raw.configDocument, configFile);
-  return {
+  const input: OfficialJsProgramInput = {
     schema: OFFICIAL_JS_PROGRAM_SCHEMA,
     version: OFFICIAL_JS_PROGRAM_VERSION,
     corpus,
@@ -628,6 +632,8 @@ export function buildOfficialJsProgramInput(raw: RawOfficialJsProgramInput): Off
     },
     complete: true,
   };
+  if (raw.phases !== undefined) input.phases = officialJsPhaseEvidence(raw.phases, input);
+  return input;
 }
 
 /**
@@ -897,8 +903,10 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     const nullableCount = (value: unknown, what: string): number | null => value === null ? null : count(value, what);
     const related = d.related;
     if (!Array.isArray(related)) fail(`reference.diagnostics[${index}].related must be an array`);
+    const legacyNote = d.code === -1 && d.category === 1 && d.file === null && d.start === null && d.length === null &&
+      typeof d.message === "string" && /^Pre-emit \(\d+\) and post-emit \(\d+\) diagnostic counts do not match!/.test(d.message);
     return {
-      code: count(d.code, `reference.diagnostics[${index}].code`),
+      code: legacyNote ? -1 : count(d.code, `reference.diagnostics[${index}].code`),
       category: count(d.category, `reference.diagnostics[${index}].category`),
       file: nullableText(d.file, `reference.diagnostics[${index}].file`),
       start: nullableCount(d.start, `reference.diagnostics[${index}].start`),
@@ -908,7 +916,9 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
         const r = object(item, `reference.diagnostics[${index}].related[${relatedIndex}]`);
         const at = `reference.diagnostics[${index}].related[${relatedIndex}]`;
         return {
-          code: count(r.code, `${at}.code`),
+          code: legacyNote && relatedIndex === 0 && r.code === -1 && r.category === 1 && r.file === null &&
+            r.start === null && r.length === null && r.message === "The excess diagnostics are:"
+            ? -1 : count(r.code, `${at}.code`),
           category: count(r.category, `${at}.category`),
           file: nullableText(r.file, `${at}.file`),
           start: nullableCount(r.start, `${at}.start`),
@@ -923,7 +933,7 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     fail("reference diagnostic hash does not match");
   }
 
-  return {
+  const input: OfficialJsProgramInput = {
     schema: OFFICIAL_JS_PROGRAM_SCHEMA,
     version: OFFICIAL_JS_PROGRAM_VERSION,
     corpus,
@@ -957,4 +967,6 @@ export function verifyOfficialJsProgramInput(value: unknown): OfficialJsProgramI
     },
     complete: true,
   };
+  if (root.phases !== undefined) input.phases = officialJsPhaseEvidence(root.phases, input);
+  return input;
 }
