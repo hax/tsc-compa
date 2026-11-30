@@ -30,6 +30,7 @@ import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import ts71CliScope from "../config/evidence/ts71/cli-typecheck-scope.json" with { type: "json" };
 import ts71ProgramConfigGaps from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
+import { overlayPublication, readPublishedOverlayLedger } from "./official-ts71-overlay-public.ts";
 import { lockedTranspileProjectionSha256, OFFICIAL_TRANSPILE_REFERENCE, transpileProjectionSha256,
   verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
 import { TS71_LOCAL_PROGRAM, TS71_LOCAL_PROGRAM_KIND, TS71_LOCAL_PROGRAM_SOURCE, ts71LocalProgramProjectionSha256 } from "./official-ts71-local-program-pins.ts";
@@ -1393,10 +1394,11 @@ ${snapshotEvidenceHtml(snapshot)}
 const scopeFiles = {
   cli: "ts71-cli-typecheck-scope.json",
   program: "ts71-program-embedded-config-gaps.json",
+  overlay: "ts71-program-embedded-config-overlay.json",
 } as const;
 
 /** Scope annotations are maintained in the repository, not produced by a run. */
-function scopeNotesHtml(): string {
+function scopeNotesHtml(overlay: ReturnType<typeof readPublishedOverlayLedger>["summary"]): string {
   const deferred = ts71CliScope.cases.filter(({ status }) => status === "deferred-non-typecheck");
   const byKind = (kind: string) => deferred.filter((row) => row.kind === kind).length;
   return `<section class="panel" aria-labelledby="ts71-scope-heading">
@@ -1404,11 +1406,12 @@ function scopeNotesHtml(): string {
 <p>这些逐案标注独立于下方各次运行的快照，不改变已执行数、比较数或官方排除数。</p>
 <ul>
 <li><strong>本项目暂缓 ${deferred.length} 条非类型检查用例。</strong> 单次 CLI ${byKind("check")}、构建 ${byKind("build")}、监听启动 ${byKind("watch")}。未标注的调用不自动暂缓。<a href="./${scopeFiles.cli}" download>下载 CLI／构建／监听逐案标注</a>。</li>
-<li><strong>${ts71ProgramConfigGaps.cases.length} 个嵌入原始配置的 Program 实例仍未覆盖。</strong> 不是官方排除，也不是非类型检查。<a href="./${scopeFiles.program}" download>下载缺口 ID 与官方断言证据</a>。</li>
+<li><strong>${ts71ProgramConfigGaps.cases.length} 个嵌入原始配置的 Program 实例未按官方原调用执行。</strong> 不是官方排除，也不是非类型检查。<a href="./${scopeFiles.program}" download>下载缺口 ID 与官方断言证据</a>。</li>
+<li><strong>虚拟继承配置（macOS arm64 本地校准）：${overlay.verified}/${overlay.total} 条官方断言已核对。</strong> 另有 ${overlay.diagnosticsOnly} 条仅诊断相符、${overlay.diagnosticsDifferent} 条诊断不同、${overlay.beforeDiagnostics} 条在诊断前发现输入不等价。<a href="./${scopeFiles.overlay}" download>下载全部 ${overlay.total} 条虚拟配置结果</a>。本次没有按原调用执行，不冲抵原样执行缺口。</li>
 </ul></section>`;
 }
 
-export function renderOfficialCoveragePage(index: OfficialCoverageIndex): string {
+export function renderOfficialCoveragePage(index: OfficialCoverageIndex, overlay = readPublishedOverlayLedger().summary): string {
   const snapshots = [...index.snapshots].sort((a, b) =>
     SNAPSHOT_ORDER[a.kind] - SNAPSHOT_ORDER[b.kind] || a.version.localeCompare(b.version) || a.id.localeCompare(b.id));
   const cards = snapshots.map(snapshotHtml).join("\n");
@@ -1429,7 +1432,7 @@ export function renderOfficialCoveragePage(index: OfficialCoverageIndex): string
 <li>零诊断只接受快照内明确记录的官方 verified-zero 结果；单项参考检查通过不等于零诊断。</li>
 <li>逐案证据已复制到 Pages；这里不依赖会过期的 Actions artifact 或运行 URL。</li>
 </ul></section>
-${scopeNotesHtml()}
+${scopeNotesHtml(overlay)}
 ${(index.gaps ?? []).length ? `<section class="panel" aria-labelledby="gaps-heading"><h2 id="gaps-heading">本次缺失的可选输入</h2><ul>${(index.gaps ?? []).map((gap) => `<li><code>${escapeHtml(gap.artifact)}</code>（TypeScript ${escapeHtml(gap.version)}）：${escapeHtml(gap.reason)}。这不表示 0 条通过；已有旧快照若仍存在会另行保留。</li>`).join("")}</ul></section>` : ""}
 ${snapshots.length ? `<section aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2>${cards}</section>`
     : `<section class="panel" aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2><p>尚未发布固定版本官方覆盖快照。发布工作流已接入 staging；数据分支出现有效的 <code>official-coverage/index.json</code> 后，本页会列出快照和逐案下载。</p></section>`}
@@ -1565,13 +1568,15 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
     verified = readOfficialCoverage(sourceDir);
   }
   const index = normalizeIndex(verified.index);
+  const overlay = readPublishedOverlayLedger();
   const destination = join(output, "official-coverage");
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(join(destination, "evidence"), { recursive: true });
   writeFileSync(join(destination, "index.json"), json(index));
-  writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index));
+  writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index, overlay.summary));
   writeFileSync(join(destination, scopeFiles.cli), json(ts71CliScope));
   writeFileSync(join(destination, scopeFiles.program), json(ts71ProgramConfigGaps));
+  writeFileSync(join(destination, scopeFiles.overlay), json({ ...overlay.report, publication: overlayPublication }));
   for (const item of verified.evidence) writeFileSync(join(destination, item.file), item.bytes);
   return {
     snapshots: index.snapshots.length,
