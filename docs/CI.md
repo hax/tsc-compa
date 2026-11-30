@@ -27,6 +27,14 @@ Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-
 
 历史 Watch inventory 的 SHA-256 是 `0aa207ee…dea6`，不同于当前 CLI reference lock 的 `99a15517…c3f4`。前者是产生这批 phase 观察的历史生产输入，后者是独立运行时用于核对同一 107 个 ID 的输入；两者分开校验，不互相冒充。可移植的锁定输入包括 manifest 摘要和完整 ID 集摘要、真实 runner／testmain／probe 字节、原始与压缩证据摘要，以及真实 baseline 哈希表；`verify-history <pinned-checkout>` 固定从仓库锁读取这些值，不接受调用方传入任意 SHA。
 
+使用已验证的 CLI 测试库交付工件，在 macOS 或 Linux 本地重放不进入持续监听的命令（需要 Python 3 分配真实伪终端）：
+
+```sh
+bun scripts/official-ts71-watch-startup.ts /path/to/fixture-libs.json /path/to/pinned-TypeScript /tmp/watch-startup.json
+```
+
+报告核对退出码、原始终端输出和项目文件。创建配置和拒绝无效参数属于 CLI 启动行为，不等于监听行为；需要模拟事件和逐阶段监听注册的 104 条仍逐案标为未覆盖。
+
 ### 核对 TS 7.1 FourSlash 的历史文档诊断记录
 
 ```sh
@@ -44,6 +52,21 @@ bun scripts/official-ts71-fourslash.ts .cache/official-ts71-fourslash.json
 生产成功后，`Publish official coverage evidence` 核对运行来源，将逐案证据保存到公开报告数据分支，再重新部署 Pages。若存储或部署失败，可从默认分支手动运行发布任务并传入原生产 run ID，不用重跑评测。若生产任务本身失败，从默认分支发起新的收集任务；发布不接受同一 run 的重跑工件。页面单列不同官方类别、未覆盖阶段和逐案下载；外部候选评测仍走独立入口。
 
 TS 7.1 Program 的分母只包含官方会执行的配置。新快照的逐案下载中，`runnerExclusion` 记录单列官方排除的源用例或配置及原因；它们不计入测试器未覆盖。旧快照没有逐条排除记录时，页面会注明。
+
+Pages 同时从仓库附上[逐案范围标注](TS71-TYPECHECK-SCOPE.md)的下载，不重跑评测，也不改变任何已发布快照的统计。
+
+### 在本地暂存 ProjectRunner 诊断自校准
+
+有已核验并固定的两份 ProjectRunner 重放报告时，可在本地生成 Pages 快照和逐案下载，不重新跑检查：
+
+```sh
+bun scripts/publish-official-coverage.ts --out out/data/official-coverage \
+  --js-project-calibration=5.9.3 /path/to/project-5.9.3-replay.json \
+  --js-project-calibration=6.0.3 /path/to/project-6.0.3-replay.json
+bun scripts/stage-public-reports-official.ts out/data out/site
+```
+
+发布器仅接受摘要与仓库固定值一致的原始重放报告，并核对报告引用的官方捕获摘要。Pages 暂存时独立核对逐案覆盖状态和比较结论，不能仅靠重新计算下载文件的摘要来替换结果。页面将两份报告标为本地重放，与官方参考检查分开展示；它们只核对诊断，不覆盖 ProjectRunner 的模块解析、产物或声明断言。现有 CI 自动发布链不收集这两份本地报告。
 
 ## CI 兼容性门禁（`smoke.yml`）
 
