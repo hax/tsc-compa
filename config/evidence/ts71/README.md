@@ -12,3 +12,6 @@
 - `watch-exact-phases.json.gz`：历史 Watch／BuildWatch 的 107 条官方模拟调用、399 个阶段；只读参考，未执行候选。原始 JSON SHA-256 与压缩 SHA-256 见 `config/official-ts71-watch-reference.json`。
 
 [`reuse-official-ts71-reference.ts`](../../../scripts/reuse-official-ts71-reference.ts) 先校验原始字节，再做结构验证和必要的安全投影，并输出逐案舍弃记录与摘要。更新版本时，必须重新独立核对证据来源和范围；缺证据的用例按缺口记账。
+
+范围标注另存，不改写官方原始记录。`embedded-config-gaps.json` 是发布版仅解析原配置的逐案观察，用于说明 97 个 Program 调用缺口；见 [类型检查覆盖说明](../../../docs/TS71-TYPECHECK-SCOPE.md)。
+`cli-typecheck-scope.json` 记录已逐案审读的 CLI／Build／Watch 调用，区分非类型行为和混合用例；没有标注的调用不自动排除。
