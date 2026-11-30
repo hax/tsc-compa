@@ -929,6 +929,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   for (const input of options.jsProgramCalibration ?? []) {
     if (input.version === "7.1.0-beta") fail("JS Program calibration requires TS 5.9.3 or 6.0.3");
     if (producer !== null) fail("JS Program calibration is fixed local evidence, not a CI producer artifact");
+    if (input.version !== input.input.version) fail("JS Program version disagrees with its evidence input");
     candidates.push({ ...jsProgramCalibration(input.input, generatedAt), producer: null });
   }
   if (options.program !== undefined) {
@@ -1070,23 +1071,23 @@ function main(args: string[]): void {
     const [name, version] = flag.split("=", 2);
     const versionArg = version ?? args[index + 1];
     const valueIndex = version === undefined ? index + 2 : index + 1;
-    if (!versionArg) throw new Error(`${name} requires a version and a path`);
-    if (name === "--js-program-calibration") {
-      const versionValue = pinFor(versionArg);
-      const [shards, historicalRoot, supplementReconciled, rootList] = args.slice(valueIndex + 1);
-      const roots = rootList?.split(",").filter((entry) => entry.length > 0) ?? [];
-      if (!shards || !historicalRoot || !supplementReconciled || roots.length === 0) {
-        throw new Error("--js-program-calibration requires version, inventory, shards, historical root, reconciled file and comma-separated supplement roots");
-      }
-      (options.jsProgramCalibration ??= []).push({ version: versionValue, input: {
-        version: versionValue as "5.9.3" | "6.0.3", inventory: args[valueIndex]!, shards: Number(shards),
-        historicalRoot, supplementReconciled, supplementRoots: roots } });
-      index = valueIndex + 4;
-    }
-    else {
-    const versionValue = pinFor(versionArg);
+    const versionValue = pinFor(versionArg ?? "");
     const path = args[valueIndex];
     if (!path) throw new Error(`${name} requires a version and a path`);
+    if (name === "--js-program-calibration") {
+      if (versionValue === "7.1.0-beta") fail("JS Program calibration requires TS 5.9.3 or 6.0.3");
+      const [shards, historicalRoot, supplementReconciled, rootList] = args.slice(valueIndex + 1, valueIndex + 5);
+      const roots = rootList?.split(",") ?? [];
+      if (!historicalRoot || !supplementReconciled || roots.length === 0 || roots.some((root) => !root || root.startsWith("--")) ||
+          !shards || !/^\d+$/.test(shards)) {
+        throw new Error("--js-program-calibration requires version, inventory, shards, historical root, reconciled file and comma-separated supplement roots");
+      }
+      const calibrationVersion = versionValue as "5.9.3" | "6.0.3";
+      (options.jsProgramCalibration ??= []).push({ version: calibrationVersion, input: {
+        version: calibrationVersion, inventory: path, shards: Number(shards), historicalRoot, supplementReconciled, supplementRoots: roots } });
+      index = valueIndex + 4;
+      continue;
+    }
     if (name === "--js-inventory") options.jsInventory!.push({ version: versionValue, directory: path });
     else if (name === "--js-projects") options.jsProjects!.push({ version: versionValue, file: path });
     else if (name === "--js-project-calibration") (options.jsProjectCalibration ??= []).push({ version: versionValue, file: path });
@@ -1099,10 +1100,9 @@ function main(args: string[]): void {
       if (!libs) throw new Error("--cli-fixture requires a version, report directory and fixture-libs.json");
       options.cliFixture = { version: versionValue, report: path, libs };
       index = valueIndex + 1;
-    }
-    else throw new Error(`Unknown argument ${flag}`);
-    if (name !== "--cli-fixture") index = valueIndex;
-    }
+      continue;
+    } else throw new Error(`Unknown argument ${flag}`);
+    index = valueIndex;
   }
   if (!out) throw new Error("Missing --out <dir>");
   if (generatedAt !== undefined) options.generatedAt = generatedAt;
@@ -1111,16 +1111,6 @@ function main(args: string[]): void {
   if (existingData === undefined) writeOfficialCoverage(out, built);
   else {
     const existingDir = join(existingData, "official-coverage");
-    const existingIndex = existsSync(join(existingDir, "index.json"))
-      ? JSON.parse(readFileSync(join(existingDir, "index.json"), "utf8")) as { snapshots?: { id: string; kind: string; version: string }[] }
-      : null;
-    // A partial rebuild is an additive publish. Preserve the exact existing
-    // snapshot objects and only append the requested ids; otherwise reading and
-    // reserializing every historical snapshot changes their public shape.
-    if (existingIndex !== null) {
-      const existingById = new Map((existingIndex.snapshots ?? []).map((snapshot) => [`${snapshot.kind}:${snapshot.version}`, snapshot]));
-      built.index.snapshots = built.index.snapshots.map((snapshot) => existingById.get(`${snapshot.kind}:${snapshot.version}`) ?? snapshot) as typeof built.index.snapshots;
-    }
     writeMergedOfficialCoverage(out, { index: built.index,
       evidence: built.evidence.map(({ id, bytes }) => ({ file: `evidence/${id}.jsonl.gz`, bytes })) },
       existsSync(existingDir) ? existingDir : null);

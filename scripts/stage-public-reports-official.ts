@@ -1368,12 +1368,13 @@ function snapshotHtml(snapshot: OfficialCoverageSnapshot): string {
 <dt>官方提交</dt><dd><a href="${commitUrl}"><code>${escapeHtml(source.commit)}</code></a></dd>
 <dt>标签</dt><dd>${tag}</dd>
 ${snapshot.executableCategories ? `<dt>分项可执行实例</dt><dd>${snapshot.executableCategories.map(({ name, instances }) => `${escapeHtml(name)} ${instances}`).join("、")}</dd>` : ""}
-${snapshot.kind === JS_PROGRAM_CALIBRATION_KIND ? `<dt>历史批次</dt><dd><code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.historical.batch)}</code> · ${snapshot.jsProgramCalibrationEvidence!.historical.shards} 片 · runner <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.historical.runnerSha256.slice(0, 16))}…</code></dd>
+${snapshot.kind === JS_PROGRAM_CALIBRATION_KIND ? `<dt>历史批次</dt><dd>提交 <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.historical.commit)}</code> · 批次 <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.historical.batch)}</code> · ${snapshot.jsProgramCalibrationEvidence!.historical.shards} 片 · runner <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.historical.runnerSha256.slice(0, 16))}…</code></dd>
 <dt>缺口补测</dt><dd>提交 <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.supplement.commit)}</code> · runner <code>${escapeHtml(snapshot.jsProgramCalibrationEvidence!.supplement.runnerSha256.slice(0, 16))}…</code></dd>` : ""}
 <dt>${isProgramKind(snapshot.kind) ? "官方枚举类别（含排除配置）" : "官方类别"}</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
 ${source.runnerSha256 === null ? "" : `<dt>官方运行器 SHA-256</dt><dd><code>${escapeHtml(source.runnerSha256)}</code></dd>`}
 ${snapshot.kind === TS71_LOCAL_PROGRAM_KIND ? `<dt>生产来源</dt><dd>macOS arm64 本地重放；不是 CI 工件，不替换 Linux/x64 快照。</dd>
 <dt>本地汇总 SHA-256</dt><dd><code>${TS71_LOCAL_PROGRAM.summarySha256}</code></dd>`
+    : snapshot.kind === JS_PROGRAM_CALIBRATION_KIND ? `<dt>生产来源</dt><dd>macOS arm64 本地诊断重放与补测；不是 CI 工件。</dd>`
     : snapshot.projectCalibrationEvidence ? `<dt>生产来源</dt><dd>已核验并固定的本地重放；不是 CI 工件。</dd>
 <dt>官方捕获 SHA-256</dt><dd><code>${escapeHtml(snapshot.projectCalibrationEvidence.captureSha256)}</code></dd>
 <dt>本地重放 SHA-256</dt><dd><code>${escapeHtml(snapshot.projectCalibrationEvidence.replaySha256)}</code></dd>`
@@ -1537,8 +1538,11 @@ export function writeMergedOfficialCoverage(output: string, incoming: { index: O
     snapshots?: { kind: string; version: string }[];
   };
   const preserved = new Map((rawExisting?.snapshots ?? []).map((snapshot) => [`${snapshot.kind}:${snapshot.version}`, snapshot]));
-  const index = normalizeIndex({ ...merged, snapshots: merged.snapshots.map((snapshot) =>
-    (preserved.get(`${snapshot.kind}:${snapshot.version}`) ?? snapshot) as typeof snapshot) });
+  const updates = new Set(incoming.index.snapshots.map(({ kind, version }) => `${kind}:${version}`));
+  const index = normalizeIndex({ ...merged, snapshots: merged.snapshots.map((snapshot) => {
+    const key = `${snapshot.kind}:${snapshot.version}`;
+    return updates.has(key) ? snapshot : (preserved.get(key) ?? snapshot) as typeof snapshot;
+  }) });
   const destination = resolve(output);
   const current = lstatSync(destination, { throwIfNoEntry: false });
   if (current !== undefined && (current.isSymbolicLink() || !current.isDirectory())) fail("merged output must be a directory");

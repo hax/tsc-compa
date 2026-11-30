@@ -8,6 +8,7 @@ export const JS_PROGRAM_CALIBRATION_KIND = "js-program-calibration";
 export const JS_PROGRAM_CALIBRATION_SOURCE = "local-js-program-replay";
 
 export interface JsProgramCalibrationHistoricalPin {
+  commit: string;
   batch: string;
   shards: number;
   inventorySha256: string;
@@ -43,6 +44,7 @@ export const JS_PROGRAM_CALIBRATION_PINS: Record<"5.9.3" | "6.0.3", JsProgramCal
     inventorySha256: "c1093111784424be28de7b88e787ede84d3b7606dc606f73a8b06521d75e7e64",
     idsSha256: "442de03cf81e664501134a41bd953075e78d6f7ea272ffcc24bcd71a0dee7cfa",
     historical: {
+      commit: "f1ce26fac0c36f3cb476ff0b04d87982daf54db6",
       batch: "8b4e1c5e8c7e5c7d697591be56c813867336ffbfe2c82ac330c186111ab0f494",
       shards: 280,
       inventorySha256: "b2380d3d29c195f5229bc46ebe4c0c63f5528a5f074466a3653d122a63a4c0b6",
@@ -56,7 +58,7 @@ export const JS_PROGRAM_CALIBRATION_PINS: Record<"5.9.3" | "6.0.3", JsProgramCal
     supplement: {
       commit: "72685667f2ef01f0c71d8137f3756365b9dd0ea4",
       inventorySha256: "b2380d3d29c195f5229bc46ebe4c0c63f5528a5f074466a3653d122a63a4c0b6",
-      runnerSha256: "5f599342d964cb22e339f12f0d5f6310f7eb819646d44ab9ddbeeadb6aa890a1",
+      runnerSha256: "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
       compilerSha256: "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
       compared: 117,
       gaps: 0,
@@ -70,6 +72,7 @@ export const JS_PROGRAM_CALIBRATION_PINS: Record<"5.9.3" | "6.0.3", JsProgramCal
     inventorySha256: "02fda36ab3f261ac09e3c652cc5da2fdfb80afd0732953517f045b2f093f79b7",
     idsSha256: "581d3b37408aa1ca1e59f2c91f4d3eef1a06cd76bba053f3de8d4bcf061b8848",
     historical: {
+      commit: "f1ce26fac0c36f3cb476ff0b04d87982daf54db6",
       batch: "fcc40570dde60af22b43bd943ef8be976a02ffa1c3fa10b13ea526793cdd3ac2",
       shards: 300,
       inventorySha256: "76b67e9e61e198f811291cb1a971a543b2341b5b664f7501c0adc5eeed5dbff3",

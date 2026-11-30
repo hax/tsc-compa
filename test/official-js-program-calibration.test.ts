@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ingestJsProgramCalibration, verifyJsProgramCalibrationRows } from "../scripts/official-js-program-calibration.ts";
 import { JS_PROGRAM_CALIBRATION_PINS } from "../scripts/official-js-program-calibration-pins.ts";
 import { buildOfficialCoverage, writeOfficialCoverage } from "../scripts/publish-official-coverage.ts";
-import { stagePublicOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
+import { stagePublicOfficialCoverage, writeMergedOfficialCoverage, type OfficialCoverageSnapshot } from "../scripts/stage-public-reports-official.ts";
 
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 const pin = {
@@ -21,33 +21,10 @@ function withRoot(check: (root: string) => void) {
   try { check(root); } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-function inventory(version: "5.9.3" | "6.0.3") {
-  const entries = ["compiler/A.ts#default", "compiler/B.ts#default", "conformance/C.ts#default"].map((id, index) => ({
-    id, suite: id.split("/", 1)[0], source: id.slice(0, id.indexOf("#")), sourceSha256: String(index + 1).repeat(64).slice(0, 64),
-    configuration: { label: "", settings: {}, diagnosticCount: 0, execution: {
-      configuredName: id.startsWith("compiler/A.ts") ? "A.ts" : id.startsWith("compiler/B.ts") ? "B.ts" : "C.ts", diagnosticCount: 0,
-      inputFiles: [{ name: id.startsWith("compiler/A.ts") ? "A.ts" : id.startsWith("compiler/B.ts") ? "B.ts" : "C.ts", sha256: HASH }],
-      baselinePassed: true, baselineFailure: null } },
-    reference: { status: "verified-zero", path: null, sha256: null, observedArtifact: null, reason: "zero" },
-  }));
-  return { schema: "tsc-compa-official-js-inventory", version: 1,
-    authority: { corpus: { version, ...pin[version] }, enumeration: "official-js-runner-registration", execution: "complete",
-      config: { light: true }, runnerSha256: HASH, suites: ["compiler", "conformance"], unsupportedSuites: [] },
-    summary: { files: 3, instances: 3, defaultInstances: 3, namedInstances: 0, withErrorsFile: 0, verifiedZero: 3,
-      verifiedNonzero: 0, withErrorsFileZeroSections: 0, inferredZeroWithArtifact: 0, inferredZeroWithoutArtifact: 0,
-      unsupportedReference: 0, entries: 3 },
-    categories: { compiler: { files: 2, instances: 2, defaultInstances: 2, namedInstances: 0, withErrorsFile: 0, verifiedZero: 2,
-      verifiedNonzero: 0, withErrorsFileZeroSections: 0, inferredZeroWithArtifact: 0, inferredZeroWithoutArtifact: 0, unsupportedReference: 0 },
-      conformance: { files: 1, instances: 1, defaultInstances: 1, namedInstances: 0, withErrorsFile: 0, verifiedZero: 1,
-      verifiedNonzero: 0, withErrorsFileZeroSections: 0, inferredZeroWithArtifact: 0, inferredZeroWithoutArtifact: 0, unsupportedReference: 0 } },
-    entries };
-}
-
-test("real two-origin ingest binds both sources and rejects a missing shard", () => {
-  const evidence = process.env.TSC_JS_PROGRAM_CALIBRATION_EVIDENCE;
-  if (!evidence) return;
+const evidence = process.env.TSC_JS_PROGRAM_CALIBRATION_EVIDENCE;
+test.skipIf(!evidence)("real two-origin ingest binds both sources and rejects a missing shard", () => {
   const [inventory59, historical59, reconciled59, supplement59, inventory60, historical60, reconciled60, supplement60, ...extraRoots]
-    = evidence.split(":");
+    = evidence!.split(":");
   const supplement60Roots = [supplement60!, ...extraRoots];
   const ingest = (version: "5.9.3" | "6.0.3", inventory: string, historicalRoot: string, shards: number,
     reconciled: string, roots: string[]) => ingestJsProgramCalibration({ version, inventory, historicalRoot, shards,
@@ -93,42 +70,39 @@ test("real two-origin ingest binds both sources and rejects a missing shard", ()
     writeFileSync(join(data, "official-coverage", "index.json"), JSON.stringify(index));
     expect(() => stagePublicOfficialCoverage(data, join(dir, "site2"))).toThrow();
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 120_000);
 
 test("partial merge preserves every existing snapshot byte-for-byte", () => withRoot((root) => {
   const data = join(root, "data");
-  const incoming = join(root, "incoming");
-  const prior = { id: "js-reference-test", kind: "js-reference", version: "5.9.3", extraOlderShape: true };
-  writeFileSync(join(root, "prior.json"), JSON.stringify(prior));
   mkdirSync(join(data, "official-coverage", "evidence"), { recursive: true });
-  const priorBytes = gzipSync(Buffer.from(JSON.stringify({ id: "compiler/A.ts#default", source: "compiler/A.ts", suite: "compiler",
-    label: "", diagnosticCount: 0, referenceStatus: "verified-zero" }) + "\n"));
-  writeFileSync(join(data, "official-coverage", "evidence", "js-reference-test.jsonl.gz"), priorBytes);
-  const priorSnapshot = {
-    id: "js-reference-test", kind: "js-reference", label: "older snapshot", version: "5.9.3", generatedAt: "2026-11-30T00:00:00Z",
-    source: { repository: "microsoft/TypeScript", commit: pin["5.9.3"].commit, tag: pin["5.9.3"].tag, runnerSha256: HASH, workflow: "official-js-reference" },
-    producer: null, fixture: null, categories: [{ name: "compiler", instances: 1 }],
-    counts: { enumeratedInstances: 1, executedInstances: 1, referenceZero: 1, referenceNonzero: 0 },
-    referenceChecks: null, referenceOutcomes: null, transpileSourceSha256: null, release: null,
-    candidate: null, selfCalibration: null,
-    evidence: { file: "evidence/js-reference-test.jsonl.gz", format: "jsonl+gzip", bytes: priorBytes.length, records: 1, sha256: sha256(priorBytes) },
+  const rows = (version: "5.9.3" | "6.0.3", program: string, runId: number) => {
+    const id = `js-${version}`;
+    const bytes = gzipSync(Buffer.from(JSON.stringify({ id: `compiler/${program}.ts#default`, source: `compiler/${program}.ts`, suite: "compiler",
+      label: "", diagnosticCount: 0, referenceStatus: "verified-zero" }) + "\n"));
+    const snapshot: OfficialCoverageSnapshot = {
+      id, kind: "js-reference", label: `${program} reference`, version, generatedAt: "2026-11-30T00:00:00Z",
+      source: { repository: "microsoft/TypeScript", ...pin[version], runnerSha256: HASH, workflow: "official-js-reference" },
+      producer: { runId, runAttempt: 1, createdAt: "2026-11-30T00:00:00Z", headSha: "a".repeat(40), workflow: ".github/workflows/official-coverage-evidence.yml" },
+      fixture: null, categories: [{ name: "compiler", instances: 1 }],
+      counts: { enumeratedInstances: 1, executedInstances: 1, referenceZero: 1, referenceNonzero: 0 },
+      referenceChecks: null, referenceOutcomes: null, transpileSourceSha256: null, release: null,
+      candidate: null, selfCalibration: null,
+      evidence: { file: `evidence/${id}.jsonl.gz`, format: "jsonl+gzip", bytes: bytes.length, records: 1, sha256: sha256(bytes) },
+    };
+    return { snapshot, bytes };
   };
-  writeFileSync(join(data, "official-coverage", "index.json"), JSON.stringify({ schemaVersion: 1, snapshots: [priorSnapshot], gaps: [] }));
-  mkdirSync(join(incoming, "official-coverage", "evidence"), { recursive: true });
-  const newSnapshot = { ...priorSnapshot, id: "js-reference-new", label: "new snapshot" };
-  const newBytes = gzipSync(Buffer.from(JSON.stringify({ id: "compiler/B.ts#default", source: "compiler/B.ts", suite: "compiler",
-    label: "", diagnosticCount: 0, referenceStatus: "verified-zero" }) + "\n"));
-  writeFileSync(join(incoming, "official-coverage", "evidence", "js-reference-new.jsonl.gz"), newBytes);
-  writeFileSync(join(incoming, "official-coverage", "index.json"), JSON.stringify({ schemaVersion: 1, snapshots: [{
-    ...newSnapshot, evidence: { file: "evidence/js-reference-new.jsonl.gz", format: "jsonl+gzip", bytes: newBytes.length, records: 1, sha256: sha256(newBytes) },
-  }], gaps: [] }));
-  const { writeMergedOfficialCoverage } = require("../scripts/stage-public-reports-official.ts");
-  const merged = writeMergedOfficialCoverage(join(root, "merged"), {
-    index: JSON.parse(readFileSync(join(incoming, "official-coverage", "index.json"), "utf8")),
-    evidence: [{ file: "evidence/js-reference-new.jsonl.gz", bytes: newBytes }],
+  const prior = rows("5.9.3", "A", 1), retained = rows("6.0.3", "B", 1), update = rows("5.9.3", "C", 2);
+  for (const { snapshot, bytes } of [prior, retained]) writeFileSync(join(data, "official-coverage", snapshot.evidence.file), bytes);
+  writeFileSync(join(data, "official-coverage", "index.json"), JSON.stringify({ schemaVersion: 1,
+    snapshots: [prior.snapshot, retained.snapshot], gaps: [] }));
+  const output = join(root, "merged");
+  const merged = writeMergedOfficialCoverage(output, {
+    index: { schemaVersion: 1, snapshots: [update.snapshot], gaps: [] },
+    evidence: [{ file: update.snapshot.evidence.file, bytes: update.bytes }],
   }, join(data, "official-coverage"));
-  expect(merged.snapshots[0]).toEqual(priorSnapshot);
-  expect(readFileSync(join(root, "merged", "evidence", "js-reference-test.jsonl.gz"))).toEqual(priorBytes);
+  expect(merged.snapshots).toEqual([update.snapshot, retained.snapshot]);
+  expect(readFileSync(join(output, update.snapshot.evidence.file))).toEqual(update.bytes);
+  expect(readFileSync(join(output, retained.snapshot.evidence.file))).toEqual(retained.bytes);
 }));
 
 test("Pages rejects a two-origin row set whose origin is removed", () => {

@@ -1,7 +1,8 @@
 // Ingest the two existing JavaScript Program evidence origins without running
 // a compiler. Historical shards contribute their executed rows and receipts;
 // the later targeted replays contribute only the historical gaps they cover.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { canonicalJson } from "../src/official-js-program.ts";
@@ -61,6 +62,13 @@ function loadInventory(path: string, version: JsProgramCalibrationVersion) {
 
 function loadHistorical(input: JsProgramCalibrationInput) {
   const pin = JS_PROGRAM_CALIBRATION_PINS[input.version].historical;
+  // Same identity construction as the historical batch runner. The receipt
+  // batch SHA binds the exact harness commit, runtime and compiler together.
+  const batch = sha256(JSON.stringify({ inventorySha256: pin.inventorySha256, runnerSha256: pin.runnerSha256,
+    candidate: input.version, binary: pin.compilerSha256, shards: pin.shards, harness: pin.commit,
+    runtime: "1.4.4", node: "v26.13.1", platform: "darwin", arch: "arm64" }));
+  if (batch !== pin.batch) fail("historical batch identity does not bind the pinned harness");
+  if (input.shards !== pin.shards) fail("historical shard count does not match the pinned batch");
   const coveragePath = `${input.historicalRoot}/coverage.json`;
   if (!existsSync(coveragePath)) fail("historical coverage.json is missing");
   const coverage = object(readJson(coveragePath), "historical coverage");
@@ -157,6 +165,9 @@ function loadSupplement(input: JsProgramCalibrationInput, historicalGapIds: Read
   const reconciledBytes = readFileSync(input.supplementReconciled);
   const reconciled = object(JSON.parse(reconciledBytes.toString("utf8")), "reconciled supplement");
   const targeted = object(reconciled.targeted, "reconciled targeted");
+  if (reconciled.referenceRunnerSha256 !== pin.runnerSha256 || reconciled.inventorySha256 !== pin.inventorySha256 ||
+      object(reconciled.candidate, "supplement compiler").sha256 !== pin.compilerSha256 ||
+      object(reconciled.corpus, "supplement corpus").version !== input.version) fail("supplement runner, inventory or compiler identity");
   if (targeted.harness !== pin.commit) fail("supplement harness does not match the pinned commit");
   if (Array.isArray(targeted.unrecheckedGaps) && targeted.unrecheckedGaps.length !== 0) fail("supplement has unrechecked historical gaps");
   if (!Array.isArray(targeted.evidence)) fail("supplement evidence must be an array");
@@ -164,6 +175,8 @@ function loadSupplement(input: JsProgramCalibrationInput, historicalGapIds: Read
   const ids = new Set<string>();
   const details: { id: string; coverage: Record<string, unknown>; verdict: unknown }[] = [];
   const entries = targeted.evidence as unknown[];
+  const roots = input.supplementRoots.map((path) => { const pathRoot = resolve(path); return { path: pathRoot, real: realpathSync(pathRoot) }; });
+  const checkedReplays = new Map<string, { detailsSha: string; captureSha: string; details: Map<string, Record<string, unknown>>; captured: Set<string> }>();
   for (const entry of entries) {
     const record = object(entry, "targeted evidence entry");
     const id = text(record.id, "targeted evidence ID");
@@ -173,27 +186,49 @@ function loadSupplement(input: JsProgramCalibrationInput, historicalGapIds: Read
     const captureSha = hash(record.captureSha256, `${id} captureSha256`);
     const detailsSha = hash(record.detailsSha256, `${id} detailsSha256`);
     const path = text(record.evidence, `${id} evidence`);
-    const absolute = path.startsWith("/") ? path : `${input.supplementReconciled.slice(0, input.supplementReconciled.lastIndexOf("/"))}/${path}`;
-    // A reconciled 6.0.3 file can name evidence from an earlier bounded replay
-    // directory while this input declares both roots. Require only a declared
-    // root prefix and a replay-N/details.json shape; the bytes are verified next.
-    if (!input.supplementRoots.some((root) => absolute === root || absolute.startsWith(`${root}/`))) fail(`${id} evidence is outside the declared roots`);
-    const detailBytes = readFileSync(absolute);
-    if (sha256(detailBytes) !== detailsSha) fail(`${id} replay details bytes changed`);
-    const replay = JSON.parse(detailBytes.toString("utf8"));
-    if (!Array.isArray(replay)) fail(`${id} replay details must be an array`);
-    const row = replay.find((candidate: unknown) => object(candidate, `${id} replay row`).id === id);
-    if (row === undefined) fail(`${id} is missing from its replay details`);
-    const rowObject = object(row, `${id} replay row`);
+    const absolute = resolve(dirname(input.supplementReconciled), path);
+    let replayEvidence = checkedReplays.get(absolute);
+    if (!replayEvidence) {
+      const root = roots.find(({ path }) => /^replay-\d+\/details\.json$/.test(relative(path, absolute).split(sep).join("/")));
+      if (!root) return fail(`${id} evidence is outside the declared roots`);
+      const replayPath = relative(root.path, absolute);
+      const number = /^replay-(\d+)\/details\.json$/.exec(replayPath.split(sep).join("/"))![1];
+      const capturePath = resolve(root.path, `capture-${number}.json`);
+      if (realpathSync(absolute) !== resolve(root.real, replayPath) || realpathSync(capturePath) !== resolve(root.real, `capture-${number}.json`)) {
+        return fail(`${id} evidence redirects outside its recorded path`);
+      }
+      const detailBytes = readFileSync(absolute), captureBytes = readFileSync(capturePath);
+      if (sha256(detailBytes) !== detailsSha || sha256(captureBytes) !== captureSha) fail(`${id} replay details or capture bytes changed`);
+      const replay = JSON.parse(detailBytes.toString("utf8")), rows = JSON.parse(captureBytes.toString("utf8"));
+      if (!Array.isArray(replay) || !Array.isArray(rows)) return fail(`${id} replay and capture must be arrays`);
+      const detailMap = new Map<string, Record<string, unknown>>();
+      for (const value of replay) {
+        const row = object(value, "supplemental detail");
+        const id = text(row.id, "supplemental detail ID");
+        if (detailMap.has(id)) fail(`supplemental details repeat ${id}`);
+        detailMap.set(id, row);
+      }
+      const captured = new Set<string>();
+      for (const value of rows) {
+        const row = object(value, "supplemental capture");
+        const id = text(row.id, "supplemental capture ID");
+        if (captured.has(id) || row.corpus !== input.version || row.runnerSha256 !== pin.runnerSha256) {
+          fail(`${id} is not bound to a unique supplemental runner capture`);
+        }
+        captured.add(id);
+      }
+      replayEvidence = { detailsSha, captureSha, details: detailMap, captured };
+      checkedReplays.set(absolute, replayEvidence);
+    }
+    if (replayEvidence.detailsSha !== detailsSha || replayEvidence.captureSha !== captureSha || !replayEvidence.captured.has(id)) {
+      fail(`${id} is not bound to its supplemental replay and capture`);
+    }
+    const rowObject = replayEvidence.details.get(id);
+    if (!rowObject) return fail(`${id} is missing from its replay details`);
     const coverage = object(rowObject.coverage, `${id} replay coverage`);
     if (coverage.result !== "compared" || coverage.restored !== true || coverage.executed !== true) fail(`${id} replay did not compare`);
     const comparison = object(rowObject.comparison, `${id} replay comparison`);
     if (comparison.compatibility !== "pass" && comparison.compatibility !== "fail") fail(`${id} replay comparison lacks a verdict`);
-    // The capture hash is part of the reconciler's identity; verify the sibling file exists and matches.
-    const captureName = absolute.replace(/\/replay-([^/]+)\/details\.json$/, "/capture-$1.json");
-    if (captureName === absolute) fail(`${id} replay path is not replay-N/details.json`);
-    if (!existsSync(captureName)) fail(`${id} capture file is missing`);
-    if (sha256(readFileSync(captureName)) !== captureSha) fail(`${id} capture bytes changed`);
     const parsedVerdict = comparison.compatibility as "pass" | "fail";
     details.push({ id, coverage, verdict: parsedVerdict });
     evidenceRows.push({ id, origin: { kind: "supplement", commit: pin.commit, captureSha256: captureSha, detailsSha256: detailsSha },
@@ -304,7 +339,7 @@ export function verifyJsProgramCalibrationEvidence(version: JsProgramCalibration
   for (const origin of ["historical", "supplement"] as const) {
     const value = object(raw[origin], `evidence.${origin}`);
     const expected = pin[origin];
-    for (const key of ["runnerSha256", "compilerSha256", "detailsProjectionSha256", "compared", "gaps"] as const) {
+    for (const key of ["commit", "inventorySha256", "runnerSha256", "compilerSha256", "detailsProjectionSha256", "compared", "gaps"] as const) {
       const expectedValue = (expected as unknown as Record<string, unknown>)[key];
       if (expectedValue !== undefined && value[key] !== expectedValue) fail(`evidence.${origin}.${key} changed`);
     }
@@ -323,4 +358,3 @@ export function verifyJsProgramCalibrationEvidence(version: JsProgramCalibration
   }
   return { ...(raw as unknown as JsProgramCalibrationEvidence) };
 }
-
