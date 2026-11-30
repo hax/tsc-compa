@@ -26,8 +26,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gzipSync } from "node:zlib";
-import { JS_PROJECT_CALIBRATION_PINS } from "./official-js-project-calibration-pins.ts";
-import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCandidateIdentity, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
+import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
+import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCandidateIdentity, type OfficialCoverageIndex,
+  type OfficialCoverageSnapshot } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
 import { OFFICIAL_TRANSPILE_REFERENCE, lockedTranspileProjectionSha256, transpileProjectionSha256,
@@ -397,16 +398,16 @@ function validateProjectDiagnostic(value: unknown, field: string, depth = 0): vo
   for (const [i, related] of array(item.related, `${field}.related`).entries()) validateProjectDiagnostic(related, `${field}.related[${i}]`, depth + 1);
 }
 
-function jsProjectCalibration(path: string, version: Exclude<Version, "7.1.0-beta">, generatedAt: string, workflowNameOverride?: string) {
-  rejectTransientFile(path);
-  const report = object(readJson(path), "ProjectRunner calibration");
+function jsProjectCalibration(path: string, version: Exclude<Version, "7.1.0-beta">, generatedAt: string) {
+  const bytes = readFileSync(path);
+  const report = object(JSON.parse(bytes.toString("utf8")), "ProjectRunner calibration");
   const pin = JS_PROJECT_CALIBRATION_PINS[version];
   if (report.version !== version || report.scope !== "official-js-project-runner-diagnostics") fail("invalid ProjectRunner calibration scope");
   const authority = object(report.authority, "ProjectRunner calibration authority");
   const compiler = object(report.candidate, "ProjectRunner calibration compiler");
   if (authority.commit !== PINS[version].commit || authority.packageVersion !== version || authority.runnerSha256 !== pin.runnerSha256 ||
       compiler.version !== version || compiler.sha256 !== pin.compilerSha256) fail("ProjectRunner calibration does not use the pinned runner and npm compiler");
-  hash(report.captureSha256, "ProjectRunner capture digest");
+  if (report.captureSha256 !== pin.captureSha256) fail("ProjectRunner replay does not identify the pinned official capture");
   const records = array(report.rows, "ProjectRunner rows");
   const rows = records.map((value) => {
     const record = object(value, "ProjectRunner row");
@@ -428,13 +429,15 @@ function jsProjectCalibration(path: string, version: Exclude<Version, "7.1.0-bet
   if (rows.length !== pin.instances || sha256(JSON.stringify(rows.map(({ id }) => id).sort())) !== pin.idsSha256) {
     fail("ProjectRunner calibration does not match the fixed official IDs");
   }
+  if (sha256(bytes) !== pin.replaySha256) fail("ProjectRunner replay bytes do not match the pinned verified report");
+  if (jsProjectCalibrationProjectionSha256(rows) !== pin.projectionSha256) fail("ProjectRunner replay does not match the pinned published projection");
   const matched = rows.filter(({ verdict }) => verdict === "pass").length;
   const different = rows.filter(({ coverage, verdict }) => coverage.result === "compared" && verdict === "fail").length;
   if (report.matched !== matched || report.different !== different) fail("ProjectRunner calibration totals contradict its cases");
   const coverage = object(report.coverage, "ProjectRunner coverage");
   const n = (key: string) => count(coverage[key], `ProjectRunner coverage.${key}`);
   if (n("official") !== pin.instances || n("records") !== pin.instances) fail("invalid ProjectRunner calibration denominator");
-  return calibrationCoverage({ kind: "js-projects-calibration", version, generatedAt, label: `TypeScript ${version} · ProjectRunner 诊断自校准`,
+  const snapshot = calibrationCoverage({ kind: "js-projects-calibration", version, generatedAt, label: `TypeScript ${version} · ProjectRunner 诊断自校准`,
     runnerSha256: pin.runnerSha256, categories: [{ name: "project", instances: pin.instances }],
     counts: { enumeratedInstances: pin.instances, executionGatedInstances: 0, plannedInstances: pin.instances,
       restoredInstances: n("restored"), executedInstances: n("executed"), comparedInstances: n("compared"),
@@ -442,7 +445,8 @@ function jsProjectCalibration(path: string, version: Exclude<Version, "7.1.0-bet
       uncoveredInstances: n("uncovered"), uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage,
         count(object(coverage.byStage, "ProjectRunner coverage.byStage")[stage], `ProjectRunner coverage.byStage.${stage}`)])) }, rows,
     candidate: { adapter: "js-project-runner", version, compilerSha256: pin.compilerSha256 }, selfCalibrationStatus: "verified",
-    workflow: sourceWorkflow(workflowNameOverride, "official-js-project-replay") });
+    workflow: JS_PROJECT_CALIBRATION_SOURCE });
+  return { ...snapshot, projectCalibrationEvidence: { captureSha256: pin.captureSha256, replaySha256: pin.replaySha256 } };
 }
 
 /* ---------------------------------- TS7 Program / CLI ---------------------------------- */
@@ -814,7 +818,7 @@ function validateGaps(value: readonly OfficialCoverageGapInput[] | undefined): O
 export interface OfficialCoverageBuildOptions {
   jsInventory?: { version: Version; directory: string; workflow?: string }[];
   jsProjects?: { version: Version; file: string; workflow?: string }[];
-  jsProjectCalibration?: { version: Version; file: string; workflow?: string }[];
+  jsProjectCalibration?: { version: Version; file: string }[];
   program?: { version: Version; summary: string; workflow?: string };
   cli?: { version: Version; directory: string; workflow?: string };
   cliFixture?: { version: Version; report: string; libs: string; workflow?: string };
@@ -837,6 +841,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
       delivered: number; scope: string } | null;
     rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
     transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null;
+    projectCalibrationEvidence?: OfficialCoverageSnapshot["projectCalibrationEvidence"];
     runnerExclusions?: { sources: number; configurations: number };
     executableCategories?: { name: string; instances: number }[] };
   const candidates: Candidate[] = [];
@@ -860,7 +865,8 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   for (const input of options.jsProjectCalibration ?? []) {
     const { version } = input;
     if (version === "7.1.0-beta") return fail("JS ProjectRunner calibration requires TS 5.9.3 or 6.0.3");
-    candidates.push({ ...jsProjectCalibration(input.file, version, generatedAt, input.workflow), producer });
+    if (producer !== null) fail("ProjectRunner calibration is fixed local evidence, not a CI producer artifact");
+    candidates.push({ ...jsProjectCalibration(input.file, version, generatedAt), producer: null });
   }
   if (options.program !== undefined) {
     if (options.program.version !== "7.1.0-beta") fail("Program summary requires TS 7.1.0-beta");

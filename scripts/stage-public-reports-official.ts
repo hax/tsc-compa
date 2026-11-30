@@ -29,7 +29,7 @@ import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { lockedTranspileProjectionSha256, OFFICIAL_TRANSPILE_REFERENCE, transpileProjectionSha256,
   verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
-import { JS_PROJECT_CALIBRATION_PINS } from "./official-js-project-calibration-pins.ts";
+import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
 
 export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
 export const OFFICIAL_COVERAGE_FORMAT = "jsonl+gzip" as const;
@@ -174,6 +174,8 @@ export interface OfficialCoverageSnapshot {
   transpileSourceSha256: string | null;
   /** Cached release evidence that backs TS7; JS transpile evidence instead binds a sibling runner. */
   release: OfficialReleaseArtifact | null;
+  /** Exact local ProjectRunner artifacts; not a CI producer receipt. */
+  projectCalibrationEvidence?: { captureSha256: string; replaySha256: string };
   candidate: OfficialCandidateIdentity | null;
   referenceChecks: OfficialReferenceChecks | null;
   selfCalibration: OfficialSelfCalibration | null;
@@ -267,6 +269,7 @@ function parseSource(value: unknown, version: OfficialCoverageVersion, kind: Off
   }
   const workflow = text(source.workflow, "source.workflow");
   if (!WORKFLOW_PATTERN.test(workflow)) fail("source.workflow must be a safe workflow name or path");
+  if (kind === "js-projects-calibration" && workflow !== JS_PROJECT_CALIBRATION_SOURCE) fail("ProjectRunner calibration must use the fixed local replay source");
   return { repository: "microsoft/TypeScript", commit: pin.commit, tag: pin.tag, runnerSha256, workflow };
 }
 
@@ -597,7 +600,8 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
   const snapshot = object(value, `snapshots[${index}]`);
   const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}${Object.hasOwn(snapshot, "referenceOutcomes") ? " referenceOutcomes" : ""}${Object.hasOwn(snapshot, "transpileSourceSha256") ? " transpileSourceSha256" : ""}${Object.hasOwn(snapshot, "release") ? " release" : ""}${Object.hasOwn(snapshot, "runnerExclusions") ? " runnerExclusions" : ""}`;
   const executable = Object.hasOwn(snapshot, "executableCategories") ? " executableCategories" : "";
-  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}${executable}`)) {
+  const projectCalibration = Object.hasOwn(snapshot, "projectCalibrationEvidence") ? " projectCalibrationEvidence" : "";
+  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}${executable}${projectCalibration}`)) {
     fail(`snapshots[${index}] has unexpected or missing fields`);
   }
   const id = text(snapshot.id, `snapshots[${index}].id`);
@@ -615,10 +619,23 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(generatedAt) || !Number.isFinite(Date.parse(generatedAt))) {
     fail(`snapshots[${index}].generatedAt must be an exact UTC timestamp`);
   }
+  const producer = parseProducer(snapshot.producer);
+  let projectCalibrationEvidence: OfficialCoverageSnapshot["projectCalibrationEvidence"];
+  if (kind === "js-projects-calibration") {
+    if (producer !== null) fail("ProjectRunner calibration is fixed local evidence, not a CI producer artifact");
+    if (version === "7.1.0-beta") return fail("ProjectRunner calibration has an invalid version");
+    const evidence = object(snapshot.projectCalibrationEvidence, "projectCalibrationEvidence");
+    const { captureSha256, replaySha256 } = JS_PROJECT_CALIBRATION_PINS[version];
+    if (!exactKeys(evidence, "captureSha256 replaySha256") || evidence.captureSha256 !== captureSha256 || evidence.replaySha256 !== replaySha256) {
+      fail("ProjectRunner calibration does not identify the pinned capture and replay");
+    }
+    projectCalibrationEvidence = { captureSha256, replaySha256 };
+  } else if (projectCalibration) fail("projectCalibrationEvidence is only valid on ProjectRunner calibration snapshots");
   return {
     id, kind, label, version, generatedAt,
     source: parseSource(snapshot.source, version, kind),
-    producer: parseProducer(snapshot.producer),
+    producer,
+    ...(projectCalibrationEvidence === undefined ? {} : { projectCalibrationEvidence }),
     fixture: parseFixture(snapshot.fixture, kind),
     candidate: parseCandidate(snapshot.candidate, kind, version),
     categories: parseCategories(snapshot.categories),
@@ -759,6 +776,9 @@ function deriveCounts(rows: readonly unknown[], kind: OfficialCoverageKind): Off
     else if (result === "configuration-rejected") rejected++;
     else if (result === "crash") crashed++;
     else timedOut++;
+    if (kind === "js-projects-calibration" && result === "compared" && row.verdict !== "pass" && row.verdict !== "fail") {
+      fail(`${id} has a ProjectRunner comparison without a verdict`);
+    }
     if (Object.hasOwn(row, "verdict")) {
       const verdict = row.verdict;
       if (verdict !== null && verdict !== "pass" && verdict !== "fail") fail(`${id} has an unknown self-calibration verdict`);
@@ -947,6 +967,10 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
     if (gated !== 0 || planned !== pin.instances || snapshot.categories.length !== 1 || snapshot.categories[0]?.name !== "project" ||
         sha256(JSON.stringify(ids)) !== pin.idsSha256) fail("ProjectRunner calibration does not match the fixed official IDs");
     if (snapshot.selfCalibration?.status !== "verified") fail("ProjectRunner calibration requires verified verdicts");
+    const outcomes = allRows.map((row) => ({ id: String(row.id), coverage: object(row.coverage, "coverage"), verdict: row.verdict }));
+    if (jsProjectCalibrationProjectionSha256(outcomes) !== pin.projectionSha256) {
+      fail(`${snapshot.id} ProjectRunner evidence does not match the pinned published projection`);
+    }
   }
   const compared = allRows.filter((row) => (row.coverage as Record<string, unknown>).result === "compared")
     .map((row) => ({ id: String(row.id), verdict: row.verdict as unknown }));
@@ -1225,7 +1249,10 @@ function snapshotHtml(snapshot: OfficialCoverageSnapshot): string {
 ${snapshot.executableCategories ? `<dt>分项可执行实例</dt><dd>${snapshot.executableCategories.map(({ name, instances }) => `${escapeHtml(name)} ${instances}`).join("、")}</dd>` : ""}
 <dt>${snapshot.kind === "ts7-program" ? "官方枚举类别（含排除配置）" : "官方类别"}</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
 ${source.runnerSha256 === null ? "" : `<dt>官方运行器 SHA-256</dt><dd><code>${escapeHtml(source.runnerSha256)}</code></dd>`}
-${snapshot.producer === null ? "<dt>生产来源</dt><dd>未记录（无法判断新旧）</dd>" : `<dt>生产来源</dt><dd>run ${snapshot.producer.runId} 第 ${snapshot.producer.runAttempt} 次尝试 · <code>${escapeHtml(snapshot.producer.createdAt)}</code></dd>`}
+${snapshot.projectCalibrationEvidence ? `<dt>生产来源</dt><dd>已核验并固定的本地重放；不是 CI 工件。</dd>
+<dt>官方捕获 SHA-256</dt><dd><code>${escapeHtml(snapshot.projectCalibrationEvidence.captureSha256)}</code></dd>
+<dt>本地重放 SHA-256</dt><dd><code>${escapeHtml(snapshot.projectCalibrationEvidence.replaySha256)}</code></dd>`
+    : snapshot.producer === null ? "<dt>生产来源</dt><dd>未记录（无法判断新旧）</dd>" : `<dt>生产来源</dt><dd>run ${snapshot.producer.runId} 第 ${snapshot.producer.runAttempt} 次尝试 · <code>${escapeHtml(snapshot.producer.createdAt)}</code></dd>`}
 </dl>
 ${snapshotCountsHtml(snapshot)}
 ${snapshotCalibrationHtml(snapshot)}

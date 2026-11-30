@@ -39,7 +39,7 @@ TS 7.1 Program 的分母只包含官方会执行的配置。新快照的逐案�
 
 ### 在本地暂存 ProjectRunner 诊断自校准
 
-已有两版的 ProjectRunner 重放报告时，可在本地生成 Pages 快照和逐案下载，不重新跑检查：
+有已核验并固定的两份 ProjectRunner 重放报告时，可在本地生成 Pages 快照和逐案下载，不重新跑检查：
 
 ```sh
 bun scripts/publish-official-coverage.ts --out out/data/official-coverage \
@@ -48,7 +48,7 @@ bun scripts/publish-official-coverage.ts --out out/data/official-coverage \
 bun scripts/stage-public-reports-official.ts out/data out/site
 ```
 
-暂存时核对固定运行器和发布版编译器的摘要、全部官方 ID、覆盖统计和诊断比较。页面把发布版重放和官方参考检查分开；此快照只覆盖诊断，不覆盖 ProjectRunner 的模块解析、产物或声明断言。现有 CI 自动发布链尚未收集这份重放工件。
+发布器仅接受摘要与仓库固定值一致的原始重放报告，并核对报告引用的官方捕获摘要。Pages 暂存时独立核对逐案覆盖状态和比较结论，不能仅靠重新计算下载文件的摘要来替换结果。页面将两份报告标为本地重放，与官方参考检查分开展示；它们只核对诊断，不覆盖 ProjectRunner 的模块解析、产物或声明断言。现有 CI 自动发布链不收集这两份本地报告。
 
 ## CI 兼容性门禁（`smoke.yml`）
 
