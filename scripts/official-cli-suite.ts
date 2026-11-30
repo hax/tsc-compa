@@ -148,6 +148,9 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
     if (CONTENT_MAPPER.has(arg)) return failure("the official content-mapper host is not provided by the real CLI");
   }
   for (const arg of args) {
+    // A response file introduces another argv source, not an explicit root.
+    // The native process is not restricted to this capture's virtual FS.
+    if (arg.startsWith("@")) return failure("argv contains an unverified response file");
     if (isAbsolutePath(arg)) return failure(`argv contains an absolute path; exact argv cannot be preserved after rebasing: ${arg}`);
     if (arg.includes("\\")) return failure(`argv contains a Windows path separator: ${arg}`);
   }

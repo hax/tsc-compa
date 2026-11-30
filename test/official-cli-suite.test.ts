@@ -105,6 +105,15 @@ test("a missing explicit root is delivered as original argv, not filled in or sk
   expect(await withoutReceipt!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("没有记录 Program") });
 });
 
+test("unverified response files are not delivered to the host CLI, even with an empty capture", async () => {
+  for (const path of ["@options.rsp", "@../options.rsp", "@/options.rsp"]) {
+    const rawArgs = ["--noEmit", path];
+    const [entry] = plan([{ ...oneShot, args: rawArgs }], [{ ...capture, args: rawArgs, files: [] }]);
+    expect(await entry!.restore()).toEqual({ status: "uncovered", reason: "argv contains an unverified response file" });
+    expect(await entry!.reference()).toMatchObject({ status: "uncovered" });
+  }
+});
+
 test("strict plaintext references require positioned and unpositioned diagnostics to be complete", async () => {
   const output = "src/main.ts(1,1): error TS2322: Example.\nerror TS18003: No inputs were found.\n";
   const record = { ...oneShot, id: "TestProject/tsc/mixed", baselineId: "tsc/mixed" };
