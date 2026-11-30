@@ -1,10 +1,10 @@
-// Assertions for a bounded AST shape: imports and single-variable statements.
+// Assertions for bounded AST shapes; unsupported source is left unverified.
 // More complicated syntax must not silently inherit this projection.
 import { isDeepStrictEqual } from "node:util";
 import { posix } from "node:path";
 import type { Project } from "typescript-7-1/async";
-import type { Node, SourceFile } from "typescript-7-1/ast";
-import { isIdentifier, isImportDeclaration, isLiteralTypeNode, isNamedImports, isNumericLiteral, isStringLiteral, isVariableStatement } from "typescript-7-1/ast/is";
+import { SyntaxKind, type Node, type SourceFile } from "typescript-7-1/ast";
+import { isExportAssignment, isInterfaceDeclaration, isPropertySignatureDeclaration, isIdentifier, isImportDeclaration, isLiteralTypeNode, isNamedImports, isNumericLiteral, isStringLiteral, isVariableStatement } from "typescript-7-1/ast/is";
 
 export interface BindingBaselineSection { file: string; rows: string[] }
 
@@ -44,6 +44,8 @@ export async function checkOverlayBindings(project: Project, files: readonly Bin
     const file = sourceFiles.get(path)!;
     const typeRows: string[] = [], symbolRows: string[] = [];
     const nodes: Node[] = [];
+    const symbolOnly = new Set<Node>();
+    const qualifiedSymbol = new Set<Node>();
     for (const statement of file.statements) {
       if (isImportDeclaration(statement)) {
         const clause = statement.importClause, bindings = clause?.namedBindings, specifier = statement.moduleSpecifier;
@@ -76,6 +78,19 @@ export async function checkOverlayBindings(project: Project, files: readonly Bin
           if (!initializer || !(isIdentifier(initializer) || isNumericLiteral(initializer))) throw new Error(`未支持的变量初始值：${path}`);
           nodes.push(declaration.name, initializer);
         }
+      } else if (isInterfaceDeclaration(statement)) {
+        if (statement.typeParameters?.length || statement.heritageClauses?.length) throw new Error(`未支持的接口断言：${path}`);
+        nodes.push(statement.name);
+        symbolOnly.add(statement.name);
+        for (const member of statement.members) {
+          if (!isPropertySignatureDeclaration(member) || !isIdentifier(member.name) || member.type?.kind !== SyntaxKind.NumberKeyword) {
+            throw new Error(`未支持的接口属性断言：${path}`);
+          }
+          nodes.push(member.name);
+          qualifiedSymbol.add(member.name);
+        }
+      } else if (isExportAssignment(statement) && !statement.isExportEquals && isIdentifier(statement.expression)) {
+        nodes.push(statement.expression);
       } else throw new Error(`未支持的语法，不能核实完整基线：${path}`);
     }
     const checker = project.checker;
@@ -83,7 +98,7 @@ export async function checkOverlayBindings(project: Project, files: readonly Bin
     const actualSymbols = await checker.getSymbolAtLocation(nodes);
     for (const [index, node] of nodes.entries()) {
       const text = node.getText(file);
-      typeRows.push(`>${text} : ${await checker.typeToString(actualTypes[index]!, node.parent)}`);
+      if (!symbolOnly.has(node)) typeRows.push(`>${text} : ${await checker.typeToString(actualTypes[index]!, node.parent)}`);
       const symbol = actualSymbols[index];
       if (!symbol) continue;
       const declarations = [];
@@ -94,14 +109,15 @@ export async function checkOverlayBindings(project: Project, files: readonly Bin
         const { line, character } = owner.getLineAndCharacterOfPosition(target.pos);
         declarations.push(`Decl(${posix.basename(owner.fileName)}, ${line}, ${character})`);
       }
-      symbolRows.push(`>${text} : Symbol(${[symbol.name, ...declarations].join(", ")})`);
+      const name = qualifiedSymbol.has(node) ? await checker.getFullyQualifiedName(symbol) : symbol.name;
+      symbolRows.push(`>${text} : Symbol(${[name, ...declarations].join(", ")})`);
     }
     types.push({ file: label, rows: typeRows });
     symbols.push({ file: label, rows: symbolRows });
   }
   if (resolution !== null && !resolved) throw new Error("未观察到要求核对的导入");
   for (const [kind, actual] of [["types", types], ["symbols", symbols]] as const) {
-    if (!isDeepStrictEqual(bindingBaselineSections(reference[kind]), actual)) throw new Error(`官方 ${kind} 基线的逐文件断言不同`);
+    if (!isDeepStrictEqual(bindingBaselineSections(reference[kind]), actual)) throw new Error(`官方 ${kind} 基线的逐文件断言不同：${JSON.stringify(actual)}`);
   }
   return { types, symbols, resolution: resolved };
 }
