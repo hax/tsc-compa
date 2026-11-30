@@ -105,6 +105,22 @@ test("partial merge preserves every existing snapshot byte-for-byte", () => with
   expect(readFileSync(join(output, retained.snapshot.evidence.file))).toEqual(retained.bytes);
 }));
 
+test("Pages rejects a source runner that contradicts the pinned JS Program origins", () => withRoot((root) => {
+  const data = join(root, "data");
+  const staging = join(data, "official-coverage");
+  mkdirSync(staging, { recursive: true });
+  const version = "5.9.3";
+  const source = { repository: "microsoft/TypeScript", ...pin[version], workflow: "local-js-program-replay",
+    runnerSha256: JS_PROGRAM_CALIBRATION_PINS["6.0.3"].historical.runnerSha256 };
+  const { instances: _instances, ...jsProgramCalibrationEvidence } = JS_PROGRAM_CALIBRATION_PINS[version];
+  writeFileSync(join(staging, "index.json"), JSON.stringify({ schemaVersion: 1, gaps: [], snapshots: [{
+    id: `js-program-calibration-${version}`, kind: "js-program-calibration", version, label: "JS Program",
+    generatedAt: "2026-11-30T00:00:00Z", source, jsProgramCalibrationEvidence, candidate: null,
+    categories: [], counts: {}, referenceChecks: null, selfCalibration: null, evidence: null,
+  }] }));
+  expect(() => stagePublicOfficialCoverage(data, join(root, "site"))).toThrow("pinned historical reference runner");
+}));
+
 test("Pages rejects a two-origin row set whose origin is removed", () => {
   const version = "5.9.3" as const;
   const rows = [

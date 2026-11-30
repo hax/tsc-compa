@@ -287,8 +287,11 @@ function parseSource(value: unknown, version: OfficialCoverageVersion, kind: Off
     fail("local Program replay must use the fixed local source");
   }
   if (kind === "js-projects-calibration" && workflow !== JS_PROJECT_CALIBRATION_SOURCE) fail("ProjectRunner calibration must use the fixed local replay source");
-  if (kind === JS_PROGRAM_CALIBRATION_KIND && (workflow !== JS_PROGRAM_CALIBRATION_SOURCE || runnerSha256 === null)) {
-    fail("JS Program calibration must use the fixed local replay source");
+  if (kind === JS_PROGRAM_CALIBRATION_KIND) {
+    if (workflow !== JS_PROGRAM_CALIBRATION_SOURCE) fail("JS Program calibration must use the fixed local replay source");
+    if (version === "7.1.0-beta" || runnerSha256 !== JS_PROGRAM_CALIBRATION_PINS[version].historical.runnerSha256) {
+      fail("JS Program calibration requires the pinned historical reference runner");
+    }
   }
   return { repository: "microsoft/TypeScript", commit: pin.commit, tag: pin.tag, runnerSha256, workflow };
 }
