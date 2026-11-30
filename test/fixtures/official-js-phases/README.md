@@ -1,0 +1,3 @@
+# Fixed runner configuration parser receipts
+
+The two `pathsValidation1-*.json` files are the `compiler/pathsValidation1.ts#default` rows recaptured from the built official 5.9.3 and 6.0.3 runners (`official-js-program.ts capture … --phases --grep=…`). The original checkout commit, runner digest, parse units, reference diagnostics and Program file tree are retained. The large host mount inventory is omitted (`hostMounts: []`) and full phase observation marked unavailable: this fixture tests the configuration boundary, not whole-program diagnostics. The documented real-checkout replay exercises the complete mounts and both passes.

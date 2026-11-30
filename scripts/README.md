@@ -9,6 +9,7 @@
 - [`reuse-official-ts71-reference.ts`](reuse-official-ts71-reference.ts) 校验并读取固定 TS 7.1 官方参考记录，不编译 Go。
 - [`official-js-program-calibration.ts`](official-js-program-calibration.ts) 只读核对 TS 5.9／6.0 `compiler/conformance` 的历史批次与缺口补测，绑定各自 runner、receipt、capture 与逐案 verdict；不把两段来源合成一次同提交运行。
 - [`official-js-program-calibration-pins.ts`](official-js-program-calibration-pins.ts) 固定两来源的官方分母、来源摘要和逐案投影。
+- [旧版 JS Program 校准](official-js-program-replay.md)捕捉 5.9／6.0 官方诊断阶段，再逐案重放和比较。
 - [`official-ts71-local-program-pins.ts`](official-ts71-local-program-pins.ts) 固定已核验的 TS 7.1 Program 本地诊断自校准证据，单独发布，不替换 CI 快照。
 - [`official-project-suite.ts`](official-project-suite.ts) 按 TS 7.1 官方 Program 清单还原和执行。嵌入配置的用例先核对原始配置、依赖、链接和工作目录；若候选入口无法同时保留配置语法树与官方运行器的进程内条件，保留输入与参考诊断，逐案记「调用未执行」。
 - [`official-ts71-fourslash.ts`](official-ts71-fourslash.ts) 重验已有的 FourSlash 注册、结果及文档诊断请求，保留候选未执行的逐案原因。
