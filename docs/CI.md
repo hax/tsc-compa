@@ -37,6 +37,8 @@ Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-
 
 TS 7.1 Program 的分母只包含官方会执行的配置。新快照的逐案下载中，`runnerExclusion` 记录单列官方排除的源用例或配置及原因；它们不计入测试器未覆盖。旧快照没有逐条排除记录时，页面会注明。
 
+Pages 同时从仓库附上[逐案范围标注](TS71-TYPECHECK-SCOPE.md)的下载，不重跑评测，也不改变任何已发布快照的统计。
+
 ### 在本地暂存 ProjectRunner 诊断自校准
 
 有已核验并固定的两份 ProjectRunner 重放报告时，可在本地生成 Pages 快照和逐案下载，不重新跑检查：
