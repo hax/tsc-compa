@@ -35,6 +35,14 @@ bun scripts/official-ts71-watch-startup.ts /path/to/fixture-libs.json /path/to/p
 
 报告核对退出码、原始终端输出和项目文件。创建配置和拒绝无效参数属于 CLI 启动行为，不等于监听行为；需要模拟事件和逐阶段监听注册的 104 条仍逐案标为未覆盖。
 
+### 核对 TS 7.1 FourSlash 的历史文档诊断记录
+
+```sh
+bun scripts/official-ts71-fourslash.ts .cache/official-ts71-fourslash.json
+```
+
+此命令只读取锁定的官方运行记录，不编译 Go，也不运行候选。报告逐案保留官方注册、执行结果、跳过理由和实际 `textDocument/diagnostic` 请求及响应。官方主动跳过的 413 条单列，不算候选重放缺口。没有观察到该请求的用例不等于不涉及类型检查；候选会话及编辑序列尚未还原，不计为比较。
+
 ### 公开官方覆盖证据
 
 从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program、真实 CLI 和缓存参考校验器。TranspileRunner 子任务只校验 0788bb0 锁定的既有官方记录，不构建 Go；CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
