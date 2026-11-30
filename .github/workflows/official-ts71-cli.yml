@@ -31,7 +31,7 @@ jobs:
       - name: Exercise fixture validation against the actual pinned checkout
         env:
           TSC_PINNED_CORPUS: reference/corpus
-        run: bun test --timeout 20000 test/fixture-lib-candidate.test.ts test/official-cli-fixture-libs.test.ts
+        run: bun test --timeout 20000 test/fixture-lib-candidate.test.ts test/official-cli-fixture-libs.test.ts test/official-cli-link-baselines.test.ts
       - name: Build the fixture default-lib delivery from the pinned corpus
         run: |
           set -euo pipefail

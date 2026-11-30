@@ -33,6 +33,7 @@ import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts
 import type { CaseOutcome, Diagnostic } from "../src/types.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
+import { recoverHistoricalCliLinks } from "./official-cli-link-baselines.ts";
 import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 
 const HELP_OR_NON_CHECK = new Set([
@@ -146,27 +147,17 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
   return { status: "ok" };
 }
 
-// These pinned tsctests constructs require links omitted by the historical VFS
-// inventory (tsc_test.go:1132–1162,3215–3320). An arbitrary symlink entry or a
-// resolution trace is not proof of a complete capture. Keep these exact IDs
-// blocked until separately verified complete link evidence can be delivered.
-const INCOMPLETE_LINK_CAPTURES = new Set([
-  "TestTscExtends/tsc/resolves_the_symlink_path",
-  "TestTscModuleResolution/tsc/pnpm_style_layout",
-]);
-
-function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase):
+function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase, checkout?: string):
   { status: "ok"; input: ProjectInput; root: string } | ReturnType<typeof failure> {
-  if (INCOMPLETE_LINK_CAPTURES.has(record.id)) {
-    return failure("historical capture omits required official symlink inputs; no verified complete link evidence");
-  }
   // The effective cwd comes from the pre-execution capture. An empty inventory
   // cwd means the runner chose a default, not that the captured directory is
   // absent. A non-empty inventory cwd must still match the capture exactly.
   if (record.cwd !== "" && capture.cwd !== record.cwd) {
     return failure(`captured cwd ${capture.cwd} does not match inventory cwd ${record.cwd}`);
   }
-  const files = rebaseCapturedVfs(capture.cwd, capture.files);
+  const tree = recoverHistoricalCliLinks(record, capture, checkout);
+  if (tree.status !== "ok") return tree;
+  const files = rebaseCapturedVfs(capture.cwd, tree.files);
   if (files.status !== "ok") return files;
   // Explicit roots are checked relative to the captured cwd. The rebased tree
   // keeps that cwd and argv unchanged; root paths are only its container.
@@ -378,6 +369,8 @@ export function notComparableEvidence(inventory: CliInventoryEvidence, details: 
 export interface OfficialCliPlanOptions {
   /** Verified synthetic-lib delivery; enables comparison against the pinned runner environment. */
   fixture?: FixtureLibDelivery;
+  /** Pinned corpus with official initial input baselines for omitted symlinks. */
+  checkout?: string;
 }
 
 export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options: OfficialCliPlanOptions = {}): PlannedProjectCase[] {
@@ -390,7 +383,7 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
       const gap = failure(record.reason ?? "官方运行器未记录可核实的调用前文件树和结果");
       return { id: record.id, restore: () => gap, reference: () => gap };
     }
-    const restoration = restoreCapture(record, capture);
+    const restoration = restoreCapture(record, capture, options.checkout);
     if (restoration.status !== "ok") {
       return { id: record.id, restore: () => restoration, reference: () => restoration };
     }
@@ -494,7 +487,7 @@ async function main(args: string[]): Promise<void> {
   const inventory = verifyCliInventory(JSON.parse(raw));
   if (inventory.records.length === 0) throw new Error("官方 CLI 清单为空");
   const fixture = fixturePath === undefined ? undefined : loadFixtureLibDelivery(fixturePath, process.env.TSC_PINNED_CORPUS);
-  const cases = plannedOfficialCliCases(inventory, fixture === undefined ? {} : { fixture });
+  const cases = plannedOfficialCliCases(inventory, { fixture, checkout: process.env.TSC_PINNED_CORPUS });
   const baselineCount = new Set(inventory.records.map((record) => record.baselineId)).size;
   // With a verified delivery, the adapter must execute the delivery's own copy
   // of the pinned npm native binary — not the wrapper path the user typed.
