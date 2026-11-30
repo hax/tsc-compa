@@ -223,11 +223,12 @@ export class TscCliAdapter implements Adapter {
   }
 
   /** Shared project executor path; the legacy per-case check is unchanged. */
-  async checkProject(id: string, input: ProjectInput, evidence?: Partial<Pick<ProjectCliOptions, "prepare" | "verifyCompletion" | "parse">>): Promise<CaseOutcome> {
+  async checkProject(id: string, input: ProjectInput, evidence?: Partial<Pick<ProjectCliOptions, "prepare" | "verifyCompletion" | "parse">> & { env?: NodeJS.ProcessEnv }): Promise<CaseOutcome> {
     return runProjectCli(id, input, {
       ...evidence,
       invocation: (materialized) => ({
         args: [this.bin, ...projectInvocationArgv(materialized)],
+        env: evidence?.env,
         timeoutMs: this.timeoutMs,
         lastNormalExit: 2,
       }),

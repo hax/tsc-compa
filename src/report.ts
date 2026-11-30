@@ -29,7 +29,7 @@ import {
 } from "./comparison.ts";
 import { formatDiagnosticHeader } from "./diagnostic.ts";
 import type { GateReport } from "./gate.ts";
-import type { CompilerOption, Diagnostic, OptionNegotiation, OptionRejection } from "./types.ts";
+import type { CaseAssertions, CompilerOption, Diagnostic, OptionNegotiation, OptionRejection } from "./types.ts";
 import { VERDICT_BASIS_TEXT, type VerdictBasis } from "./verdict.ts";
 
 export const REPORT_MD_FILENAME = "report.md";
@@ -135,12 +135,7 @@ export interface CaseDetail {
     reason?: string;
   };
   /** Diagnostics and additional assertions remain separately observable. */
-  assertions?: {
-    diagnostics: "pass" | "fail" | "unknown" | "not-compared";
-    fileExplanation: "equal" | "different" | "uncovered" | "not-requested";
-    verdict: "pass" | "fail" | "unknown";
-    complete: boolean;
-  };
+  assertions?: CaseAssertions;
   /** Exact child argv, when the execution layer recorded it. */
   preparedInvocation?: { executable: string; args: readonly string[]; cwd: string };
   /** The selected invocation was not present in the prepared argv. */
@@ -570,7 +565,15 @@ function normalizeAssertions(value: unknown): CaseDetail["assertions"] | undefin
   if (fileExplanation !== "equal" && fileExplanation !== "different" && fileExplanation !== "uncovered" && fileExplanation !== "not-requested") return undefined;
   if (verdict !== "pass" && verdict !== "fail" && verdict !== "unknown") return undefined;
   if (typeof value.complete !== "boolean") return undefined;
-  return { diagnostics, fileExplanation, verdict, complete: value.complete };
+  const status = (raw: unknown) => raw === "equal" || raw === "different" || raw === "uncovered" ? raw : undefined;
+  return { diagnostics, fileExplanation, verdict, complete: value.complete,
+    pipeColor: status(value.pipeColor), moduleResolution: status(value.moduleResolution) };
+}
+
+function cliAssertionLabels(assertions: CaseAssertions): string {
+  const label = { equal: "与官方相同", different: "与官方不同", uncovered: "无法核实" };
+  return [assertions.pipeColor === undefined ? "" : `管道颜色 ${label[assertions.pipeColor]}；`,
+    assertions.moduleResolution === undefined ? "" : `模块解析 ${label[assertions.moduleResolution]}；`].join("");
 }
 
 function normalizePreparedInvocation(value: unknown): CaseDetail["preparedInvocation"] | undefined {
@@ -2112,7 +2115,7 @@ function renderComparisonMd(model: ReportModel): string[] {
       const fileExplanation = detail.assertions.fileExplanation === "equal" ? "与官方相同" :
         detail.assertions.fileExplanation === "different" ? "与官方不同" :
         detail.assertions.fileExplanation === "uncovered" ? "无法核实" : "未请求";
-      lines.push(`- 断言：诊断 ${detail.assertions.diagnostics}；文件解释 ${fileExplanation}；` +
+      lines.push(`- 断言：诊断 ${detail.assertions.diagnostics}；文件解释 ${fileExplanation}；${cliAssertionLabels(detail.assertions)}` +
         `整案 ${detail.assertions.complete ? detail.assertions.verdict : detail.assertions.verdict === "fail" ? "已有断言失败，仍有未核实项" : "未完整比较"}`);
     }
     if (detail.fileExplanation !== undefined) {
@@ -2541,7 +2544,7 @@ function renderComparisonHtml(model: ReportModel): string {
       const fileExplanation = detail.assertions.fileExplanation === "equal" ? "与官方相同" :
         detail.assertions.fileExplanation === "different" ? "与官方不同" :
         detail.assertions.fileExplanation === "uncovered" ? "无法核实" : "未请求";
-      body.push(`<p class="note">断言：诊断 ${escapeHtml(detail.assertions.diagnostics)}；文件解释 ${escapeHtml(fileExplanation)}；` +
+      body.push(`<p class="note">断言：诊断 ${escapeHtml(detail.assertions.diagnostics)}；文件解释 ${escapeHtml(fileExplanation)}；${escapeHtml(cliAssertionLabels(detail.assertions))}` +
         `整案 ${detail.assertions.complete ? escapeHtml(detail.assertions.verdict) : detail.assertions.verdict === "fail" ? "已有断言失败，仍有未核实项" : "未完整比较"}</p>`);
     }
     if (detail.fileExplanation !== undefined) {

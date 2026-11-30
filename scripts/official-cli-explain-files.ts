@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import { createHash } from "node:crypto";
+import { separateCliResolutionTrace, type ResolutionTrace } from "./official-cli-resolution-trace.ts";
 const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 interface ExplainFilesOptions {
@@ -12,6 +13,7 @@ interface ExplainFilesOptions {
 
 export interface ExplainFilesEvidence {
   diagnosticText: string;
+  traces: readonly ResolutionTrace[];
   /** Stable file identities, with the actual reason text kept separately. */
   files: readonly { file: string; reasons: readonly string[] }[];
   sha256: string;
@@ -20,6 +22,8 @@ export interface ExplainFilesEvidence {
 // Exact English output families observed in these pinned public CLI cases.
 // Do not classify arbitrary indented prose as explain output.
 const reasons = [
+  /^Library '[^'\r\n]+' specified in compilerOptions$/,
+  /^File redirects to file '[^'\r\n]+'$/,
   /^Default library for target '[^'\r\n]+'$/,
   /^Imported via (?:'[^'\r\n]+'|"[^"\r\n]+") from file '[^'\r\n]+'(?: with packageId '[^'\r\n]+')?$/,
   /^Matched by default include pattern '\*\*\/\*'$/,
@@ -36,7 +40,10 @@ const sgr = /\x1b\[[0-9;]*m/g;
 export function separateExplainFiles(output: string, options: ExplainFilesOptions):
   { status: "ok"; evidence: ExplainFilesEvidence } | { status: "uncovered"; reason: string } {
   const gap = (reason: string) => ({ status: "uncovered" as const, reason: `explainFiles: ${reason}` });
-  const lines = output.split(/\r?\n/);
+  const rawLines = output.split(/\r?\n/);
+  const trace = separateCliResolutionTrace(rawLines, options.root);
+  if (trace.status !== "ok") return trace;
+  const lines = rawLines.slice(trace.next);
   const project = new Set(options.files.map((file) => posix.join(options.root, file)));
   const libraries = new Set(options.libraries.map((file) => posix.join(options.libraryDirectory, file)));
   function classifyPath(raw: string): string | undefined {
@@ -66,7 +73,7 @@ export function separateExplainFiles(output: string, options: ExplainFilesOption
   // Keep the summary intact for the diagnostic parser's independent count check.
   const diagnosticText = [...lines.slice(0, first), ...lines.slice(cursor)].join("\n");
   const canonical = JSON.stringify(files.map(({ file, reasons }) => [file, reasons]));
-  return { status: "ok", evidence: { diagnosticText, files, sha256: sha256(canonical) } };
+  return { status: "ok", evidence: { diagnosticText, files, traces: trace.traces, sha256: sha256(canonical) } };
 }
 
 export { compareFileExplanation as compareExplainFilesEvidence } from "../src/file-explanation.ts";

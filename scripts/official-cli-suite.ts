@@ -27,14 +27,15 @@ import { TscCliAdapter, tscProjectParse } from "../src/adapters/tsc-cli.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_CLI_TS_VERSION } from "../src/official-cli-fixture.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
-import type { ReferenceEvidence } from "../src/project-runner.ts";
+import type { ProjectCaseRecord, ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
-import type { CaseOutcome, Diagnostic, FileExplanationEvidence } from "../src/types.ts";
+import type { CaseOutcome, Diagnostic, FileExplanationEvidence, FileExplanationStatus } from "../src/types.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 import { recoverHistoricalCliLinks } from "./official-cli-link-baselines.ts";
 import { separateExplainFiles, type ExplainFilesEvidence } from "./official-cli-explain-files.ts";
+import { recoverPipedColorCase, type CliColorEvidence } from "./official-cli-color.ts";
 import { coldIncrementalBuildInfo, verifyColdIncrementalInitiallyAbsent, verifyColdIncrementalReceipt } from "./official-cli-cold-incremental.ts";
 import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 
@@ -42,6 +43,7 @@ const HELP_OR_NON_CHECK = new Set([
   "--help", "-h", "--all", "--version", "-v", "--init", "--showconfig",
   "--build", "-b", "--watch", "-w",
 ]);
+const FILE_LIST_ONLY = "--listfilesonly";
 const CONTENT_MAPPER = new Set(["--runexternalcode"]);
 const BOOLEAN_VALUES = new Set(["true", "false", "null"]);
 const VALUE_OPTIONS = new Set([
@@ -377,6 +379,7 @@ export interface OfficialCliPlanOptions {
   /** Only a runner that verifies a newly written build-info file may enable this. */
   coldIncremental?: Map<string, string>;
   explainFiles?: Map<string, ExplainFilesEvidence>;
+  colorCases?: Map<string, CliColorEvidence>;
 }
 
 export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options: OfficialCliPlanOptions = {}): PlannedProjectCase[] {
@@ -384,21 +387,40 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
   const programs = new Map<string, CliProgramReceipt[]>();
   for (const receipt of inventory.programs ?? []) programs.set(receipt.id, [...(programs.get(receipt.id) ?? []), receipt]);
   return inventory.records.map((record) => {
-    const capture = captures.get(record.id);
+    const recorded = captures.get(record.id);
+    const recovered = recorded === undefined && options.fixture && options.checkout && options.colorCases
+      ? recoverPipedColorCase(record, options.checkout) : undefined;
+    if (recovered?.status === "uncovered") return { id: record.id, restore: () => recovered, reference: () => recovered };
+    const color = recovered?.evidence;
+    const capture = recorded ?? color?.capture;
     if (capture === undefined) {
       const gap = failure(record.reason ?? "官方运行器未记录可核实的调用前文件树和结果");
       return { id: record.id, restore: () => gap, reference: () => gap };
     }
-    const restoration = restoreCapture(record, capture, options.checkout);
+    const restoration = restoreCapture(color === undefined ? record : { ...record, restoration: "one-shot-check-candidate" }, capture, options.checkout);
     if (restoration.status !== "ok") {
       return { id: record.id, restore: () => restoration, reference: () => restoration };
     }
     const { input, root } = restoration;
     const receipts = programs.get(record.id) ?? [];
+    if (color !== undefined) {
+      const [receipt] = receipts;
+      const [library] = receipt?.defaultLibs ?? [];
+      if (receipts.length !== 1 || receipt?.pass !== "non-incremental" || receipt.sourceFileCount !== 2 || receipt.testLibs.length !== 0 ||
+          receipt.defaultLibs.length !== 1 || !library || library.path !== color.library.path || library.sha256 !== color.library.sha256 ||
+          library.bytes !== color.library.bytes || comparabilityGap(receipts, options.fixture) !== undefined) {
+        const gap = failure("official CLI pipe/color: Program receipt does not match the fixed library bytes");
+        return { id: record.id, restore: () => gap, reference: () => gap };
+      }
+      options.colorCases!.set(record.id, color);
+    }
     const incremental = receipts.length === 1 && receipts[0]?.pass === "incremental";
     const cold = incremental && options.coldIncremental !== undefined
       ? coldIncrementalBuildInfo(record, capture, restoration.files, root, options.checkout) : undefined;
-    const gap = cold && "reason" in cold ? cold.reason : comparabilityGap(receipts, options.fixture, cold !== undefined);
+    const fileListOnly = capture.args?.some((arg, index, args) => arg.toLowerCase() === `${FILE_LIST_ONLY}=true` ||
+      (arg.toLowerCase() === FILE_LIST_ONLY && !["false", "null"].includes(args[index + 1]?.toLowerCase() ?? ""))) === true;
+    const gap = fileListOnly ? "--listFilesOnly emits a file list; the harness cannot yet independently verify that list and the diagnostics"
+      : cold && "reason" in cold ? cold.reason : comparabilityGap(receipts, options.fixture, cold !== undefined);
     if (gap === undefined && cold && "path" in cold) options.coldIncremental!.set(record.id, cold.path);
     const explains = options.explainFiles !== undefined && capture.args?.some((arg) => arg.toLowerCase() === "--explainfiles") === true;
     const official = gap === undefined && explains ? separateExplainFiles(capture.output, {
@@ -530,6 +552,41 @@ export function explainFilesReport(details: readonly Record<string, unknown>[]) 
   };
 }
 
+const traceIdentity = (entries: ExplainFilesEvidence["traces"]) => entries.map(({ lines: _lines, ...entry }) => entry);
+
+export function resolutionVerdict(official: ExplainFilesEvidence["traces"], candidate?: ExplainFilesEvidence["traces"]): FileExplanationStatus {
+  if (!candidate?.length) return "uncovered";
+  return JSON.stringify(traceIdentity(official)) === JSON.stringify(traceIdentity(candidate)) ? "equal" : "different";
+}
+
+export function pipeColorVerdict(record: Pick<ProjectCaseRecord, "actualRawOutput" | "coverage" | "actualExitCode">,
+  color: Pick<CliColorEvidence, "capture">): FileExplanationStatus {
+  const raw = record.actualRawOutput;
+  if (!record.coverage.executed || !raw || record.actualExitCode == null) return "uncovered";
+  return raw.stdout === color.capture.output && raw.stderr === "" && record.actualExitCode === color.capture.status ? "equal" : "different";
+}
+
+export function assessCliAssertions(record: ProjectCaseRecord, extra: { pipeColor?: FileExplanationStatus; moduleResolution?: FileExplanationStatus }): ProjectCaseRecord {
+  if (record.coverage.result !== "compared" && record.coverage.result !== "uncovered") return record;
+  const selected = Object.entries(extra).filter(([, status]) => status !== undefined);
+  if (!selected.length) return record;
+  const diagnostics = record.assertions?.diagnostics ?? record.comparison?.compatibility ?? "not-compared";
+  const missing = selected.some(([, status]) => status === "uncovered");
+  const different = selected.some(([, status]) => status === "different");
+  const complete = record.coverage.result === "compared" && !missing;
+  const verdict = different || record.assertions?.verdict === "fail" || diagnostics === "fail" ? "fail" : complete ? "pass" : "unknown";
+  const assertions = { diagnostics, fileExplanation: record.assertions?.fileExplanation ?? "not-requested" as const, verdict, complete, ...extra } as const;
+  if (record.coverage.result === "uncovered") return { ...record, assertions };
+  if (missing) {
+    const labels = selected.filter(([, status]) => status === "uncovered").map(([name]) => name === "pipeColor" ? "管道颜色" : "模块解析");
+    const reason = `无法核实官方断言：${labels.join("、")}`;
+    return { ...record, assertions, status: "skip", skipReason: reason,
+      coverage: { result: "uncovered", stage: "diagnostics", reason, restored: true, executed: true } };
+  }
+  return { ...record, assertions, ...(different && record.comparison !== null ?
+    { comparison: { ...record.comparison, compatibility: "fail", strict: "fail" } } : {}) };
+}
+
 async function main(args: string[]): Promise<void> {
   if (args.length !== 3 && args.length !== 5) {
     throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out> [--fixture-libs <manifest.json>]");
@@ -555,9 +612,10 @@ async function main(args: string[]): Promise<void> {
   });
   const coldIncremental = fixture !== undefined && adapter instanceof TscCliAdapter ? new Map<string, string>() : undefined;
   const explainFiles = coldIncremental === undefined ? undefined : new Map<string, ExplainFilesEvidence>();
+  const colorCases = coldIncremental === undefined ? undefined : new Map<string, CliColorEvidence>();
   const reference = { path: `official-tsctests:${inventory.runnerCommit}`, version: OFFICIAL_CLI_TS_VERSION, sha256: sha256(raw) };
   try {
-    const cases = plannedOfficialCliCases(inventory, { fixture, checkout: process.env.TSC_PINNED_CORPUS, coldIncremental, explainFiles });
+    const cases = plannedOfficialCliCases(inventory, { fixture, checkout: process.env.TSC_PINNED_CORPUS, coldIncremental, explainFiles, colorCases });
     const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
     if (fixture !== undefined) {
       // The provenance must describe what actually ran, not what was requested.
@@ -582,12 +640,15 @@ async function main(args: string[]): Promise<void> {
     const categories = (["check", "build", "watch"] as const).map((kind) => ({ name: `tsctests/${kind}`,
       instances: inventory.records.filter((record) => record.kind === kind).length }));
     const check = adapter.checkProject?.bind(adapter);
+    const candidateExplain = new Map<string, ExplainFilesEvidence>();
     const observedBuildInfo = new Map<string, { path: string; sha256: string; version: string }>();
     async function checkCase(id: string, input: ProjectInput) {
       const path = coldIncremental?.get(id);
       const explain = explainFiles?.get(id);
-      if (!(adapter instanceof TscCliAdapter) || (!path && !explain)) return check!(id, input);
+      const color = colorCases?.get(id);
+      if (!(adapter instanceof TscCliAdapter) || (!path && !explain && !color)) return check!(id, input);
       return adapter.checkProject(id, input, {
+        env: color?.env,
         prepare: path === undefined ? undefined : ({ root }) => {
           // Enforce the expected initially-absent path through the same
           // resolved path rules used after execution (no symlink parents).
@@ -615,6 +676,7 @@ async function main(args: string[]): Promise<void> {
             libraryDirectory: dirname(fixture!.bin), libraries: [...fixture!.libHashes.keys()],
           });
           if (observed.status !== "ok") return gap(observed.reason);
+          candidateExplain.set(id, observed.evidence);
           return { ...tscProjectParse(root, cwd, observed.evidence.diagnosticText, stderr, exitCode),
             fileExplanation: { files: observed.evidence.files } };
         },
@@ -622,14 +684,19 @@ async function main(args: string[]): Promise<void> {
     }
     const result = await runProjectSuite({ cases, enumeratedCategories: categories },
       check === undefined ? undefined : async (id, input) => normalizeCandidateOutcome(await checkCase(id, input), input, adapter instanceof TscCliAdapter),
-      meta, { dir: out, report: true });
+      meta, { dir: out, report: true }, undefined, { assess: (record) => {
+        const color = colorCases?.get(record.id);
+        const traces = explainFiles?.get(record.id)?.traces;
+        return assessCliAssertions(record, { pipeColor: color ? pipeColorVerdict(record, color) : undefined,
+          moduleResolution: traces?.length ? resolutionVerdict(traces, candidateExplain.get(record.id)?.traces) : undefined });
+      } });
     // Record only what the two runs actually emitted. ANSI presence is a byte
     // observation, not proof that either side had a TTY; no TTY is claimed here
     // and the captured `outputIsTTY` metadata is not consulted.
     const capturesById = new Map(inventory.captured.map((entry) => [entry.id, entry]));
     const environment = result.details.flatMap((detail) => {
       if (detail.coverage?.result !== "compared") return [];
-      const capture = capturesById.get(detail.id);
+      const capture = capturesById.get(detail.id) ?? colorCases?.get(detail.id)?.capture;
       if (capture === undefined) return [];
       const officialAnsi = capture.output.includes("\x1b[");
       const candidateStdout = detail.actualRawOutput?.stdout ?? "";
@@ -643,10 +710,32 @@ async function main(args: string[]): Promise<void> {
         detail: "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
         compatibility: detail.comparison?.compatibility ?? null, strict: detail.comparison?.strict ?? null }];
     });
+    const colors = result.details.flatMap((detail) => {
+      const color = colorCases?.get(detail.id);
+      if (!color) return [];
+      const raw = detail.actualRawOutput;
+      const status = pipeColorVerdict(detail, color);
+      const received = status !== "uncovered";
+      return [{ id: detail.id, env: color.env, outputIsTTY: false, baselineSha256: color.baselineSha256, sourceSha256: color.sourceSha256,
+        official: { stdout: color.capture.output, stderr: "", exitCode: color.capture.status },
+        candidate: received ? { ...raw, exitCode: detail.actualExitCode } : null,
+        // Pipe/color output is a separate official assertion: a mismatch must
+        // remain visible even when the type diagnostic compares successfully.
+        outputMatches: received ? status === "equal" : null }];
+    });
+    writeFileSync(resolve(out, "pipe-color.json"), `${JSON.stringify(colors, null, 2)}\n`);
     writeFileSync(resolve(out, "observed-output.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-observed-output",
       version: 1, runnerCommit: inventory.runnerCommit, count: environment.length, cases: environment }, null, 2)}\n`);
     writeFileSync(resolve(out, "cold-incremental.json"), `${JSON.stringify([...observedBuildInfo].map(([id, receipt]) => ({ id, ...receipt })), null, 2)}\n`);
     writeFileSync(resolve(out, "explain-files.json"), `${JSON.stringify(explainFilesReport(result.details as readonly Record<string, unknown>[]), null, 2)}\n`);
+    const traces = [...(explainFiles ?? [])].flatMap(([id, official]) => {
+      const actual = candidateExplain.get(id);
+      if (!official.traces.length && !actual?.traces.length) return [];
+      const status = resolutionVerdict(official.traces, actual?.traces);
+      return [{ id, official: official.traces, candidate: actual?.traces ?? null,
+        sameResolutions: status === "uncovered" ? null : status === "equal" }];
+    });
+    writeFileSync(resolve(out, "resolution-trace.json"), `${JSON.stringify(traces, null, 2)}\n`);
     const notComparable = notComparableEvidence(inventory, result.details as readonly Record<string, unknown>[], inventory.programs ?? []);
     writeFileSync(resolve(out, "not-comparable.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-not-comparable", version: 1,
       runnerCommit: inventory.runnerCommit, count: notComparable.length, cases: notComparable }, null, 2)}\n`);

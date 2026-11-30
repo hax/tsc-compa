@@ -31,7 +31,7 @@ jobs:
       - name: Exercise fixture validation against the actual pinned checkout
         env:
           TSC_PINNED_CORPUS: reference/corpus
-        run: bun test --timeout 20000 test/fixture-lib-candidate.test.ts test/official-cli-fixture-libs.test.ts test/official-cli-link-baselines.test.ts
+        run: bun test --timeout 20000 test/fixture-lib-candidate.test.ts test/official-cli-fixture-libs.test.ts test/official-cli-link-baselines.test.ts test/official-cli-color.test.ts
       - name: Build the fixture default-lib delivery from the pinned corpus
         run: |
           set -euo pipefail
@@ -79,11 +79,17 @@ jobs:
             else
               echo 'No execution report was produced. This run has no verified comparison results.'
             fi
+            if [[ -s official-cli/report/pipe-color.json ]]; then
+              jq -r '"Explicit pipe/color assertions: \([.[] | select(.outputMatches == true)] | length) match, \([.[] | select(.outputMatches == false)] | length) differ, \([.[] | select(.outputMatches == null)] | length) unverified."' official-cli/report/pipe-color.json
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Require matching CLI diagnostics in the comparable calibration subset
+      - name: Require matching CLI assertions in the comparable calibration subset
         run: |
+          set -euo pipefail
           jq -e '.meta.coverage.compared > 0 and .meta.coverage.compared == .comparison.compatibility.pass' \
             official-cli/report/metrics.json
+          jq -e 'length == 7 and all(.[]; .outputMatches == true)' official-cli/report/pipe-color.json
+          jq -e 'length >= 4 and all(.[]; .sameResolutions == true)' official-cli/report/resolution-trace.json
       - name: Upload real CLI inventory and per-case report
         if: always()
         uses: actions/upload-artifact@v4
