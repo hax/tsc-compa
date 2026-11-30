@@ -214,7 +214,13 @@ function main() {
   if (!versionArg || !Object.hasOwn(candidates, versionArg) || !checkout || !capture || !output) throw new Error("Usage: official-js-project-replay.ts <version> <checkout> <verified capture.json> <out.json> [ID-regex]");
   const version = versionArg as Version;
   const root = realpathSync(checkout);
-  if (resolve(output).startsWith(`${root}${sep}`)) throw new Error("Write evidence outside the pinned checkout");
+  const out = resolve(output);
+  // Check the nearest existing ancestor before mkdir; a symlink alias of the
+  // checkout must not let report generation write into the reference tree.
+  let parent = dirname(out);
+  while (!lstatSync(parent, { throwIfNoEntry: false })) parent = dirname(parent);
+  const target = join(realpathSync(parent), posix.relative(parent, out));
+  if (target === root || target.startsWith(`${root}${sep}`)) throw new Error("Write evidence outside the pinned checkout");
   const captureBytes = readFileSync(capture);
   const data = verifyCapture(JSON.parse(captureBytes.toString("utf8")), { authority: authorityOf(root, version), ids: expectedIds(root, pins[version][2]) });
   if (data.version !== 2) throw new Error("Candidate comparison requires ProjectRunner source and diagnostic observations (capture v2)");
@@ -256,10 +262,10 @@ function main() {
     return { id, coverage: { result: "compared", restored: true, executed: true } as const, equal, expected, actual: observed.items };
   });
   const coverage = countCoverage(rows.map(({ coverage }) => coverage), rows.length);
-  const report = { version, candidate, authority: data.authority, captureSha256: sha256(captureBytes), coverage, matched, different,
-    headline: coverageHeadline(coverage), rows };
-  mkdirSync(dirname(resolve(output)), { recursive: true });
-  writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
+  const report = { version, scope: "official-js-project-runner-diagnostics", candidate, authority: data.authority, captureSha256: sha256(captureBytes), coverage, matched, different,
+    headline: `ProjectRunner 诊断｜${coverageHeadline(coverage)}`, rows };
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
   console.log(report.headline);
   console.log(JSON.stringify({ compared: coverage.compared, matched, different }));
 }
