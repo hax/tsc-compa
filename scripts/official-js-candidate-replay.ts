@@ -221,6 +221,8 @@ function main() {
       coverage: row.inputCapture === "uncovered" ? uncovered("input", reason) : uncovered("invocation", reason) };
   });
   const coverage = countCoverage(details.map((row) => row.coverage), values.shard === undefined ? reconciliation.officialInstances : null);
+  if (values.shard !== undefined) coverage.officialShard = { id: values.shard, totalInstances: reconciliation.officialInstances };
+  coverage.enumeratedCategories = inventory.authority.suites.map((name) => ({ name, instances: inventory.categories[name].instances }));
   const executionFailures = evidence.flatMap(({ id, failure }) => {
     const outcome = cases.get(id)?.coverage;
     if (outcome?.result !== "crash" && outcome?.result !== "timeout") return [];

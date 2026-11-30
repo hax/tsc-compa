@@ -52,7 +52,7 @@ bun scripts/official-js-candidate-replay.ts --checkout "$ROOT" --inventory "$INV
 bun scripts/aggregate-official-js-program.ts "$INVENTORY" "$SHARDS" out/coverage.json out/shard-1/scope.json
 ```
 
-单片 `scope.json` 只记录它负责的 ID，明示完整官方清单大小。汇总核对清单、官方运行器与候选摘要、每片的精确 ID 和顺序；整片没跑时，为片内每个 ID 记一条缺口，不缩小分母。本地汇总只核对各分片的结果记录；诊断原文及阶段仍在各片的 `phases.json`，该命令不发布公开报告。
+单片 `scope.json` 只记录它负责的 ID。报告首屏列出官方清单大小、本片覆盖和其他分片在本报告之外的实例数。汇总核对清单、官方运行器与候选摘要、每片的精确 ID 和顺序；整片没跑时，为片内每个 ID 记一条缺口，不缩小分母。本地汇总只核对各分片的结果记录；诊断原文及阶段仍在各片的 `phases.json`，该命令不发布公开报告。
 
 
 同一分片只遍历并核对共享官方库目录一次；单案进程只读取自己实际用到的文件，每次首次读取仍核对字节摘要。所有源码、链接、编译器实例和输出仍逐案隔离，不共享写入状态。
