@@ -18,22 +18,56 @@ export type JsCompiler = typeof ts & {
     includes: readonly string[] | undefined, caseSensitive: boolean, cwd: string, depth: number | undefined,
     entries: (path: string) => { files: readonly string[]; directories: readonly string[] }, realpath: (path: string) => string): string[];
   convertToOptionsWithAbsolutePaths(options: ts.CompilerOptions, normalize: (path: string) => string): ts.CompilerOptions;
+  optionDeclarations: readonly JsHarnessOption[];
+  parseListTypeOption(option: JsHarnessOption, value: string, errors: ts.Diagnostic[]): ts.CompilerOptionsValue;
+  parseCustomTypeOption(option: JsHarnessOption, value: string, errors: ts.Diagnostic[]): ts.CompilerOptionsValue;
 };
+
+type JsHarnessOption = { name: string; type: string | ReadonlyMap<string, number | string> };
 
 export const jsCandidates = { "5.9.3": "typescript-5-9", "6.0.3": "typescript-6-0" } as const;
 
-// These settings are either already represented in the captured input or do
-// not affect this diagnostic operation. Unrecognized settings go to the
-// candidate parser, never to a permissive conversion/ignore list.
+// These harness settings control the captured file tree, diagnostic phases,
+// or presentation rather than the candidate compiler's option object.
 const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferences", "notypesandsymbols", "fullemitpaths", "reportdiagnostics", "capturesuggestions", "currentdirectory", "usecasesensitivefilenames", "link", "symlink"]);
 const portableVirtualPath = (path: string) => !path.includes("\0") && !/^[\\/]{2}|^[A-Za-z]:(?![\\/])/.test(path);
 const isCanonicalVirtualPath = (path: string) => /^(?:[A-Za-z]:)?\/(?!\/)/.test(path) && !path.includes("\\") && !path.includes("\0") &&
   normalizedAbsolutePath(path, undefined) === path;
 const specialSettings = new Set(["libfiles", "includebuiltfile", "typescriptversion", "project"]);
 
-export function jsCandidateArgv(input: OfficialJsProgramInput) {
-  return [...(input.options.configFile === null ? ["--noResolve", "false"] : []),
-    ...Object.entries(input.options.harness).flatMap(([name, value]) => harnessMetadata.has(name.toLowerCase()) ? [] : [`--${name}`, value])];
+// harnessIO.ts sets in-process options from @ directives. This is not the
+// command-line parser: for example `composite: true` is valid here, and the
+// runner interprets a boolean directive as true only for the string "true".
+// Enum/list conversion still uses the release compiler's own declarations
+// and functions; we do not copy resolved numeric values from the capture.
+function parseHarnessSettings(ts: JsCompiler, input: OfficialJsProgramInput) {
+  const harnessOptions: JsHarnessOption[] = ["allowNonTsExtensions", "suppressOutputPathCheck", "noErrorTruncation"]
+    .map((name) => ({ name, type: "boolean" }));
+  const declarations = new Map([...harnessOptions, ...ts.optionDeclarations].map((option) => [option.name.toLowerCase(), option]));
+  const settings = Object.entries(input.options.harness).filter(([key]) => !harnessMetadata.has(key.toLowerCase()));
+  const options: ts.CompilerOptions = input.options.configFile === null ? { noResolve: false } : {};
+  const errors: ts.Diagnostic[] = [];
+  for (const [key, raw] of settings) {
+    const option = declarations.get(key.toLowerCase());
+    if (option === undefined) return { problem: `the release compiler has no option declaration for ${key}`, errors } as const;
+    const { type } = option;
+    let value: ts.CompilerOptionsValue;
+    switch (type) {
+      case "boolean": value = raw.toLowerCase() === "true"; break;
+      case "string": value = raw; break;
+      case "number":
+        value = Number.parseInt(raw, 10);
+        if (Number.isNaN(value)) return { problem: `expected a number for ${key}`, errors } as const;
+        break;
+      case "list": case "listOrElement": value = ts.parseListTypeOption(option, raw, errors); break;
+      default:
+        if (typeof type === "string") return { problem: `unverified option type ${type} for ${key}`, errors } as const;
+        value = ts.parseCustomTypeOption(option, raw, errors);
+    }
+    if (errors.length !== 0) return { problem: `the release compiler rejected ${key}`, errors } as const;
+    options[option.name] = value;
+  }
+  return { options, settings } as const;
 }
 
 export function jsCandidateInputGap(input: OfficialJsProgramInput): string | undefined {
@@ -163,7 +197,7 @@ export function lazyJsMounts(files: readonly JsMountFile[]): JsVirtualMountFiles
 export type JsCandidateRun =
   | { status: "uncovered"; stage: "input" | "invocation"; reason: string; parseErrors?: JsPhaseDiagnostic[] }
   | { status: "executed"; reason: string }
-  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; argv: string[]; config?: ConfigEvidence };
+  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; settings: readonly (readonly [string, string])[]; config?: ConfigEvidence };
 
 function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: string) => string | undefined) {
   const path = d.file === null ? null : normalizedAbsolutePath(d.file, cwd);
@@ -204,10 +238,9 @@ type ConfigEvidence = { path: string; sha256: string; fileNames: string[]; parse
 /** Replay the two input stages of the pinned JS test runner. Only the
  * candidate compiler interprets the JSON and computes the files it includes. */
 function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: ReadonlyMap<string, string>):
-  { parseErrors: JsPhaseDiagnostic[] } | { argv: string[]; roots: readonly string[]; options: ConfigOptions; config?: ConfigEvidence } {
-  const argv = jsCandidateArgv(input);
-  const parsed = ts.parseCommandLine(argv, () => undefined);
-  if (parsed.errors.length || parsed.fileNames.length) return { parseErrors: parsed.errors.map((d) => diagnosticOf(ts, d)) };
+  { parseProblem: string; parseErrors: JsPhaseDiagnostic[] } | { settings: readonly (readonly [string, string])[]; roots: readonly string[]; options: ConfigOptions; config?: ConfigEvidence } {
+  const parsed = parseHarnessSettings(ts, input);
+  if (parsed.problem !== undefined) return { parseProblem: parsed.problem, parseErrors: parsed.errors.map((d) => diagnosticOf(ts, d)) };
   const cwd = input.vfsCwd;
   const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
   let options: ConfigOptions = { newLine: ts.NewLineKind.CarriageReturnLineFeed, skipDefaultLibCheck: true, noErrorTruncation: true };
@@ -262,7 +295,7 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
     Object.defineProperty(options, "configFile", { value: attached, enumerable: false });
   }
   Object.assign(options, ts.convertToOptionsWithAbsolutePaths({ ...options, ...parsed.options }, absolute));
-  return { argv, roots, options, config };
+  return { settings: parsed.settings, roots, options, config };
 }
 
 /** Validate the input projection against the reference runner, never using its
@@ -270,7 +303,7 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
 export function jsReferenceProjectionGap(ts: JsCompiler, input: OfficialJsProgramInput): string | undefined {
   try {
     const prepared = candidateProgram(ts, input, jsInputFiles(input, new Map()));
-    if (!("options" in prepared)) return "reference settings have no faithful parser projection";
+    if (!("options" in prepared)) return `reference settings have no faithful parser projection: ${prepared.parseProblem}`;
     const { options, roots, config } = prepared;
     const seen = Object.fromEntries(Object.entries(input.options.effective).filter(([key]) => !harnessMetadata.has(key.toLowerCase())));
     if (!isDeepStrictEqual(seen, options)) return "parser projection changed the reference runner's in-process options";
@@ -295,10 +328,10 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   try { prepared = candidateProgram(ts, input, files); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   if (!("options" in prepared)) {
-    return { status: "uncovered", stage: "invocation", reason: "candidate parser rejected the in-process settings projection; no Program created",
+    return { status: "uncovered", stage: "invocation", reason: `${prepared.parseProblem}; no Program created`,
       parseErrors: prepared.parseErrors };
   }
-  const { argv, roots, options, config } = prepared;
+  const { settings, roots, options, config } = prepared;
   if (roots.length === 0 || options.project !== undefined || options.build !== undefined) {
     return { status: "uncovered", stage: "invocation", reason: "candidate parser selected an empty-root or different invocation" };
   }
@@ -388,7 +421,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles,
       config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined,
       officialJsVfs(input, originalFiles, mounts).read),
-      options, argv, ...(config === undefined ? {} : { config }) };
+      options, settings, ...(config === undefined ? {} : { config }) };
   } catch (error) { return { status: "executed", reason: `candidate diagnostic evidence incomplete: ${String(error)}` }; }
 }
 

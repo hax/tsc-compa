@@ -69,6 +69,16 @@ test("invalid parser input stops before Program; config captures never use parse
     .toContain("changed");
 });
 
+test("JS harness settings preserve config-only options and the runner's boolean conversion without CLI argv", () => {
+  const { input, files } = fixture({ composite: "true", strict: "esnext", useDefineForClassFields: "TRUE" },
+    { composite: true, strict: false, useDefineForClassFields: true });
+  expect(jsReferenceProjectionGap(compiler, input)).toBeUndefined();
+  const result = executeJsCandidate(compiler, input, files);
+  expect(result).toMatchObject({ status: "executed", options: { composite: true, strict: false, useDefineForClassFields: true },
+    settings: expect.arrayContaining([["composite", "true"], ["strict", "esnext"]]) });
+  expect(result).not.toHaveProperty("argv");
+});
+
 test("the published JS checker parses the original config and its dependencies, and chooses the roots", () => {
   const config = { unitName: "/tsconfig.json", text: `{
     "extends": "./base.json",
