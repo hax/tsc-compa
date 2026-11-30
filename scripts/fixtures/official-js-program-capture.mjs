@@ -206,14 +206,6 @@ function documentSymlinksOf(inputFiles, otherFiles, cwd) {
   return links;
 }
 
-/** Use the runner's own virtual listing, not just the @link declarations. */
-function observedLinksOf(vfs) {
-  return vfs.getFileListing().split("\n").flatMap((line) => {
-    const match = /^[ *]((?:[A-Za-z]:)?\/[^\r\n]*?) -> ((?:[A-Za-z]:)?\/[^\r\n]*)$/.exec(line);
-    return match === null ? [] : [{ path: match[1], target: match[2] }];
-  });
-}
-
 /** Host-backed mounts the harness adds; they are not part of the case tree. */
 const HOST_MOUNTS = [["/.ts", "built/local"], ["/.lib", "tests/lib"], ["/.projects", "tests/projects"]];
 let hostMountEvidence = null;
@@ -273,7 +265,7 @@ const baselineResults = new Map();
 if (loadError === null) {
   const originalCompile = Harness.Compiler.compileFiles;
   Harness.Compiler.compileFiles = function (inputFiles, otherFiles, harnessSettings, compilerOptions, currentDirectory, symlinks) {
-    if (currentCase !== null) phaseRunner?.begin();
+    if (currentCase !== null) phaseRunner?.begin([...inputFiles, ...otherFiles]);
     const result = originalCompile.apply(this, arguments);
     const phases = currentCase === null ? undefined : phaseRunner?.take();
     if (currentCase !== null) {
@@ -281,6 +273,7 @@ if (loadError === null) {
       const key = suiteTitle;
       const vfs = result.host.vfs;
       const program = result.program;
+      const preEmitVfs = phaseRunner?.inputObservation();
       const prior = compileCalls.get(key);
       if (prior !== undefined) throw new Error(`suite ${suiteTitle} compiled more than once`);
       compileCalls.set(key, {
@@ -312,8 +305,9 @@ if (loadError === null) {
           ? Object.entries(symlinks).map(([path, value]) => ({ path, target: String(value?.symlink ?? value) }))
           : [],
         documents: documentsOf(inputFiles, otherFiles),
-        observedTree: observedTreeOf(inputFiles, otherFiles, vfs, vfs.cwd()),
-        ...(phaseRunner === undefined ? {} : { observedLinks: observedLinksOf(vfs) }),
+        observedTree: phaseRunner === undefined ? observedTreeOf(inputFiles, otherFiles, vfs, vfs.cwd()) : preEmitVfs?.tree,
+        ...(phaseRunner === undefined ? {} : { observedLinks: preEmitVfs?.links, inputObservationGap: preEmitVfs?.error ??
+          (preEmitVfs === undefined ? "missing pre-emit VFS observation" : undefined) }),
         documentSymlinks: documentSymlinksOf(inputFiles, otherFiles, vfs.cwd()),
         hostMounts: hostMountsOf(runnerRoot),
         effectiveOptions: plainOptions(result.options),

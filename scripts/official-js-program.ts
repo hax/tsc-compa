@@ -51,6 +51,7 @@ export interface ProgramCompileCall {
   documentSymlinks: { path: string; target: string }[];
   documents: { unitName: string; content: string; fileOptions?: Record<string, string> }[];
   observedTree?: { path: string; sha256: string }[];
+  inputObservationGap?: string;
   observedLinks?: { path: string; target: string }[];
   rawConfigFile?: { fileName: string; sha256: string; length: number } | null;
   effectiveConfigFile?: { fileName: string; sha256: string; length: number } | null;
@@ -171,6 +172,7 @@ export function recordToInput(record: ProgramCompileCall, runnerRoot: string, re
       throw new Error(`${record.fullTitle} document ${document.unitName} hash differs from the compileFiles unit`);
     }
   }
+  if (record.inputObservationGap !== undefined) throw new Error(`${record.fullTitle}: ${record.inputObservationGap}`);
   if (record.observedTree === undefined || record.observedTree.length === 0) {
     throw new Error(`${record.fullTitle} has no observed final VFS tree`);
   }
