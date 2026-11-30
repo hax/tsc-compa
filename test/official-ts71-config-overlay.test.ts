@@ -42,7 +42,7 @@ test("release API explicitly opens each config; overlay changes options without 
 });
 
 const pinnedCheckout = process.env.TSC_TS71_OVERLAY_CHECKOUT;
-test.skipIf(!pinnedCheckout)("checks all eight fixed cases, including nonzero diagnostics and package resolution", async () => {
+test.skipIf(!pinnedCheckout)("checks all nine fixed cases, including diagnostics, package resolution, types and symbols", async () => {
   const { execFileSync } = await import("node:child_process");
   const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -52,8 +52,14 @@ test.skipIf(!pinnedCheckout)("checks all eight fixed cases, including nonzero di
   try {
     execFileSync(process.execPath, ["scripts/official-ts71-config-overlay.ts", pinnedCheckout!, output]);
     const report = JSON.parse(readFileSync(output, "utf8"));
-    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 8, selected: 8 });
+    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 9, selected: 9 });
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
+    expect(byId.get("compiler/tsconfigSimpleTest.ts#default")).toMatchObject({
+      status: "verified-with-overlay", roots: ["/.src/foo.ts"], diagnostics: 1,
+      checks: { assertion: "types-symbols-js-exact", diagnostics: [{ code: 2322, file: "/.src/foo.ts", pos: 17, end: 18 }],
+        types: [">x : string", ">undefined : undefined"], symbols: [">x : Symbol(x, Decl(foo.ts, 1, 5))", ">undefined : Symbol(undefined)"],
+        emit: { path: "/.src/foo.js" } },
+    });
     expect(byId.get("compiler/tsconfigExtendsPackageJsonExportsWildcard.ts#default")).toMatchObject({
       status: "verified-with-overlay", roots: ["/index.ts"], diagnostics: 1,
       checks: { diagnostics: [{ code: 2454, file: "/index.ts", pos: 15, end: 16 }] },
