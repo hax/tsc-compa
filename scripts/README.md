@@ -7,6 +7,7 @@
 - [`curate-compatibility.ts`](curate-compatibility.ts) 从固定 Actions 产物生成[差异样本草案](../config/curated-difference-v1/README.md)，不派发评测。
 - [`curated-comparison.ts`](curated-comparison.ts) 将已审阅的 v1 证据生成[只读比较产物](../docs/CI.md#精选差异样本-v1单候选重跑与六方对照)，不改公开报告索引。
 - [`reuse-official-ts71-reference.ts`](reuse-official-ts71-reference.ts) 校验并读取固定 TS 7.1 官方参考记录，不编译 Go。
+- [`official-ts71-local-program-pins.ts`](official-ts71-local-program-pins.ts) 固定已核验的 TS 7.1 Program 本地诊断自校准证据，单独发布，不替换 CI 快照。
 - [`official-project-suite.ts`](official-project-suite.ts) 按 TS 7.1 官方 Program 清单还原和执行。嵌入配置的用例先核对原始配置、依赖、链接和工作目录；若候选入口无法同时保留配置语法树与官方运行器的进程内条件，保留输入与参考诊断，逐案记「调用未执行」。
 - [`official-ts71-config-overlay.ts`](official-ts71-config-overlay.ts) 用发布版 Async API 打开逐案生成的虚拟继承配置，核对已审阅用例的诊断、解析或生成文件；结果与原样执行分开。
 - [`official-js-project-replay.ts`](official-js-project-replay.ts) 用发布版 TS 5.9／6.0 重放官方 ProjectRunner 诊断边界，重新核实参考和实际加载的文件。

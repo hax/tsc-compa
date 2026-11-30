@@ -60,6 +60,20 @@ bun scripts/stage-public-reports-official.ts out/data out/site
 
 发布器仅接受摘要与仓库固定值一致的原始重放报告，并核对报告引用的官方捕获摘要。Pages 暂存时独立核对逐案覆盖状态和比较结论，不能仅靠重新计算下载文件的摘要来替换结果。页面将两份报告标为本地重放，与官方参考检查分开展示；它们只核对诊断，不覆盖 ProjectRunner 的模块解析、产物或声明断言。现有 CI 自动发布链不收集这两份本地报告。
 
+### 在本地暂存 TS 7.1 Program 诊断自校准
+
+先用官方固定清单和 TypeScript 检出复核本地分片，再把已固定摘要的 `summary.json` 加到发布数据。以下命令只核对已有证据，不执行候选，也不触发 Actions：
+
+```sh
+bun scripts/official-project-aggregate.ts /path/to/official-inventory.json \
+  /path/to/local-shards /path/to/aggregate 16 /path/to/pinned-TypeScript
+bun scripts/publish-official-coverage.ts --existing-data /path/to/public-report-data \
+  --out /path/to/staged-official-coverage \
+  --local-program=7.1.0-beta /path/to/aggregate/summary.json
+```
+
+这是 macOS arm64 发布版的自校准，与 Linux/x64 CI 快照分开，不替换后者。逐案下载列出诊断差异、测试器未覆盖和官方排除。虚拟继承配置的校准不计入本快照的原样执行结果。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 PR 只运行 `smoke.yml` 的一份轻量检查：类型检查、单元测试、固定版本差异探针、五个项目输入校准例和稳定的 `compat-gate` 汇总。不上传 PR 工件。分支推送、合并和定时任务不再自动启动六档兼容性矩阵。
