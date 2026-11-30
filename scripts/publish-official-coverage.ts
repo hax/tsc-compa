@@ -14,7 +14,8 @@
 //   optionally, `projects-inventory.json` from the separate ProjectRunner
 //   producer. The latter contributes only `js-projects-reference` evidence.
 // - `js-project-calibration`: same-version ProjectRunner diagnostic replay.
-// - `program-summary=<summary.json> --version=7.1.0-beta`: TS7 Program aggregate.
+// - `--program 7.1.0-beta <summary.json>`: TS7 CI Program aggregate.
+// - `--local-program 7.1.0-beta <summary.json>`: locked local TS7 Program replay.
 // - `cli-report=<dir> --version=7.1.0-beta`: TS7 real-CLI metrics/details.
 //
 // The output is written to a fresh or empty directory so a failed verification
@@ -26,6 +27,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gzipSync } from "node:zlib";
+import { TS71_LOCAL_PROGRAM, TS71_LOCAL_PROGRAM_KIND, TS71_LOCAL_PROGRAM_SOURCE } from "./official-ts71-local-program-pins.ts";
 import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
 import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCandidateIdentity, type OfficialCoverageIndex,
   type OfficialCoverageSnapshot } from "./stage-public-reports-official.ts";
@@ -52,7 +54,7 @@ export interface OfficialProducerInput {
 
 const WORKFLOW = "official-project-coverage";
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
-const KINDS = ["js-reference", "js-projects-reference", "js-projects-calibration", "transpile-reference", "ts7-program", "ts7-cli", "ts7-cli-fixture"] as const;
+const KINDS = ["js-reference", "js-projects-reference", "js-projects-calibration", "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture"] as const;
 type Kind = (typeof KINDS)[number];
 type Version = keyof typeof PINS;
 type Row = Record<string, unknown>;
@@ -548,7 +550,7 @@ function calibrationCoverage(input: { kind: "ts7-program" | "ts7-cli" | "js-proj
   };
 }
 
-function candidateIdentity(summary: Record<string, unknown>, requireTs7: boolean): CandidateIdentity | null {
+function candidateIdentity(summary: Record<string, unknown>, local: boolean): CandidateIdentity | null {
   if (summary.evidence === undefined) return null;
   const evidence = object(summary.evidence, "summary.evidence");
   const rawCandidate = evidence.candidate;
@@ -559,17 +561,21 @@ function candidateIdentity(summary: Record<string, unknown>, requireTs7: boolean
   const wrapperSha256 = hash(candidate.wrapperSha256, "summary.evidence.candidate.wrapperSha256")!;
   const sdkSha256 = hash(candidate.sdkSha256, "summary.evidence.candidate.sdkSha256")!;
   const nativeSha256 = hash(candidate.nativeSha256, "summary.evidence.candidate.nativeSha256")!;
-  if (requireTs7 && (adapter !== TS7_IDENTITY.adapter || version !== TS7_IDENTITY.version ||
-      wrapperSha256 !== TS7_IDENTITY.wrapperSha256 || sdkSha256 !== TS7_IDENTITY.sdkSha256 || nativeSha256 !== TS7_IDENTITY.nativeSha256)) {
-    fail("Program summary candidate identity does not match the pinned TS7 npm Linux/x64 reference");
+  const pin = local ? TS71_LOCAL_PROGRAM.candidate : TS7_IDENTITY;
+  if (adapter !== pin.adapter || version !== pin.version || wrapperSha256 !== pin.wrapperSha256 ||
+      sdkSha256 !== pin.sdkSha256 || nativeSha256 !== pin.nativeSha256) {
+    fail(`Program summary candidate identity does not match the pinned TS7 npm ${local ? TS71_LOCAL_PROGRAM.platform : "Linux/x64"} reference`);
   }
   return { adapter, version, wrapperSha256, sdkSha256, nativeSha256 };
 }
 
-function programSnapshot(inputPath: string, version: Version, generatedAt: string, workflowNameOverride?: string) {
+function programSnapshot(inputPath: string, version: Version, generatedAt: string, workflowNameOverride?: string, local = false) {
   rejectTransientFile(inputPath);
-  const summary = object(readJson(inputPath), "summary.json");
-  const candidate = candidateIdentity(summary, true);
+  const raw = local ? readFileSync(inputPath) : null;
+  if (raw !== null && sha256(raw) !== TS71_LOCAL_PROGRAM.summarySha256) fail("local Program aggregate does not match the fixed replay");
+  const summary = object(raw === null ? readJson(inputPath) : JSON.parse(raw.toString("utf8")), "summary.json");
+  const candidate = candidateIdentity(summary, local);
+  if (local && candidate === null) fail("local Program aggregate requires the pinned compiler identity");
   const selfCalibrationStatus = candidate === null ? "unverifiable" as const : "verified" as const;
   const inventory = object(summary.summary, "summary.summary");
   const coverage = object(summary.coverage, "summary.coverage");
@@ -609,8 +615,11 @@ function programSnapshot(inputPath: string, version: Version, generatedAt: strin
       !isDeepStrictEqual(summary.executableCategories, exclusionCounts.executableCategories))) {
     fail("Program executable categories contradict the pinned runner evidence");
   }
+  if (local && exclusionCounts === null) fail("local Program aggregate lacks the official exclusions");
   const snapshot = calibrationCoverage({
-    kind: "ts7-program", version, label: "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
+    kind: "ts7-program", ...(local ? { kindOverride: TS71_LOCAL_PROGRAM_KIND } : {}), version,
+    label: local ? "TypeScript 7.1.0-beta · 官方 Program（macOS arm64 本地自校准）"
+      : "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
     runnerSha256: null, categories, counts, rows, generatedAt, candidate, selfCalibrationStatus,
     workflow: sourceWorkflow(workflowNameOverride, "official-project-coverage"),
   });
@@ -820,6 +829,7 @@ export interface OfficialCoverageBuildOptions {
   jsProjects?: { version: Version; file: string; workflow?: string }[];
   jsProjectCalibration?: { version: Version; file: string }[];
   program?: { version: Version; summary: string; workflow?: string };
+  localProgram?: { version: Version; summary: string };
   cli?: { version: Version; directory: string; workflow?: string };
   cliFixture?: { version: Version; report: string; libs: string; workflow?: string };
   transpile?: { version: Version; inventory: string; workflow?: string }[];
@@ -872,6 +882,12 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     if (options.program.version !== "7.1.0-beta") fail("Program summary requires TS 7.1.0-beta");
     candidates.push({ ...programSnapshot(options.program.summary, options.program.version, generatedAt, options.program.workflow), producer });
   }
+  if (options.localProgram !== undefined) {
+    const { version, summary } = options.localProgram;
+    if (version !== "7.1.0-beta") fail("local Program summary requires TS 7.1.0-beta");
+    if (producer !== null) fail("local Program replay is not a CI producer artifact");
+    candidates.push({ ...programSnapshot(summary, version, generatedAt, TS71_LOCAL_PROGRAM_SOURCE, true), producer: null });
+  }
   if (options.cli !== undefined) {
     if (options.cli.version !== "7.1.0-beta") fail("TS7 CLI report requires TS 7.1.0-beta");
     candidates.push({ ...cliSnapshot(options.cli.directory, options.cli.version, generatedAt, options.cli.workflow), producer });
@@ -906,7 +922,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
       snapshot.kind === "js-projects-reference" ? `js-projects-${snapshot.version}` :
       snapshot.kind === "js-projects-calibration" ? `js-projects-calibration-${snapshot.version}` :
       snapshot.kind === "transpile-reference" ? `transpile-${snapshot.version}` :
-      snapshot.kind === "ts7-program" ? "ts7-program" :
+      (snapshot.kind === "ts7-program" || snapshot.kind === TS71_LOCAL_PROGRAM_KIND) ? snapshot.kind :
       snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" : "ts7-cli";
     const records = snapshot.rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
     const bytes = gzipSync(Buffer.from(records));
@@ -1007,6 +1023,7 @@ function main(args: string[]): void {
     else if (name === "--js-projects") options.jsProjects!.push({ version: versionValue, file: path });
     else if (name === "--js-project-calibration") (options.jsProjectCalibration ??= []).push({ version: versionValue, file: path });
     else if (name === "--program") options.program = { version: versionValue, summary: path };
+    else if (name === "--local-program") options.localProgram = { version: versionValue, summary: path };
     else if (name === "--cli") options.cli = { version: versionValue, directory: path };
     else if (name === "--transpile") (options.transpile ??= []).push({ version: versionValue, inventory: path });
     else if (name === "--cli-fixture") {

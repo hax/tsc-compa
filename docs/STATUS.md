@@ -1,6 +1,6 @@
 # tsc-compa 实现状态
 
-整理日期：2026-11-30。能力以 `main` 为准，实测注明对应的 CI 运行。
+整理日期：2026-11-30。能力以 `main` 为准；实测注明 CI 或本地快照。
 
 本文记录能力、配置、实现位置、已知缺口和待办。
 设计思路见 [DESIGN.md](DESIGN.md)，参数和规则见 [REFERENCE.md](REFERENCE.md)，
@@ -14,16 +14,17 @@
 | 固定版本与官方类别 | 官方清单 | 已核对结果 |
 | --- | ---: | --- |
 | 5.9.3 `compiler`／`conformance` | 13,737 | 官方参考诊断 13,737 条通过；外部候选未运行。 |
-| 5.9.3 ProjectRunner／TranspileRunner | 634／37 | 官方项目诊断基线与转译输出基线均通过；外部候选未运行。 |
+| 5.9.3 ProjectRunner／TranspileRunner | 634／37 | ProjectRunner 的 634 条用发布版重放，诊断全部相符；转译的 37 条只核对了官方输出基线。 |
 | 6.0.3 `compiler`／`conformance` | 14,973 | 官方参考诊断 14,973 条通过；外部候选未运行。 |
-| 6.0.3 ProjectRunner／TranspileRunner | 632／37 | 官方项目诊断基线与转译输出基线均通过；外部候选未运行。 |
-| 7.1.0-beta `compiler`／`conformance` Program | 13,728 个可执行配置 | 同版本校准还原、执行并比较 13,595 条：13,592 相符、3 条诊断不同；133 条输入未还原。 |
+| 6.0.3 ProjectRunner／TranspileRunner | 632／37 | ProjectRunner 的 632 条用发布版重放，诊断全部相符；转译的 37 条只核对了官方输出基线。 |
+| 7.1.0-beta `compiler`／`conformance` Program | 13,728 个可执行配置 | [macOS arm64 本地快照][go-local]：还原 13,728，执行并比较 13,603，13,600 相符、3 差异；125 条调用未执行。 |
+| 7.1.0-beta FourSlash（文档诊断） | 4,638 个测试实例，含官方跳过 413 条 | 历史官方记录中 688 条有文档诊断请求；测试器尚未重放候选会话。 |
 | 7.1.0-beta TranspileBaselineRunner | 41 个输出模式 | 官方输出基线 41 条通过；外部候选未运行。 |
 
-旧版结果见[官方 JS 参考 CI][js-run]；TS 7.1 的逐案证据分别见 [Program CI][go-run] 和[转译 CI][transpile-run]。
+旧版 `compiler`／`conformance` 的官方参考见[官方 JS 参考 CI][js-run]；ProjectRunner 自校准见 [5.9.3][js59-project] 和 [6.0.3][js60-project]。TS 7.1 的 [Linux/x64 Program CI][go-run] 是独立历史快照，比较了 13,595 条；不与新的本地快照合并。转译证据见[转译 CI][transpile-run]。
 TS 7.1 官方 Program 运行器另有 1,720 个旧配置不执行：1,260 个使用已移除的 `target: es5`，
 另 460 个使用其他已移除的选项或值。官方还按源文件排除 42 条：32 条包含已移除的选项，10 条依赖旧版 `typescript.d.ts`。
-这些官方排除项与上表的 133 个测试器缺口分开记账。若官方 CLI 用例的预期就是拒绝 `target: es5`，
+这些官方排除项不计入 125 个测试器缺口。125 个缺口中，97 个需要原配置叠加运行器条件（其中 8 个已通过虚拟继承配置验证，单列、不计作原样执行），28 个需要官方内容映射宿主。若官方 CLI 用例的预期就是拒绝 `target: es5`，
 仍应执行原调用并比较诊断。
 命令行、构建、watch，以及涉及类型诊断的语言服务场景还没有完整对照；范围与逐案缺口见 [TS 7.1 类型检查覆盖](TS71-TYPECHECK-SCOPE.md)，持续跟踪见 [#37][coverage-issue]。
 
@@ -31,6 +32,9 @@ TS 7.1 官方 Program 运行器另有 1,720 个旧配置不执行：1,260 个使
 
 [js-run]: https://github.com/hax/tsc-compa/actions/runs/46285343324
 [go-run]: https://github.com/hax/tsc-compa/actions/runs/46285191572
+[go-local]: https://johnhax.net/tsc-compa/official-coverage/#snapshot-ts7-program-local
+[js59-project]: https://johnhax.net/tsc-compa/official-coverage/#snapshot-js-projects-calibration-5.9.3
+[js60-project]: https://johnhax.net/tsc-compa/official-coverage/#snapshot-js-projects-calibration-6.0.3
 [transpile-run]: https://github.com/hax/tsc-compa/actions/runs/46288892782
 [coverage-issue]: https://github.com/hax/tsc-compa/issues/37
 
