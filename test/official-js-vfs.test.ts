@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildOfficialJsProgramInput, verifyOfficialJsProgramInput, type RawOfficialJsProgramInput } from "../src/official-js-program.ts";
 import { officialJsVfs } from "../src/official-js-vfs.ts";
-import { jsCandidateInputGap, jsInputFiles } from "../src/official-js-candidate.ts";
+import { jsCandidateInputGap, jsInputFiles, lazyJsMounts, OfficialJsMountError, verifyJsMounts } from "../src/official-js-candidate.ts";
 import { sha256 } from "../src/provenance.ts";
 
 function captured(): RawOfficialJsProgramInput {
@@ -73,4 +76,33 @@ test("separate virtual drives never alias POSIX paths; drive letters keep the fi
   expect(vfs.read("A:/pkg/other")).toBe("not a drive");
   expect(vfs.children("a:/")).toEqual({ files: [], directories: ["pkg"] });
   expect(vfs.realpath("/.src/from-drive/main.ts")).toBe("B:/pkg/main.ts");
+});
+
+test("shared runner mount is indexed once, lazy, isolated from fixture writes, and fails closed if bytes change", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "tsc-js-mounts-")));
+  try {
+    mkdirSync(join(dir, "built/local"), { recursive: true });
+    const filename = join(dir, "built/local/lib.d.ts");
+    const text = "declare const shared: string;\n";
+    writeFileSync(filename, text);
+    const name = "lib.d.ts";
+    const input = buildOfficialJsProgramInput({ ...captured(), hostMounts: [
+      { path: "/.ts", source: "built/local", files: [name], treeSha256: sha256(`${name.length}:${name}${text}\n`) },
+      { path: "/.lib", source: "tests/lib", files: [], treeSha256: null },
+      { path: "/.projects", source: "tests/projects", files: [], treeSha256: null },
+    ] });
+    const verified = verifyJsMounts(input.hostMounts, dir);
+    expect(verified).toEqual([{ virtualPath: "/.ts/lib.d.ts", hostPath: filename, sha256: sha256(text) }]);
+    const shared = lazyJsMounts(verified);
+    const files = jsInputFiles(input, new Map());
+    const first = officialJsVfs(input, files, shared);
+    const second = officialJsVfs(input, files, shared);
+    expect(first.children("/.TS")).toEqual({ files: [name], directories: [] });
+    first.write("/.ts/lib.d.ts", "changed only in this case");
+    expect(first.read("/.ts/lib.d.ts")).toBe("changed only in this case");
+    expect(second.read("/.ts/lib.d.ts")).toBe(text);
+    writeFileSync(filename, "changed on disk");
+    expect(() => verifyJsMounts(input.hostMounts, dir)).toThrow("official mount bytes changed");
+    expect(() => officialJsVfs(input, files, lazyJsMounts(verified)).read("/.ts/lib.d.ts")).toThrow(OfficialJsMountError);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -1,4 +1,10 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { reconcileProgramReference } from "../scripts/official-js-program.ts";
+import { jsWorkerFailure } from "../scripts/official-js-candidate-replay.ts";
 import { reconcileOfficialJsProgram } from "../scripts/reconcile-official-js-program.ts";
 import { buildOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
 import { sha256 } from "../src/provenance.ts";
@@ -187,4 +193,62 @@ test("aggregating partial coverage inserts each missing official ID, not a small
     { ...second, issues: ["duplicate"] }, scope("2/2", { result: "compared", restored: true, executed: false }),
   ]) expect(() => aggregateOfficialJsProgramShards(inventory, hash, 2, [first, bad])).toThrow();
   expect(() => aggregateOfficialJsProgramShards(inventory, hash, 2, [first, first])).toThrow("Duplicate");
+});
+
+
+test("missing and changed source/baseline files are isolated to their official instance", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-js-case-isolation-"));
+  try {
+    const runGit = (...args: string[]) => {
+      const result = spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8", timeout: 5_000 });
+      if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+      return result.stdout.trim();
+    };
+    runGit("init", "-q");
+    const tree = runGit("write-tree");
+    const commit = runGit("-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "fixture");
+    runGit("update-ref", "HEAD", commit);
+    const runner = "official runner fixture";
+    const runnerSha256 = sha256(runner);
+    mkdirSync(join(checkout, "built/local"), { recursive: true });
+    mkdirSync(join(checkout, "tests/cases/compiler"), { recursive: true });
+    mkdirSync(join(checkout, "tests/baselines/reference"), { recursive: true });
+    writeFileSync(join(checkout, "built/local/run.js"), runner);
+    for (const name of ["A", "B"]) writeFileSync(join(checkout, `tests/cases/compiler/${name}.ts`), name);
+    const good = { ...record(), commit, runnerSha256, suiteTitle: "compiler tests for tests/cases/compiler/A.ts" };
+    const baseline = "error TS2209: Ambiguous project root.\n";
+    const baselineSha = sha256(baseline);
+    const suspect = { ...good, id: b, source: "compiler/B.ts", suiteTitle: "compiler tests for tests/cases/compiler/B.ts",
+      reference: { ...good.reference, path: "B.errors.txt", sha256: baselineSha, diagnostics: [
+        { file: null, code: 2209, category: 1, start: null, length: null, message: "Ambiguous project root.", related: [] },
+      ] } };
+    const pinned = { ...inventory, authority: { ...inventory.authority, corpus: { ...pin, commit }, runnerSha256 },
+      entries: inventory.entries.map((entry) => ({ ...entry, sourceSha256: sha256(entry.id === a ? "A" : "B"),
+        configuration: entry.id === a ? entry.configuration : { ...entry.configuration,
+          execution: { ...entry.configuration.execution!, diagnosticCount: 1, inputFiles: good.documents.map(({ unitName, sha256 }) => ({ name: unitName, sha256 })) } },
+        reference: entry.id === a ? entry.reference : { ...entry.reference, path: "B.errors.txt", sha256: baselineSha },
+      })) };
+    const check = () => reconcileProgramReference([suspect, good], checkout, pinned);
+    expect(check()).toMatchObject({ reconciledReferenceIdentities: 1, stageGaps: [{ id: b, stage: "reference", reason: expect.stringContaining("ENOENT") }] });
+    writeFileSync(join(checkout, "tests/baselines/reference/B.errors.txt"), "changed");
+    expect(check()).toMatchObject({ reconciledReferenceIdentities: 1, stageGaps: [{ id: b, stage: "reference", reason: "official baseline bytes changed" }] });
+    writeFileSync(join(checkout, "tests/baselines/reference/B.errors.txt"), baseline);
+    expect(check()).toMatchObject({ reconciledReferenceIdentities: 2, stageGaps: [] });
+    writeFileSync(join(checkout, "tests/cases/compiler/B.ts"), "changed");
+    expect(check()).toMatchObject({ reconciledReferenceIdentities: 1, stageGaps: [{ id: b, stage: "input" }] });
+    writeFileSync(join(checkout, "built/local/run.js"), "changed");
+    expect(check).toThrow("Independent inventory and pinned runner checkout disagree");
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+}, 20_000);
+
+
+test("worker deadlines count against the candidate only inside the invocation boundary", () => {
+  const error = Object.assign(new Error("deadline"), { code: "ETIMEDOUT" });
+  const stopped = (stderr: string) => ({ error, signal: "SIGKILL" as const, status: null, stderr, stdout: "", output: [], pid: 1 });
+  const started = "tsc-compa: candidate input ready\n";
+  const returned = "tsc-compa: candidate returned\n";
+  expect(jsWorkerFailure(stopped(""))).toEqual({ candidateStarted: false, candidateReturned: false, failure: undefined });
+  expect(jsWorkerFailure(stopped(started))).toEqual({ candidateStarted: true, candidateReturned: false,
+    failure: { kind: "deadline", errorCode: "ETIMEDOUT", signal: "SIGKILL" } });
+  expect(jsWorkerFailure(stopped(started + returned))).toEqual({ candidateStarted: true, candidateReturned: true, failure: undefined });
 });

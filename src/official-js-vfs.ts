@@ -3,9 +3,14 @@ import { jsProgramAddressKey, jsProgramDirname, jsProgramDiskRoot, normalizedAbs
 
 // The old test host normalizes virtual paths before walking directory entries.
 // Its case policy and link targets belong to the input, not the host OS.
-type Node = { kind: "file"; text: string } | { kind: "link"; target: string } | { kind: "directory"; children: Map<string, string> };
+type Node = { kind: "file"; text: string | (() => string) } | { kind: "link"; target: string } | { kind: "directory"; children: Map<string, string> };
 
-export function officialJsVfs(input: OfficialJsProgramInput, files: ReadonlyMap<string, string>) {
+export interface JsVirtualMountFiles {
+  readonly paths: readonly string[];
+  read(path: string): string;
+}
+
+export function officialJsVfs(input: OfficialJsProgramInput, files: ReadonlyMap<string, string>, mounts?: JsVirtualMountFiles) {
   const cwd = input.vfsCwd;
   const key = (value: string) => input.caseSensitive ? value : value.toLowerCase();
   const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
@@ -61,7 +66,7 @@ export function officialJsVfs(input: OfficialJsProgramInput, files: ReadonlyMap<
     insert(dir, { kind: "directory", children: new Map() });
     return dir;
   }
-  function write(path: string, text: string) {
+  function install(path: string, text: string | (() => string)) {
     const full = absolute(path);
     mkdir(jsProgramDirname(full));
     const destination = resolve(full);
@@ -75,7 +80,8 @@ export function officialJsVfs(input: OfficialJsProgramInput, files: ReadonlyMap<
   mkdir("/.src");
   mkdir(cwd);
   const fixture = new Map(input.tree.map(({ unitName, content }) => [address(unitName), content]));
-  for (const [path, text] of files) if (!fixture.has(address(path))) write(path, text);
+  for (const path of mounts?.paths ?? []) install(path, () => mounts!.read(path));
+  for (const [path, text] of files) if (!fixture.has(address(path))) install(path, text);
   for (const { unitName, content } of input.tree) {
     if (files.get(unitName) !== content) throw new Error(`fixture content disagrees with input: ${unitName}`);
   }
@@ -84,7 +90,7 @@ export function officialJsVfs(input: OfficialJsProgramInput, files: ReadonlyMap<
   for (const { unitName } of input.documents) {
     const text = fixture.get(address(absolute(unitName)));
     if (text === undefined) throw new Error(`missing virtual fixture: ${unitName}`);
-    write(unitName, text);
+    install(unitName, text);
   }
   const pending = [...(input.observedLinks ?? [])];
   // Captured links are sorted for evidence, not creation order. Create links
@@ -114,9 +120,9 @@ export function officialJsVfs(input: OfficialJsProgramInput, files: ReadonlyMap<
     key,
     read(path: string) {
       const entry = resolve(path)?.node;
-      return entry?.kind === "file" ? entry.text.replace(/^\uFEFF/, "") : undefined;
+      return entry?.kind === "file" ? (typeof entry.text === "string" ? entry.text : entry.text()).replace(/^\uFEFF/, "") : undefined;
     },
-    write,
+    write: (path: string, text: string) => install(path, text),
     children,
     isFile: (path: string) => resolve(path)?.node?.kind === "file",
     isDirectory: (path: string) => resolve(path)?.node?.kind === "directory",

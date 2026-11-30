@@ -285,6 +285,13 @@ describe("capture conversion fail-closed per instance", () => {
     expect(gaps[0]!.reason).toContain("did not pass");
   });
 
+  test("a failed pre-emit observation cannot use a post-emit tree as input evidence", () => {
+    const unverified = { ...repeated(), inputObservationGap: "missing pre-emit VFS observation" };
+    const result = convertRecords(capture([unverified]), "/runner", "/runner/tests/baselines/reference", "6.0.3", COMMIT, HASH);
+    expect(result.inputs).toEqual([]);
+    expect(result.gaps[0]?.reason).toContain("missing pre-emit VFS observation");
+  });
+
   test("a capture without an observed final VFS tree is a gap", () => {
     const missing = record();
     missing.inputFiles[0]!.sha256 = sha256Of(missing.documents[0]!.content);

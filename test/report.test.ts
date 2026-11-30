@@ -183,6 +183,18 @@ describe("报告渲染：最小 metrics 输入", () => {
     }
   });
 
+  test("官方分片首屏展示官方总数和其余分片的未核对数", () => {
+    const coverage = { official: null, officialShard: { id: "2/3", totalInstances: 4 }, records: 1, restored: 1, executed: 1, compared: 1,
+      rejected: 0, crashed: 0, timedOut: 0, uncovered: 0, byStage: { input: 0, invocation: 0, reference: 0, diagnostics: 0 } };
+    const render = (meta: object) => generateReport({ metrics: metricsOf({ meta: { coverage: meta } }), details: BASE_DETAILS, source: ".cache/run" });
+    const { markdown, html } = render(coverage);
+    for (const output of [markdown, html]) {
+      expect(output).toContain("覆盖不完整｜官方实例总数 4｜本次分片 2/3：1 条｜其余分片 3 条未在本报告核对");
+      expect(output).not.toContain("官方范围已全部核对");
+    }
+    expect(render({ ...coverage, officialShard: { id: "1/3", totalInstances: 4 } }).markdown).not.toContain("本次分片");
+  });
+
   test("Markdown 含标题、摘要卡及运行信息", () => {
     const { markdown } = generateReport({ metrics: metricsOf(), details: BASE_DETAILS, source: ".cache/run" });
     expect(markdown).toContain("# tsc-compa 兼容性报告 — 6.0.3");
