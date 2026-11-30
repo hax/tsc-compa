@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { compareDiagnostics } from "../src/comparison.ts";
-import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverage } from "../src/coverage.ts";
+import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverage, type CoverageSummary } from "../src/coverage.ts";
 import { executableEntries, type OfficialExecutionGate, type OfficialInventory, type OfficialInventoryEntry, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import type { Diagnostic } from "../src/types.ts";
@@ -279,13 +279,20 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
     evidence: { candidateNative: native, parsedInputsSha256: parsedInputs, officialInputsSha256: officialInputs, candidate: candidateEvidence }, records };
 }
 
+/** Known lane denominator is not a claim that the wider TypeScript test scope is known. */
+export function officialProgramHeadline(coverage: CoverageSummary, officialInstances: number): string {
+  const prefix = `覆盖不完整｜本类别官方可执行实例 ${officialInstances}｜`;
+  const stats = coverageHeadline({ ...coverage, official: null });
+  return prefix + stats.replace(/^覆盖不完整｜官方实例总数 尚未核实｜/, "");
+}
+
 function main(args: string[]) {
   if (args.length !== 5) throw new Error("用法：bun scripts/official-project-aggregate.ts <inventory.json> <artifact-root> <out> <shards> <TypeScript checkout>");
   const [path, root, out, shards, checkout] = args as [string, string, string, string, string];
   const bytes = readFileSync(path);
   const summary = aggregateOfficialProjects(verifyOfficialInventory(JSON.parse(bytes.toString("utf8"))), sha256(bytes), root, Number(shards), checkout);
   const { coverage, errors } = summary;
-  const lines = ["# TypeScript 官方项目评测", "", `**${coverageHeadline(coverage)}**`, "",
+  const lines = ["# TypeScript 官方项目评测", "", `**${officialProgramHeadline(coverage, coverage.records)}**`, "",
     `按官方清单核对 ${summary.matchedIds}/${coverage.records} 个可执行实例；官方预先排除 ${summary.summary.runnerSkippedSources} 个源用例，另有 ${summary.summary.executionGatedInstances} 个配置由运行器选项限制排除。`, "",
     `兼容通过 ${summary.verdicts.pass}，失败 ${summary.verdicts.fail}（含候选崩溃、超时和配置拒绝）。`, "",
     ...Object.entries(coverage.byStage).map(([stage, n]) => `- ${uncoveredStageLabels[stage as keyof typeof uncoveredStageLabels]}：${n}`),

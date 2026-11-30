@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aggregateOfficialProjects } from "../scripts/official-project-aggregate.ts";
+import { aggregateOfficialProjects, officialProgramHeadline } from "../scripts/official-project-aggregate.ts";
 import { verifyOfficialInventory, type OfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import { compareDiagnostics } from "../src/comparison.ts";
@@ -67,6 +67,15 @@ test("aggregation accounts for missing and invalid shards instead of shrinking t
     expect(summary.errors).toHaveLength(1);
     write(1, metaFor(["a", "c"]), [compared("a"), compared("a")]);
     expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 2).coverage.uncovered).toBe(3);
+  });
+});
+
+test("verified Program denominator is visible without claiming full TypeScript scope", () => {
+  fixture((root, write) => {
+    write(1, metaFor(["a", "b", "c"]), [compared("a"), compared("b"), compared("c")]);
+    const result = aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1);
+    expect(officialProgramHeadline(result.coverage, result.coverage.records)).toStartWith("覆盖不完整｜本类别官方可执行实例 3｜已还原 3｜已执行 3｜已比较 3");
+    expect(officialProgramHeadline(result.coverage, result.coverage.records)).not.toContain("尚未核实");
   });
 });
 
