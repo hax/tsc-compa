@@ -8,7 +8,7 @@ import { coverageHeadline, type CaseCoverage, type CoverageSummary } from "./cov
 import { formatDiagnosticLocation } from "./diagnostic.ts";
 import type { GateProfile, GateReport } from "./gate.ts";
 import type { RatchetStateRegression } from "./ratchet.ts";
-import type { CaseOutcome, CompilerOptions, Diagnostic, OptionRejection, ToolIdentity } from "./types.ts";
+import type { CaseOutcome, CompilerOptions, Diagnostic, FileExplanationComparison, OptionRejection, ToolIdentity } from "./types.ts";
 import { verdictBasisText, type OptionAssessment } from "./verdict.ts";
 export type { ToolIdentity } from "./types.ts";
 
@@ -18,6 +18,8 @@ export interface CaseRecord {
   skipReason?: string;
   /** Per-case restoration and execution evidence, independent of diagnostics. */
   coverage?: CaseCoverage;
+  /** Independent file-inclusion assertion, when --explainFiles was part of the call. */
+  fileExplanation?: FileExplanationComparison;
   /** Structured evidence that the candidate declined this configuration. */
   optionRejection?: OptionRejection;
   /** 静态 + 运行期标签，见 src/classify.ts。 */

@@ -3,6 +3,7 @@ import type { CaseCoverage, UncoveredStage } from "./coverage.ts";
 import { sha256 } from "./provenance.ts";
 import { programRawByteFiles, type ProjectInput } from "./project-input.ts";
 import { isConfigurationRejection } from "./configuration-diagnostics.ts";
+import { fileExplanationComparison } from "./file-explanation.ts";
 import type { CaseOutcome } from "./types.ts";
 
 /** Official in-process config cases cannot use a generic project invocation.
@@ -18,7 +19,7 @@ export interface OfficialConfigProgramBoundary {
 }
 export type ProjectRestoration = { status: "ok"; input: ProjectInput; blockedInvocation?: { reason: string; boundary: OfficialConfigProgramBoundary } }
   | { status: "uncovered"; reason: string };
-export type ProjectReference = Pick<CaseOutcome, "diagnostics" | "fullText" | "exitCode" | "rawOutput" | "disposition" | "configurationRejection">;
+export type ProjectReference = Pick<CaseOutcome, "diagnostics" | "fullText" | "exitCode" | "rawOutput" | "disposition" | "configurationRejection" | "fileExplanation">;
 export type ReferenceEvidence = { status: "ok"; outcome: ProjectReference } | { status: "uncovered"; reason: string };
 export type ProjectChecker = (id: string, input: ProjectInput) => Promise<CaseOutcome>;
 
@@ -80,6 +81,8 @@ export async function runProjectCase(
   if (outcome.id !== id) return { ...uncovered(id, "diagnostics", `适配器返回了其他用例：${outcome.id}`, true, outcome.executed === true), inputEvidence };
   const expected = reference.status === "ok" ? reference.outcome : undefined;
   const executed = outcome.executed ?? outcome.status !== "skip";
+  const fileExplanation = reference.status === "ok" && (reference.outcome.fileExplanation !== undefined || outcome.fileExplanation !== undefined)
+    ? fileExplanationComparison(reference.outcome.fileExplanation ?? null, outcome.fileExplanation ?? null) : undefined;
   const evidence = {
     inputEvidence,
     expected: expected?.diagnostics ?? [], actual: outcome.diagnostics,
@@ -89,6 +92,7 @@ export async function runProjectCase(
     processFailure: outcome.processFailure,
     configurationRejection: outcome.configurationRejection,
     programEvidence: outcome.programEvidence,
+    ...(fileExplanation === undefined ? {} : { fileExplanation }),
   };
   const unavailable = (stage: UncoveredStage, reason: string): ProjectCaseRecord =>
     ({ ...uncovered(id, stage, reason, true, executed), ...evidence });
@@ -116,5 +120,11 @@ export async function runProjectCase(
     expectedExitCode: reference.outcome.exitCode, actualExitCode: outcome.exitCode,
   });
   if (record.comparison?.compatibility === "unknown") return unavailable("diagnostics", "诊断缺少判定兼容性所需的字段");
+  if (fileExplanation !== undefined && fileExplanation.status !== "equal" && record.comparison?.compatibility === "pass") {
+    const reason = fileExplanation.status === "different" ? `--explainFiles 文件解释与官方不同：${fileExplanation.reason}` :
+      `--explainFiles 文件解释无法核实：${fileExplanation.reason}`;
+    return { ...record, ...evidence, status: "skip", skipReason: reason,
+      coverage: { result: "uncovered", stage: "diagnostics", reason, restored: true, executed: true } };
+  }
   return { ...record, ...evidence, coverage: { result: "compared", restored: true, executed: true } };
 }

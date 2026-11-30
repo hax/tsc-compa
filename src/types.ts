@@ -128,6 +128,26 @@ export interface OptionRejection {
   errorCode?: string;
 }
 
+/** Independent file-inclusion evidence from a verified --explainFiles section. */
+export interface FileExplanationEntry {
+  file: string;
+  reasons: readonly string[];
+}
+
+export interface FileExplanationEvidence {
+  files: readonly FileExplanationEntry[];
+}
+
+export type FileExplanationStatus = "equal" | "different" | "uncovered";
+
+/** Per-case assertion result for --explainFiles, separate from diagnostics. */
+export interface FileExplanationComparison {
+  status: FileExplanationStatus;
+  official: FileExplanationEvidence | null;
+  candidate: FileExplanationEvidence | null;
+  reason?: string;
+}
+
 export type OutcomeStatus = "ok" | "skip" | "crash" | "timeout";
 
 /** A native CLI rejection with no TypeScript diagnostic code. */
@@ -143,6 +163,8 @@ export interface CaseOutcome {
   diagnostics: Diagnostic[];
   /** Whether the checker was invoked, if not implied by its result. */
   executed?: boolean;
+  /** Independent --explainFiles evidence, when the invocation requested it. */
+  fileExplanation?: FileExplanationEvidence;
   /** The checker reported a configuration rejection; compare to the reference before treating it as incompatibility. */
   disposition?: "configuration-rejected";
   configurationRejection?: CliConfigurationRejection;

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { separateExplainFiles } from "../scripts/official-cli-explain-files.ts";
+import { projectInputEvidence, runProjectCase } from "../src/project-runner.ts";
+import { explainFilesReport } from "../scripts/official-cli-suite.ts";
 import { tscProjectParse } from "../src/adapters/tsc-cli.ts";
 
 const context = { root: "/fixture", cwd: "/fixture/project", files: ["project/foo.ts", "other/index.d.ts"],
@@ -34,4 +36,91 @@ test("an unknown file, extra output or misplaced diagnostic cannot become clean 
   const mixed = separateExplainFiles(["unclassified trace output", ...sections].join("\n"), context);
   if (mixed.status !== "ok") throw new Error(mixed.reason);
   expect(tscProjectParse(context.root, context.cwd, mixed.evidence.diagnosticText, "", 0).status).toBe("skip");
+});
+
+const officialFiles = { files: [
+  { file: "@official-lib/lib.es2026.full.d.ts", reasons: ["Default library for target 'ES2026'"] },
+  { file: "project/foo.ts", reasons: ["Part of 'files' list in tsconfig.json"] },
+] };
+const reference = { status: "ok" as const, outcome: { diagnostics: [{ file: "project/foo.ts", line: 0, col: 0, code: 2322, severity: "error" as const }],
+  fullText: "project/foo.ts(1,1): error TS2322: mismatch", exitCode: 2, fileExplanation: officialFiles } };
+const restoration = { status: "ok" as const, input: { files: [{ path: "project/foo.ts", text: "x" }], cwd: ".",
+  invocation: { kind: "cli" as const, args: ["project/foo.ts"] } } };
+
+test("explainFiles is its own per-case assertion and a different file list cannot pass", async () => {
+  const different = await runProjectCase("explain-different", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [{ file: "project/foo.ts", line: 0, col: 0, code: 2322, severity: "error" }],
+    fullText: "project/foo.ts(1,1): error TS2322: mismatch", exitCode: 2,
+    fileExplanation: { files: [
+      { file: "@official-lib/lib.es2026.full.d.ts", reasons: ["Default library for target 'ES2026'"] },
+      { file: "project/other.ts", reasons: ["Part of 'files' list in tsconfig.json"] },
+    ] },
+  }));
+  expect(different.coverage).toMatchObject({ result: "uncovered", stage: "diagnostics", restored: true, executed: true });
+  expect(different.skipReason).toContain("--explainFiles");
+  expect(different.expected).toHaveLength(1);
+  expect(different.actual).toHaveLength(1);
+  expect(different.actualOutput).toContain("TS2322");
+  expect(different.fileExplanation).toMatchObject({ status: "different" });
+});
+
+test("an equal explainFiles assertion keeps the diagnostic comparison result", async () => {
+  const same = await runProjectCase("explain-same", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [{ file: "project/foo.ts", line: 0, col: 0, code: 2322, severity: "error" }],
+    fullText: "project/foo.ts(1,1): error TS2322: mismatch", exitCode: 2, fileExplanation: officialFiles,
+  }));
+  expect(same.coverage).toMatchObject({ result: "compared" });
+  expect(same.comparison?.compatibility).toBe("pass");
+  expect(same.fileExplanation).toMatchObject({ status: "equal" });
+
+  const diagnosticsDiffer = await runProjectCase("explain-same-diagnostics-fail", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [], fullText: "", exitCode: 2, fileExplanation: officialFiles,
+  }));
+  expect(diagnosticsDiffer.coverage).toMatchObject({ result: "compared" });
+  expect(diagnosticsDiffer.comparison?.compatibility).toBe("fail");
+  expect(diagnosticsDiffer.fileExplanation).toMatchObject({ status: "equal" });
+});
+
+test("missing explainFiles evidence does not turn a diagnostic agreement into a pass", async () => {
+  const missing = await runProjectCase("explain-missing", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [{ file: "project/foo.ts", line: 0, col: 0, code: 2322, severity: "error" }],
+    fullText: "project/foo.ts(1,1): error TS2322: mismatch", exitCode: 2,
+  }));
+  expect(missing.coverage).toMatchObject({ result: "uncovered", stage: "diagnostics" });
+  expect(missing.fileExplanation).toMatchObject({ status: "uncovered" });
+  expect(missing.actual).toHaveLength(1);
+});
+
+test("runner evidence keeps official and candidate file lists and runs the diagnostic comparison", async () => {
+  const record = await runProjectCase("explain-evidence", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [{ file: "project/foo.ts", line: 0, col: 0, code: 2322, severity: "error" }],
+    fullText: "project/foo.ts(1,1): error TS2322: mismatch", exitCode: 2, fileExplanation: officialFiles,
+  }));
+  expect(record.fileExplanation).toEqual({ status: "equal", official: officialFiles, candidate: officialFiles });
+  expect(record.inputEvidence).toEqual(projectInputEvidence(restoration.input));
+  expect(record.fileExplanation?.status).toBe("equal");
+  expect(record.expectedOutput).toBe("project/foo.ts(1,1): error TS2322: mismatch");
+  expect(record.actualOutput).toBe("project/foo.ts(1,1): error TS2322: mismatch");
+});
+
+test("explain-files artifact carries per-case official and candidate identities", async () => {
+  const record = await runProjectCase("explain-artifact", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [{ file: "project/foo.ts", line: 0, col: 0, code: 2322, severity: "error" }],
+    fullText: "project/foo.ts(1,1): error TS2322: mismatch", exitCode: 2, fileExplanation: officialFiles,
+  }));
+  const report = explainFilesReport([record] as unknown as Record<string, unknown>[]);
+  expect(report).toMatchObject({ schema: "tsc-compa-official-cli-explain-files", version: 1, count: 1 });
+  expect(report.cases[0]).toMatchObject({ id: "explain-artifact", status: "equal",
+    officialSha256: report.cases[0]!.candidateSha256, candidate: officialFiles });
+});
+
+test("a diagnostic failure remains a compared failure even when explainFiles also differs", async () => {
+  const record = await runProjectCase("explain-diagnostic-fail", restoration, reference, async (id) => ({
+    id, status: "ok", diagnostics: [], fullText: "", exitCode: 2,
+    fileExplanation: { files: [{ file: "project/other.ts", reasons: ["Part of 'files' list in tsconfig.json"] }] },
+  }));
+  expect(record.coverage).toMatchObject({ result: "compared", restored: true, executed: true });
+  expect(record.comparison?.compatibility).toBe("fail");
+  expect(record.fileExplanation).toMatchObject({ status: "different" });
+  expect(record.expected).toHaveLength(1);
 });

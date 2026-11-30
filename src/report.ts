@@ -128,6 +128,12 @@ export interface CaseDetail {
   status: "ran" | "skip";
   skipReason: string | null;
   coverage?: CaseCoverage;
+  fileExplanation?: {
+    status: "equal" | "different" | "uncovered";
+    official: readonly { file: string; reasons: readonly string[] }[] | null;
+    candidate: readonly { file: string; reasons: readonly string[] }[] | null;
+    reason?: string;
+  };
   optionRejection?: Pick<OptionRejection, "kind" | "source" | "reason" | "option">;
   className: string[];
   /** 兼容旧 details 的计数；新 details 的 expected/actual 是完整诊断数组。 */
@@ -499,11 +505,13 @@ function normalizeDetails(v: unknown, source: string | null): CaseDetail[] {
     const expectedDiagnostics = Array.isArray(item.expected) ? diagnosticsOf(item.expected) : null;
     const actualDiagnostics = Array.isArray(item.actual) ? diagnosticsOf(item.actual) : null;
     const optionRejection = status === "skip" ? normalizeOptionRejection(item.optionRejection) : undefined;
+    const fileExplanation = normalizeFileExplanation(item.fileExplanation);
     details.push({
       id,
       status,
       skipReason: text(item.skipReason),
       coverage: normalizeCaseCoverage(item.coverage),
+      ...(fileExplanation !== undefined && { fileExplanation }),
       ...(optionRejection !== undefined && { optionRejection }),
       className: strList(item.classes),
       expected: expectedDiagnostics?.length ?? int(item.expected),
@@ -525,6 +533,15 @@ function normalizeDetails(v: unknown, source: string | null): CaseDetail[] {
     });
   }
   return details;
+}
+
+function normalizeFileExplanation(value: unknown): CaseDetail["fileExplanation"] | undefined {
+  if (!isObject(value)) return undefined;
+  const status = value.status;
+  if (status !== "equal" && status !== "different" && status !== "uncovered") return undefined;
+  const files = (v: unknown) => Array.isArray(v) ? v.filter(isObject).map((entry) => ({ file: String(entry.file), reasons: strList(entry.reasons) })) : null;
+  return { status, official: files(value.official), candidate: files(value.candidate),
+    ...(typeof value.reason === "string" ? { reason: value.reason } : {}) };
 }
 
 function normalizeOptionRejection(value: unknown): CaseDetail["optionRejection"] {
@@ -2056,6 +2073,11 @@ function renderComparisonMd(model: ReportModel): string[] {
     );
     lines.push("");
     lines.push(`- 退出码：${mdText(exitCodeText(detail.expectedExitCode, detail.actualExitCode))}`);
+    if (detail.fileExplanation !== undefined) {
+      lines.push(`- 文件解释（--explainFiles）：${detail.fileExplanation.status === "equal" ? "与官方相同" :
+        detail.fileExplanation.status === "different" ? "与官方不同" : "无法核实"}` +
+        (detail.fileExplanation.reason === undefined ? "" : `：${mdText(detail.fileExplanation.reason)}`));
+    }
     if (comparison === null) {
       lines.push("- 比较详情：未提供（旧版 details）");
     } else {
@@ -2473,6 +2495,11 @@ function renderComparisonHtml(model: ReportModel): string {
         detail.actualArgs === null ? "未提供" : `<code>${escapeHtml(detail.actualArgs.join(" ") || "（无）")}</code>`
       }</p>`,
     );
+    if (detail.fileExplanation !== undefined) {
+      body.push(`<p class="note">文件解释（--explainFiles）：${detail.fileExplanation.status === "equal" ? "与官方相同" :
+        detail.fileExplanation.status === "different" ? "与官方不同" : "无法核实"}${
+        detail.fileExplanation.reason === undefined ? "" : `：${escapeHtml(detail.fileExplanation.reason)}`}</p>`);
+    }
     if (detail.options.length > 0) {
       body.push(
         `<p class="note">用例选项：${detail.options

@@ -18,7 +18,7 @@
 // are never project files.
 // Absolute project paths, help/build/watch and content-mapper hosts are
 // recorded as uncovered instead of being rewritten into a different call.
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
 import { looksLikePrettyDiagnostics, parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
@@ -30,12 +30,12 @@ import { validateProjectInput, type ProjectInput } from "../src/project-input.ts
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
-import type { CaseOutcome, Diagnostic } from "../src/types.ts";
+import type { CaseOutcome, Diagnostic, FileExplanationEvidence } from "../src/types.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 import { recoverHistoricalCliLinks } from "./official-cli-link-baselines.ts";
 import { separateExplainFiles, type ExplainFilesEvidence } from "./official-cli-explain-files.ts";
-import { coldIncrementalBuildInfo } from "./official-cli-cold-incremental.ts";
+import { coldIncrementalBuildInfo, verifyColdIncrementalReceipt } from "./official-cli-cold-incremental.ts";
 import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 
 const HELP_OR_NON_CHECK = new Set([
@@ -405,6 +405,7 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
       cwd: capture.cwd, root, files: input.files.filter((file) => file.kind !== "symlink").map(({ path }) => path),
       libraryDirectory: "/home/src/tslibs/TS/Lib", libraries: receipts[0]?.defaultLibs.map(({ path }) => posix.basename(path)) ?? [],
     }) : undefined;
+    const officialEvidence: FileExplanationEvidence | undefined = official?.status === "ok" ? { files: official.evidence.files } : undefined;
     return {
       id: record.id,
       restore: () => ({ status: "ok", input }),
@@ -412,7 +413,10 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
         if (gap !== undefined) return failure(gap);
         if (official?.status === "uncovered") return failure(official.reason);
         const reference = referenceFor(capture, root, official?.evidence);
-        if (official?.status === "ok" && reference.status === "ok") options.explainFiles!.set(record.id, official.evidence);
+        if (official?.status === "ok" && reference.status === "ok") {
+          options.explainFiles!.set(record.id, official.evidence);
+          return { status: "ok", outcome: { ...reference.outcome, fileExplanation: officialEvidence } };
+        }
         return reference;
       },
     };
@@ -497,6 +501,30 @@ export function normalizeCandidateOutcome(outcome: CaseOutcome, input: ProjectIn
   return { ...outcome, diagnostics, ...(fullText === undefined ? {} : { fullText }) };
 }
 
+/** Per-case assertion ledger for --explainFiles; diagnostics remain in details.json. */
+export function explainFilesReport(details: readonly Record<string, unknown>[]) {
+  return {
+    schema: "tsc-compa-official-cli-explain-files",
+    version: 1,
+    count: details.filter((detail) => detail.fileExplanation !== undefined).length,
+    cases: details.flatMap((detail) => {
+      const value = detail.fileExplanation;
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
+      const evidence = value as Record<string, unknown>;
+      const official = evidence.official ?? null, candidate = evidence.candidate ?? null;
+      return [{
+        id: String(detail.id),
+        status: evidence.status,
+        ...(typeof evidence.reason === "string" ? { reason: evidence.reason } : {}),
+        official,
+        candidate,
+        officialSha256: official === null ? null : sha256(JSON.stringify(official)),
+        candidateSha256: candidate === null ? null : sha256(JSON.stringify(candidate)),
+      }];
+    }),
+  };
+}
+
 async function main(args: string[]): Promise<void> {
   if (args.length !== 3 && args.length !== 5) {
     throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out> [--fixture-libs <manifest.json>]");
@@ -550,7 +578,6 @@ async function main(args: string[]): Promise<void> {
       instances: inventory.records.filter((record) => record.kind === kind).length }));
     const check = adapter.checkProject?.bind(adapter);
     const observedBuildInfo = new Map<string, { path: string; sha256: string; version: string }>();
-    const candidateExplain = new Map<string, ExplainFilesEvidence>();
     async function checkCase(id: string, input: ProjectInput) {
       const path = coldIncremental?.get(id);
       const explain = explainFiles?.get(id);
@@ -560,12 +587,7 @@ async function main(args: string[]): Promise<void> {
           if (lstatSync(resolve(root, path), { throwIfNoEntry: false }) !== undefined) throw new Error("build-info already exists before execution");
         },
         verifyCompletion: path === undefined ? undefined : ({ root }) => {
-          const file = resolve(root, path);
-          if (!lstatSync(file).isFile() || realpathSync(file) !== file) throw new Error("build-info is not a new plain file at the expected path");
-          const bytes = readFileSync(file);
-          const content = JSON.parse(bytes.toString("utf8"));
-          if (content?.version !== OFFICIAL_CLI_TS_VERSION) throw new Error("new build-info does not identify the released compiler");
-          observedBuildInfo.set(id, { path, sha256: sha256(bytes), version: content.version });
+          observedBuildInfo.set(id, verifyColdIncrementalReceipt(root, path, OFFICIAL_CLI_TS_VERSION));
         },
         parse: explain === undefined ? undefined : (root, cwd, stdout, stderr, exitCode) => {
           const gap = (reason: string): ReturnType<typeof tscProjectParse> => {
@@ -578,8 +600,8 @@ async function main(args: string[]): Promise<void> {
             libraryDirectory: dirname(fixture!.bin), libraries: [...fixture!.libHashes.keys()],
           });
           if (observed.status !== "ok") return gap(observed.reason);
-          candidateExplain.set(id, observed.evidence);
-          return tscProjectParse(root, cwd, observed.evidence.diagnosticText, stderr, exitCode);
+          return { ...tscProjectParse(root, cwd, observed.evidence.diagnosticText, stderr, exitCode),
+            fileExplanation: { files: observed.evidence.files } };
         },
       });
     }
@@ -609,8 +631,7 @@ async function main(args: string[]): Promise<void> {
     writeFileSync(resolve(out, "observed-output.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-observed-output",
       version: 1, runnerCommit: inventory.runnerCommit, count: environment.length, cases: environment }, null, 2)}\n`);
     writeFileSync(resolve(out, "cold-incremental.json"), `${JSON.stringify([...observedBuildInfo].map(([id, receipt]) => ({ id, ...receipt })), null, 2)}\n`);
-    writeFileSync(resolve(out, "explain-files.json"), `${JSON.stringify([...(explainFiles ?? [])].map(([id, official]) =>
-      ({ id, official: official.files, candidate: candidateExplain.get(id)?.files ?? null })), null, 2)}\n`);
+    writeFileSync(resolve(out, "explain-files.json"), `${JSON.stringify(explainFilesReport(result.details as readonly Record<string, unknown>[]), null, 2)}\n`);
     const notComparable = notComparableEvidence(inventory, result.details as readonly Record<string, unknown>[], inventory.programs ?? []);
     writeFileSync(resolve(out, "not-comparable.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-not-comparable", version: 1,
       runnerCommit: inventory.runnerCommit, count: notComparable.length, cases: notComparable }, null, 2)}\n`);

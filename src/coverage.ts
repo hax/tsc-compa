@@ -51,5 +51,5 @@ export function coverageHeadline(c: CoverageSummary): string {
 }
 
 export const uncoveredStageLabels: Record<UncoveredStage, string> = {
-  input: "输入未还原", invocation: "调用未执行", reference: "缺少可核实参考结果", diagnostics: "诊断未能比较",
+  input: "输入未还原", invocation: "调用未执行", reference: "缺少可核实参考结果", diagnostics: "诊断或附加断言未能比较",
 };

@@ -24,7 +24,7 @@
 - [`official-build-link-baselines.ts`](official-build-link-baselines.ts) 为历史构建工件核对原始参数、前后文件摘要与锁定的初始基线，补回初始符号链接。历史工件未记录这些链接的构建后状态，因此只比较可核实文件的效果，不能判定构建后整棵树一致；独立报告可比较的诊断。
 - [`official-cli-cold-incremental.ts`](official-cli-cold-incremental.ts) 对照固定的官方 CLI 初始文件树、命令和输出证据，确认首次增量调用没有旧 `.tsbuildinfo`。只有原样运行后在对应路径看到新的状态文件，才比较诊断；不比较状态文件字节，也不把后续编辑纳入一次性检查。
 
-- [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。原始输出和文件解释仍留存；诊断比较不代表文件纳入原因已经核对，也不会把未识别的 trace 当作零诊断。
+- [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。文件解释作为逐案独立断言：官方和候选的门禁文件、原因顺序不同时，即使诊断一致也记「诊断或附加断言未能比较」；原始输出和两侧证据都写入 `explain-files.json`，不会把未识别的 trace 当作零诊断。
 - [`official-ts71-watch-startup.ts`](official-ts71-watch-startup.ts) 在真实伪终端重放不进入持续监听的官方命令；报告与完整 Watch 生命周期分开。
 
 命令与产物见 [CI 使用说明](../docs/CI.md)。改参数、产物或退出条件时，同时核对[工作流](../.github/workflows/README.md)与[测试](../test/README.md)；生成的报告不提交到本分支。

@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import pins from "../config/official-ts71-cli-cold-incremental.json";
 import { prepareReference } from "../scripts/reuse-official-ts71-reference.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
-import { coldIncrementalBuildInfo } from "../scripts/official-cli-cold-incremental.ts";
+import { coldIncrementalBuildInfo, verifyColdIncrementalReceipt } from "../scripts/official-cli-cold-incremental.ts";
+import { runProjectCli } from "../src/adapters/project-cli.ts";
 import { recoverHistoricalCliLinks } from "../scripts/official-cli-link-baselines.ts";
 import { rebaseCapturedVfs } from "../scripts/official-cli-sibling-inputs.ts";
 
@@ -44,3 +47,42 @@ test.skipIf(checkout === undefined)("pinned upstream baselines attest every capt
     expect(result.path.endsWith(".tsbuildinfo")).toBe(true);
   }
 }, 20_000);
+
+test("empty output with a missing or unversioned state file is a gap, not a clean comparison", async () => {
+  const input = { files: [{ path: "a.ts", text: "export {};" }], cwd: ".", invocation: { kind: "cli" as const, args: [] } };
+  const missing = await runProjectCli("cold-missing", input, {
+    invocation: () => ({ args: [process.execPath, "-e", ""], timeoutMs: 5_000, lastNormalExit: 2 }),
+    parse: () => ({ status: "ok", diagnostics: [], fullText: "" }),
+    verifyCompletion: ({ root }) => { verifyColdIncrementalReceipt(root, "tsconfig.tsbuildinfo", "7.1.0-beta"); },
+  });
+  expect(missing).toMatchObject({ status: "skip", executed: true, diagnostics: [],
+    skipReason: expect.stringContaining("候选执行证据不足") });
+  const root = mkdtempSync(join(tmpdir(), "tsc-cold-state-"));
+  writeFileSync(join(root, "tsconfig.tsbuildinfo"), JSON.stringify({ version: "6.0.3" }));
+  expect(() => verifyColdIncrementalReceipt(root, "tsconfig.tsbuildinfo", "7.1.0-beta")).toThrow("released compiler");
+  expect(() => verifyColdIncrementalReceipt(root, "missing.tsbuildinfo", "7.1.0-beta")).toThrow();
+});
+
+test("empty output with a newly written state file keeps the comparison eligible", async () => {
+  const input = { files: [{ path: "a.ts", text: "export {};" }], cwd: ".", invocation: { kind: "cli" as const, args: [] } };
+  let receipt: ReturnType<typeof verifyColdIncrementalReceipt> | undefined;
+  const outcome = await runProjectCli("cold-present", input, {
+    invocation: () => ({ args: [process.execPath, "-e",
+      "require('fs').writeFileSync('tsconfig.tsbuildinfo', JSON.stringify({ version: '7.1.0-beta' }))"], timeoutMs: 5_000, lastNormalExit: 2 }),
+    parse: () => ({ status: "ok", diagnostics: [], fullText: "" }),
+    verifyCompletion: ({ root }) => { receipt = verifyColdIncrementalReceipt(root, "tsconfig.tsbuildinfo", "7.1.0-beta"); },
+  });
+  expect(outcome).toMatchObject({ status: "ok", diagnostics: [], fullText: "" });
+  expect(receipt).toMatchObject({ path: "tsconfig.tsbuildinfo", version: "7.1.0-beta" });
+});
+
+test("a failed parse keeps its own reason and cannot become a cold-state pass", async () => {
+  const input = { files: [{ path: "a.ts", text: "export {};" }], cwd: ".", invocation: { kind: "cli" as const, args: [] } };
+  const outcome = await runProjectCli("cold-parse-gap", input, {
+    invocation: () => ({ args: [process.execPath, "-e", ""], timeoutMs: 5_000, lastNormalExit: 2 }),
+    parse: () => ({ status: "skip", reason: "unclassified trace output", diagnostics: [{ code: 2322 }] }),
+    verifyCompletion: () => { throw new Error("receipt check must not erase the parser reason"); },
+  });
+  expect(outcome).toMatchObject({ status: "skip", executed: true, diagnostics: [{ code: 2322 }],
+    skipReason: "unclassified trace output" });
+});

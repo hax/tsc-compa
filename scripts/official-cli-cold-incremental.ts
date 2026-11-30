@@ -1,8 +1,19 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import pins from "../config/official-ts71-cli-cold-incremental.json";
 import { sha256 } from "../src/provenance.ts";
 import type { CliCaptureCase, CliCaptureFile, CliInventoryRecord } from "./official-cli-inventory.ts";
+
+/** Verify the candidate actually wrote a new, plain state file at the pinned path. */
+export function verifyColdIncrementalReceipt(root: string, path: string, expectedVersion: string):
+  { path: string; sha256: string; version: string } {
+  const file = posix.join(root, path);
+  if (!lstatSync(file).isFile()) throw new Error("build-info is not a new plain file at the expected path");
+  const bytes = readFileSync(file);
+  const content = JSON.parse(bytes.toString("utf8"));
+  if (content?.version !== expectedVersion) throw new Error("new build-info does not identify the released compiler");
+  return { path, sha256: sha256(bytes), version: content.version };
+}
 
 /** A released CLI uses the incremental path itself when the original config calls
  * for it. A new build-info file in the initial official run proves that the same

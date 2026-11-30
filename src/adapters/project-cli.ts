@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializeProjectInput, type MaterializedProjectInput, type ProjectInput } from "../project-input.ts";
 import { isConfigurationRejection } from "../configuration-diagnostics.ts";
-import type { CaseOutcome, Diagnostic } from "../types.ts";
+import type { CaseOutcome, Diagnostic, FileExplanationEvidence } from "../types.ts";
 import { processFailure } from "./process-failure.ts";
 
 export interface ProjectCliInvocation {
@@ -28,8 +28,8 @@ export interface ProjectCliOptions {
 }
 
 export type ProjectCliParse =
-  | { status: "ok"; diagnostics: Diagnostic[]; fullText?: string; checkMs?: number; disposition?: "configuration-rejected"; configurationRejection?: CaseOutcome["configurationRejection"] }
-  | { status: "skip"; diagnostics?: Diagnostic[]; reason: string; message?: string }
+  | { status: "ok"; diagnostics: Diagnostic[]; fullText?: string; checkMs?: number; disposition?: "configuration-rejected"; configurationRejection?: CaseOutcome["configurationRejection"]; fileExplanation?: FileExplanationEvidence }
+  | { status: "skip"; diagnostics?: Diagnostic[]; reason: string; message?: string; fileExplanation?: FileExplanationEvidence }
   | { status: "crash"; diagnostics?: Diagnostic[]; reason: string; message?: string };
 
 export { isConfigurationRejection } from "../configuration-diagnostics.ts";
@@ -218,6 +218,7 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
       exitCode: r.status,
       rawOutput,
       ...(parsed.status !== "ok" && parsed.message !== undefined && { message: parsed.message }),
+      ...("fileExplanation" in parsed && parsed.fileExplanation !== undefined && { fileExplanation: parsed.fileExplanation }),
     };
     if (parsed.status === "ok") {
       return {
