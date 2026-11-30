@@ -67,6 +67,8 @@ export interface OfficialCompilerRunnerPlan {
   /** Original case files and links, before support-library relocation. */
   fixtureFiles: Readonly<Record<string, string>>;
   fixtureLinks: Readonly<Record<string, string>>;
+  /** Exact original unit bytes, base64, for the pinned invalid-UTF-8 shape only. */
+  fixtureBytes?: Readonly<Record<string, string>>;
   /**
    * 官方 runner 在发现输入文件含 `/.lib/` 时挂载的固定测试库。
    * 项目输入不能携带绝对虚拟路径，因此计划显式记录重基到 `.lib` 的结果；
@@ -121,6 +123,12 @@ export interface OfficialCompilerCaseSource {
   configuration?: string | null;
   /** 原始用例文本；给了它就不再读取 `corpusPath`。 */
   text?: string;
+  /**
+   * Exact source bytes for the pinned invalid-UTF-8 single-unit shape. When
+   * present, `text` must be the same bytes' lossy UTF-8 decoding used only to
+   * recover the official runner directives; it is never the Program input.
+   */
+  bytes?: Uint8Array;
   /** 可选 corpus 根；用于读取 `sourceId`，绝对路径不会进入 ProjectInput。 */
   corpusPath?: string;
   /**
@@ -136,6 +144,8 @@ export interface OfficialCompilerCaseSource {
   configurationOptions?: OfficialConfigurationOptions;
   /** The pinned Program supplies its options separately; do not encode test directives as CLI argv. */
   runnerProvidesProgramOptions?: boolean;
+  /** Restore the embedded config-parse tree without projecting its in-process invocation to CLI. */
+  restoreEmbeddedInput?: boolean;
   /** This adapter keeps the official virtual root, including absolute `/.lib` references. */
   preserveVirtualRoot?: boolean;
 }

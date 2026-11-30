@@ -43,6 +43,8 @@ bun scripts/official-ts71-watch-startup.ts /path/to/fixture-libs.json /path/to/p
 
 生产成功后，`Publish official coverage evidence` 核对运行来源，将逐案证据保存到公开报告数据分支，再重新部署 Pages。若存储或部署失败，可从默认分支手动运行发布任务并传入原生产 run ID，不用重跑评测。若生产任务本身失败，从默认分支发起新的收集任务；发布不接受同一 run 的重跑工件。页面单列不同官方类别、未覆盖阶段和逐案下载；外部候选评测仍走独立入口。
 
+TS 7.1 Program 的分母只包含官方会执行的配置。新快照的逐案下载中，`runnerExclusion` 记录单列官方排除的源用例或配置及原因；它们不计入测试器未覆盖。旧快照没有逐条排除记录时，页面会注明。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 PR 只运行 `smoke.yml` 的一份轻量检查：类型检查、单元测试、固定版本差异探针、五个项目输入校准例和稳定的 `compat-gate` 汇总。不上传 PR 工件。分支推送、合并和定时任务不再自动启动六档兼容性矩阵。
