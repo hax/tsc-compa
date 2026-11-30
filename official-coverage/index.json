@@ -39,6 +39,9 @@
         "referenceZero": 7360,
         "referenceNonzero": 6377
       },
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "release": null,
       "referenceChecks": null,
       "selfCalibration": null,
       "evidence": {
@@ -87,6 +90,9 @@
         "referenceZero": 5918,
         "referenceNonzero": 9055
       },
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "release": null,
       "referenceChecks": null,
       "selfCalibration": null,
       "evidence": {
@@ -128,6 +134,9 @@
       "counts": {
         "enumeratedInstances": 634
       },
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "release": null,
       "referenceChecks": {
         "executed": 634,
         "passed": 634,
@@ -174,6 +183,9 @@
       "counts": {
         "enumeratedInstances": 632
       },
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "release": null,
       "referenceChecks": {
         "executed": 632,
         "passed": 632,
@@ -187,6 +199,157 @@
         "bytes": 2877,
         "records": 632,
         "sha256": "7573a7f604a5ce0236bbe5e6000f9c116a7a54ecfe41331e944e38337b79b626"
+      }
+    },
+    {
+      "id": "transpile-5.9.3",
+      "kind": "transpile-reference",
+      "label": "TypeScript 5.9.3 · 官方 TranspileRunner 输出基线（参考）",
+      "version": "5.9.3",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "c63de15a992d37f0d6cec03ac7631872838602cb",
+        "tag": "v5.9.3",
+        "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+        "workflow": "official-js-reference"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": null,
+      "candidate": null,
+      "categories": [
+        {
+          "name": "transpile",
+          "instances": 37
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 37,
+        "comparedInstances": 0,
+        "uncoveredInstances": 37
+      },
+      "referenceOutcomes": {
+        "passed": 37,
+        "failed": 0,
+        "notRun": 0
+      },
+      "transpileSourceSha256": null,
+      "release": null,
+      "referenceChecks": null,
+      "selfCalibration": null,
+      "evidence": {
+        "file": "evidence/transpile-5.9.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 2255,
+        "records": 37,
+        "sha256": "e784e4f79133f4c4f5de19712b5488cf8d514dacffcb59c73f65847f25ce2b43"
+      }
+    },
+    {
+      "id": "transpile-6.0.3",
+      "kind": "transpile-reference",
+      "label": "TypeScript 6.0.3 · 官方 TranspileRunner 输出基线（参考）",
+      "version": "6.0.3",
+      "generatedAt": "2026-11-29T18:48:34Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "050880ce59e30b356b686bd3144efe24f875ebc8",
+        "tag": "v6.0.3",
+        "runnerSha256": "515554e08cfa2887a10c2d357e3515068788d427af4053e7db016de98350bb94",
+        "workflow": "official-js-reference"
+      },
+      "producer": {
+        "runId": 46297314706,
+        "runAttempt": 1,
+        "createdAt": "2026-11-29T18:48:34Z",
+        "workflow": ".github/workflows/official-coverage-evidence.yml",
+        "headSha": "621a6fc68c44aff523e8423651a7d18e782d315e"
+      },
+      "fixture": null,
+      "candidate": null,
+      "categories": [
+        {
+          "name": "transpile",
+          "instances": 37
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 37,
+        "comparedInstances": 0,
+        "uncoveredInstances": 37
+      },
+      "referenceOutcomes": {
+        "passed": 37,
+        "failed": 0,
+        "notRun": 0
+      },
+      "transpileSourceSha256": null,
+      "release": null,
+      "referenceChecks": null,
+      "selfCalibration": null,
+      "evidence": {
+        "file": "evidence/transpile-6.0.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 2246,
+        "records": 37,
+        "sha256": "59bd7edc986be197ecedb322da4f6a926339339b2a5b7132b199e8665427ab03"
+      }
+    },
+    {
+      "id": "transpile-7.1.0-beta",
+      "kind": "transpile-reference",
+      "label": "TypeScript 7.1.0-beta · 官方 TranspileRunner 输出基线（参考）",
+      "version": "7.1.0-beta",
+      "generatedAt": "2026-11-29T17:18:51Z",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+        "tag": null,
+        "runnerSha256": null,
+        "workflow": "official-ts71-transpile"
+      },
+      "producer": null,
+      "fixture": null,
+      "candidate": null,
+      "categories": [
+        {
+          "name": "transpile",
+          "instances": 41
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 41,
+        "comparedInstances": 0,
+        "uncoveredInstances": 41
+      },
+      "referenceOutcomes": {
+        "passed": 41,
+        "failed": 0,
+        "notRun": 0
+      },
+      "transpileSourceSha256": "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2",
+      "release": {
+        "sourceBlob": "config/evidence/ts71/transpile.json.gz",
+        "sourceSha256": "84381544f1ba7532f3f20ff7167beccd3eea3828824cf8fe04015ce00d9a3d8e",
+        "runId": 46288892782,
+        "artifactId": 15321232046,
+        "artifactMember": "transpile-inventory.json",
+        "artifactZipSha256": "b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f"
+      },
+      "referenceChecks": null,
+      "selfCalibration": null,
+      "evidence": {
+        "file": "evidence/transpile-7.1.0-beta.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 3917,
+        "records": 41,
+        "sha256": "40d09cfb2a89507923f95ebd017e45962920838a614e941e3772e5d178d299cc"
       }
     },
     {
@@ -245,6 +408,9 @@
           "diagnostics": 0
         }
       },
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "release": null,
       "referenceChecks": null,
       "selfCalibration": {
         "status": "verified",
@@ -338,6 +504,9 @@
           "diagnostics": 5
         }
       },
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "release": null,
       "referenceChecks": null,
       "selfCalibration": {
         "status": "verified",
@@ -354,5 +523,6 @@
         "sha256": "4148544d114b4d6bbc93de379df39a61310523c2e4a2e038597b7bbf336329e6"
       }
     }
-  ]
+  ],
+  "gaps": []
 }
