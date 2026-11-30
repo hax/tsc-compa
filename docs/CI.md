@@ -27,6 +27,14 @@ Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-
 
 历史 Watch inventory 的 SHA-256 是 `0aa207ee…dea6`，不同于当前 CLI reference lock 的 `99a15517…c3f4`。前者是产生这批 phase 观察的历史生产输入，后者是独立运行时用于核对同一 107 个 ID 的输入；两者分开校验，不互相冒充。可移植的锁定输入包括 manifest 摘要和完整 ID 集摘要、真实 runner／testmain／probe 字节、原始与压缩证据摘要，以及真实 baseline 哈希表；`verify-history <pinned-checkout>` 固定从仓库锁读取这些值，不接受调用方传入任意 SHA。
 
+使用已验证的 CLI 测试库交付工件，在 macOS 或 Linux 本地重放不进入持续监听的命令（需要 Python 3 分配真实伪终端）：
+
+```sh
+bun scripts/official-ts71-watch-startup.ts /path/to/fixture-libs.json /path/to/pinned-TypeScript /tmp/watch-startup.json
+```
+
+报告核对退出码、原始终端输出和项目文件。创建配置和拒绝无效参数属于 CLI 启动行为，不等于监听行为；需要模拟事件和逐阶段监听注册的 104 条仍逐案标为未覆盖。
+
 ### 公开官方覆盖证据
 
 从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program、真实 CLI 和缓存参考校验器。TranspileRunner 子任务只校验 0788bb0 锁定的既有官方记录，不构建 Go；CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
