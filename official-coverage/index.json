@@ -39,6 +39,7 @@
         "referenceZero": 7360,
         "referenceNonzero": 6377
       },
+      "runnerExclusions": null,
       "referenceOutcomes": null,
       "transpileSourceSha256": null,
       "release": null,
@@ -90,6 +91,7 @@
         "referenceZero": 5918,
         "referenceNonzero": 9055
       },
+      "runnerExclusions": null,
       "referenceOutcomes": null,
       "transpileSourceSha256": null,
       "release": null,
@@ -134,6 +136,7 @@
       "counts": {
         "enumeratedInstances": 634
       },
+      "runnerExclusions": null,
       "referenceOutcomes": null,
       "transpileSourceSha256": null,
       "release": null,
@@ -183,6 +186,7 @@
       "counts": {
         "enumeratedInstances": 632
       },
+      "runnerExclusions": null,
       "referenceOutcomes": null,
       "transpileSourceSha256": null,
       "release": null,
@@ -199,6 +203,138 @@
         "bytes": 2877,
         "records": 632,
         "sha256": "7573a7f604a5ce0236bbe5e6000f9c116a7a54ecfe41331e944e38337b79b626"
+      }
+    },
+    {
+      "kind": "js-projects-calibration",
+      "version": "5.9.3",
+      "label": "TypeScript 5.9.3 · ProjectRunner 诊断自校准",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "c63de15a992d37f0d6cec03ac7631872838602cb",
+        "tag": "v5.9.3",
+        "runnerSha256": "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca",
+        "workflow": "local-projectrunner-replay"
+      },
+      "candidate": {
+        "adapter": "js-project-runner",
+        "version": "5.9.3",
+        "compilerSha256": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675"
+      },
+      "categories": [
+        {
+          "name": "project",
+          "instances": 634
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 634,
+        "executionGatedInstances": 0,
+        "plannedInstances": 634,
+        "restoredInstances": 634,
+        "executedInstances": 634,
+        "comparedInstances": 634,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 0,
+        "uncoveredByStage": {
+          "input": 0,
+          "invocation": 0,
+          "reference": 0,
+          "diagnostics": 0
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 634,
+        "fail": 0,
+        "otherFailures": [],
+        "differences": []
+      },
+      "fixture": null,
+      "projectCalibrationEvidence": {
+        "captureSha256": "f0dd134d16ae30592cc5bfbfda6a2b91d64a0601e117aaff661df7a1e4d69b22",
+        "replaySha256": "85da8b484a978531911be61eda85d5ecbded3bc22609274aec520b9df7866575"
+      },
+      "producer": null,
+      "id": "js-projects-calibration-5.9.3",
+      "generatedAt": "2026-11-30T14:12:59.393Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/js-projects-calibration-5.9.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 3022,
+        "records": 634,
+        "sha256": "7b534138d7a3cd1c546e276c6302ad604803dc25c7482a23b79ed052078926d4"
+      }
+    },
+    {
+      "kind": "js-projects-calibration",
+      "version": "6.0.3",
+      "label": "TypeScript 6.0.3 · ProjectRunner 诊断自校准",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "050880ce59e30b356b686bd3144efe24f875ebc8",
+        "tag": "v6.0.3",
+        "runnerSha256": "5f599342d964cb22e339f12f0d5f6310f7eb819646d44ab9ddbeeadb6aa890a1",
+        "workflow": "local-projectrunner-replay"
+      },
+      "candidate": {
+        "adapter": "js-project-runner",
+        "version": "6.0.3",
+        "compilerSha256": "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39"
+      },
+      "categories": [
+        {
+          "name": "project",
+          "instances": 632
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 632,
+        "executionGatedInstances": 0,
+        "plannedInstances": 632,
+        "restoredInstances": 632,
+        "executedInstances": 632,
+        "comparedInstances": 632,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 0,
+        "uncoveredByStage": {
+          "input": 0,
+          "invocation": 0,
+          "reference": 0,
+          "diagnostics": 0
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 632,
+        "fail": 0,
+        "otherFailures": [],
+        "differences": []
+      },
+      "fixture": null,
+      "projectCalibrationEvidence": {
+        "captureSha256": "246f1b676efafd346610e03292ada879b615a50122931d3318158c8a04e72199",
+        "replaySha256": "94d97cb5f9ab2b0bd50092055f2ea611d3df9fb6892bae618ee6a6d1632d2263"
+      },
+      "producer": null,
+      "id": "js-projects-calibration-6.0.3",
+      "generatedAt": "2026-11-30T14:12:59.393Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/js-projects-calibration-6.0.3.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 3007,
+        "records": 632,
+        "sha256": "941f7ee732b2ad8bb0e138cbd05dde94ef7bc9b6935070cf011355e6a5a0621c"
       }
     },
     {
@@ -234,6 +370,7 @@
         "comparedInstances": 0,
         "uncoveredInstances": 37
       },
+      "runnerExclusions": null,
       "referenceOutcomes": {
         "passed": 37,
         "failed": 0,
@@ -284,6 +421,7 @@
         "comparedInstances": 0,
         "uncoveredInstances": 37
       },
+      "runnerExclusions": null,
       "referenceOutcomes": {
         "passed": 37,
         "failed": 0,
@@ -328,6 +466,7 @@
         "comparedInstances": 0,
         "uncoveredInstances": 41
       },
+      "runnerExclusions": null,
       "referenceOutcomes": {
         "passed": 41,
         "failed": 0,
@@ -408,6 +547,7 @@
           "diagnostics": 0
         }
       },
+      "runnerExclusions": null,
       "referenceOutcomes": null,
       "transpileSourceSha256": null,
       "release": null,
@@ -504,6 +644,7 @@
           "diagnostics": 5
         }
       },
+      "runnerExclusions": null,
       "referenceOutcomes": null,
       "transpileSourceSha256": null,
       "release": null,
