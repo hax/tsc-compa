@@ -22,3 +22,11 @@ test("an unverified scope or a missing reference cannot claim complete coverage"
   expect(coverageHeadline(measured)).toStartWith("覆盖不完整");
   expect(() => countCoverage([], 2)).toThrow("not reconciled");
 });
+
+
+test("a verified official shard names its denominator without claiming unobserved IDs", () => {
+  const measured = countCoverage([{ ...restored, result: "compared" }], null);
+  measured.officialShard = { id: "2/3", totalInstances: 4 };
+  expect(coverageHeadline(measured)).toStartWith("覆盖不完整｜官方实例总数 4｜本次分片 2/3：1 条｜其余分片 3 条未在本报告核对");
+  expect(measured.uncovered).toBe(0);
+});

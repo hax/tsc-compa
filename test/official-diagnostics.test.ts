@@ -36,3 +36,36 @@ test("old JS runner's TS-1 phase note is an opt-in baseline record", () => {
   expect(legacy).toMatchObject({ status: "ok", diagnostics: [{ code: -1, category: 1, location: null }, { code: 2322, line: 0, col: 0 }] });
   expect(readOfficialDiagnostics("error TS-1: unrelated", undefined, { legacyJsPhaseNote: true }).status).toBe("unsupported");
 });
+
+
+test("only the legacy JS reference accepts the colored related location, snippet, and following message", () => {
+  const color = (n: number, text: string) => `\x1b[${n}m${text}\x1b[0m`;
+  const loc = (file: string) => `${color(96, file)}:${color(93, "1")}:${color(93, "2")}`;
+  const content = [
+    `${loc("a.js")} - ${color(91, "error")}${color(90, " TS2300: ")}Duplicate.`,
+    `${color(7, "1")} Foo`, `${color(7, " ")} ${color(91, " ~")}`,
+    `  ${loc("b.js")}`, `    ${color(7, "1")} Foo`, `    ${color(7, " ")} ${color(96, " ~")}`,
+    "    Other declaration.", "", "==== a.js (1 errors) ====", "    Foo", "Found 1 error."
+  ];
+  const read = (lines: string[]) => readOfficialDiagnostics(lines.join("\r\n"), undefined, { legacyJsPretty: true });
+  expect(read(content)).toMatchObject({ status: "ok", diagnostics: [{ file: "a.js", code: 2300,
+    related: [{ file: "b.js", line: 0, col: 1, message: "Other declaration." }] }] });
+  expect(readOfficialDiagnostics(content.join("\n"))).toMatchObject({ status: "unsupported" });
+  expect(read(content.filter((line) => !line.includes("Other declaration.")))).toMatchObject({ status: "unsupported" });
+  expect(read(content.slice(0, 7))).toMatchObject({ status: "unsupported" });
+});
+
+
+test("old JS built-in-library placeholders preserve known fields without supplying a position", () => {
+  const input = "a.ts(1,1): error TS2300: duplicate\r\nlib.es5.d.ts(--,--): error TS2300: duplicate\r\n==== a.ts (1 errors) ====\r\n";
+  const old = (text: string) => readOfficialDiagnostics(text, undefined, { legacyJsLibPosition: true });
+  expect(readOfficialDiagnostics(input).status).toBe("unsupported");
+  const parsed = old(input);
+  expect(parsed).toMatchObject({ status: "ok", diagnostics: [{ code: 2300, line: 0, col: 0 }, { file: "lib.es5.d.ts", code: 2300, message: "duplicate" }] });
+  if (parsed.status !== "ok") return;
+  expect(parsed.diagnostics[1]).not.toHaveProperty("line");
+  expect(parsed.diagnostics[1]).not.toHaveProperty("col");
+  expect(parsed.diagnostics[1]).not.toHaveProperty("location");
+  expect(old(input.replace("lib.es5.d.ts", "src/a.ts")).status).toBe("unsupported");
+  expect(old(input.replace("--,--", "0,--")).status).toBe("unsupported");
+});

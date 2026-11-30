@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import Module from "node:module";
 import { dirname } from "node:path";
 import { phaseObserver } from "../../src/official-js-phase-observer.mjs";
+import { observeJsCaseVfs } from "./official-js-vfs-observation.mjs";
 
 function replaceOnce(source, from, to) {
   if (!source.includes(from) || source.indexOf(from) !== source.lastIndexOf(from)) throw new Error(`phase hook not unique: ${from}`);
@@ -40,6 +41,7 @@ export function loadPhaseRunner(entry, source, scratch) {
   let observer;
   let observing = false;
   const configInputs = new Map();
+  let documents, inputObservation;
   const api = {
     localBaseline(file) {
       if (file.split(/[\\/]/).includes("..") || /^[\\/]/.test(file)) throw new Error("invalid local baseline path");
@@ -54,7 +56,17 @@ export function loadPhaseRunner(entry, source, scratch) {
           fileNames: [...fileNames] });
       }
     },
-    begin() { observing = true; phases = { status: "uncovered", reason: "compilerImpl did not finish a Program" }; },
+    begin(files) {
+      documents = files;
+      inputObservation = undefined;
+      observing = true;
+      phases = { status: "uncovered", reason: "compilerImpl did not finish a Program" };
+    },
+    inputs(host) {
+      if (!observing || inputObservation !== undefined) return;
+      try { inputObservation = observeJsCaseVfs(globalThis.ts, host.vfs, documents); }
+      catch (error) { inputObservation = { error: error.message }; }
+    },
     take() { observing = false; return phases; },
     call(method, ...args) {
       if (observing) try {
@@ -89,7 +101,7 @@ export function loadPhaseRunner(entry, source, scratch) {
     });
     patched = patch(patched, "compileFiles", "69d519f7b2a599f80df1a52d730a816919c33e02398a5121c8a489271a5367d7", (body) => {
       const before = (line, hook) => { body = replaceOnce(body, line, `${hook};\n  ${line}`); };
-      before("const skipErrorComparison =", tap("start", "!!captureSuggestions"));
+      before("const skipErrorComparison =", `globalThis.${slot}.inputs(host); ${tap("start", "!!captureSuggestions")}`);
       before("let preErrors =", tap("program", '"pre", preProgram, host'));
       before("const program = createProgram", `if (preProgram) ${tap("end", "preProgram, preErrors")}`);
       before("const emitResult =", tap("program", '"post", program, host'));
@@ -106,7 +118,7 @@ export function loadPhaseRunner(entry, source, scratch) {
   mod.filename = entry;
   mod.paths = Module._nodeModulePaths(dirname(entry));
   mod._compile(code, entry);
-  return { harness: mod.exports, configInput: (fileName) => configInputs.get(fileName), begin: () => api.begin(), take: () => {
+  return { harness: mod.exports, configInput: (fileName) => configInputs.get(fileName), begin: (files) => api.begin(files), inputObservation: () => inputObservation, take: () => {
     const observation = api.take();
     return unavailable === undefined ? observation : { status: "uncovered", reason: unavailable };
   } };

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type ts from "typescript-6-0";
@@ -7,7 +7,7 @@ import { diagnosticOf, phaseObserver } from "./official-js-phase-observer.mjs";
 import { jsProgramDirname, jsProgramDiskRoot, normalizedAbsolutePath, type OfficialJsProgramInput } from "./official-js-program.ts";
 import { validateJsPhaseTrace, type JsPhaseDiagnostic, type JsPhasesObserved } from "./official-js-phases.ts";
 import { sha256 } from "./provenance.ts";
-import { officialJsVfs } from "./official-js-vfs.ts";
+import { officialJsVfs, type JsVirtualMountFiles } from "./official-js-vfs.ts";
 import type { Diagnostic, RelatedDiagnostic } from "./types.ts";
 
 export type JsCompiler = typeof ts & {
@@ -18,22 +18,74 @@ export type JsCompiler = typeof ts & {
     includes: readonly string[] | undefined, caseSensitive: boolean, cwd: string, depth: number | undefined,
     entries: (path: string) => { files: readonly string[]; directories: readonly string[] }, realpath: (path: string) => string): string[];
   convertToOptionsWithAbsolutePaths(options: ts.CompilerOptions, normalize: (path: string) => string): ts.CompilerOptions;
+  optionDeclarations: readonly JsHarnessOption[];
+  parseListTypeOption(option: JsHarnessOption, value: string, errors: ts.Diagnostic[]): ts.CompilerOptionsValue;
+  parseCustomTypeOption(option: JsHarnessOption, value: string, errors: ts.Diagnostic[]): ts.CompilerOptionsValue;
 };
+
+type JsHarnessOption = { name: string; type: string | ReadonlyMap<string, number | string> };
 
 export const jsCandidates = { "5.9.3": "typescript-5-9", "6.0.3": "typescript-6-0" } as const;
 
-// These settings are either already represented in the captured input or do
-// not affect this diagnostic operation. Unrecognized settings go to the
-// candidate parser, never to a permissive conversion/ignore list.
+// These harness settings control the captured file tree, diagnostic phases,
+// or presentation rather than the candidate compiler's option object.
 const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferences", "notypesandsymbols", "fullemitpaths", "reportdiagnostics", "capturesuggestions", "currentdirectory", "usecasesensitivefilenames", "link", "symlink"]);
 const portableVirtualPath = (path: string) => !path.includes("\0") && !/^[\\/]{2}|^[A-Za-z]:(?![\\/])/.test(path);
 const isCanonicalVirtualPath = (path: string) => /^(?:[A-Za-z]:)?\/(?!\/)/.test(path) && !path.includes("\\") && !path.includes("\0") &&
   normalizedAbsolutePath(path, undefined) === path;
-const specialSettings = new Set(["libfiles", "includebuiltfile", "typescriptversion", "project"]);
+const legacyMountedRoots = new Map([["libfiles", "libFiles"], ["includebuiltfile", "includeBuiltFile"]]);
+const legacyExtraDeclarations: JsHarnessOption[] = [...legacyMountedRoots.values()].map((name) => ({ name, type: "string" }));
+const specialSettings = new Set(["project"]);
 
-export function jsCandidateArgv(input: OfficialJsProgramInput) {
-  return [...(input.options.configFile === null ? ["--noResolve", "false"] : []),
-    ...Object.entries(input.options.harness).flatMap(([name, value]) => harnessMetadata.has(name.toLowerCase()) ? [] : [`--${name}`, value])];
+function mountedRootNames(input: OfficialJsProgramInput, options: Readonly<ts.CompilerOptions>): string[] {
+  if (input.corpus !== "5.9.3") return [];
+  const names = (path: "/.ts" | "/.lib", entries: readonly string[]) => entries.map((entry) => {
+    const mount = input.hostMounts.find((m) => m.path === path);
+    if (!entry || /[\\\0]/.test(entry) || entry.split("/").some((part) => !part || part === "." || part === "..") || !mount?.files.includes(entry)) {
+      throw new Error(`explicit root ${path}/${entry} is not in the verified official mount`);
+    }
+    return `${path}/${entry}`;
+  });
+  return [
+    ...names("/.ts", typeof options.includeBuiltFile === "string" && options.includeBuiltFile ? [options.includeBuiltFile] : []),
+    ...names("/.lib", typeof options.libFiles === "string" && options.libFiles ? options.libFiles.split(",") : []),
+  ];
+}
+
+// harnessIO.ts sets in-process options from @ directives. This is not the
+// command-line parser: for example `composite: true` is valid here, and the
+// runner interprets a boolean directive as true only for the string "true".
+// Enum/list conversion still uses the release compiler's own declarations
+// and functions; we do not copy resolved numeric values from the capture.
+function parseHarnessSettings(ts: JsCompiler, input: OfficialJsProgramInput) {
+  const harnessOptions: JsHarnessOption[] = ["allowNonTsExtensions", "suppressOutputPathCheck", "noErrorTruncation"]
+    .map((name) => ({ name, type: "boolean" }));
+  if (input.corpus === "5.9.3") harnessOptions.push(...legacyExtraDeclarations);
+  const declarations = new Map([...harnessOptions, ...ts.optionDeclarations].map((option) => [option.name.toLowerCase(), option]));
+  const settings = Object.entries(input.options.harness).filter(([key]) => key !== "typeScriptVersion" && !harnessMetadata.has(key.toLowerCase()));
+  const options: ts.CompilerOptions = input.options.configFile === null ? { noResolve: false } : {};
+  const errors: ts.Diagnostic[] = [];
+  for (const [key, raw] of settings) {
+    const option = declarations.get(key.toLowerCase());
+    if (option === undefined) return { problem: `the release compiler has no option declaration for ${key}`, errors } as const;
+    const { type } = option;
+    let value: ts.CompilerOptionsValue;
+    switch (type) {
+      case "boolean": value = raw.toLowerCase() === "true"; break;
+      case "string": value = raw; break;
+      case "number":
+        value = Number.parseInt(raw, 10);
+        if (Number.isNaN(value)) return { problem: `expected a number for ${key}`, errors } as const;
+        break;
+      case "list": case "listOrElement": value = ts.parseListTypeOption(option, raw, errors); break;
+      default:
+        if (typeof type === "string") return { problem: `unverified option type ${type} for ${key}`, errors } as const;
+        value = ts.parseCustomTypeOption(option, raw, errors);
+    }
+    if (errors.length !== 0) return { problem: `the release compiler rejected ${key}`, errors } as const;
+    options[option.name] = value;
+  }
+  return { options, settings } as const;
 }
 
 export function jsCandidateInputGap(input: OfficialJsProgramInput): string | undefined {
@@ -51,7 +103,8 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
     }
   }
   if (input.programRoots.length === 0) return "empty-roots: the runner may discover a project";
-  const unsupported = Object.keys(input.options.harness).filter((key) => specialSettings.has(key.toLowerCase()));
+  const unsupported = Object.keys(input.options.harness).filter((key) => specialSettings.has(key.toLowerCase()) ||
+    (input.corpus !== "5.9.3" && legacyMountedRoots.has(key.toLowerCase())));
   if (unsupported.length !== 0) return `unsupported-invocation: ${unsupported.join(", ")}`;
   const mounts = ["/.ts", "/.lib", "/.projects"];
   const mounted = (path: string) => {
@@ -74,18 +127,39 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
   })) {
     return "unrestored-path: unsupported virtual link or link overriding a host mount";
   }
+  const deliveredRootSteps = input.rootTransform.filter(({ kind }) => kind !== "json-filtered");
   if (!isCanonicalVirtualPath(input.vfsCwd) || mounted(input.vfsCwd) ||
       input.tree.some(({ unitName }) => !isCanonicalVirtualPath(unitName) || mounted(unitName)) ||
-      input.programRoots.some((path) => !validPath(path) || mounted(absolute(path)))) {
+      input.rootFiles.some((path) => !validPath(path) || mounted(absolute(path))) ||
+      input.programRoots.some((path, index) => !validPath(path) || mounted(absolute(path)) &&
+        !(input.corpus === "5.9.3" && ["built-file", "test-lib"].includes(deliveredRootSteps[index]?.kind ?? "")))) {
     return "unrestored-path: unsupported virtual path or explicit host-mount entry";
   }
 }
 
-/** Use the reference harness mounts, not the npm candidate's default library bytes. */
-export function restoreJsMounts(input: OfficialJsProgramInput, checkout: string): Map<string, string> {
-  const files = new Map<string, string>();
+export class OfficialJsMountError extends Error {}
+
+const runnerMounts = [["/.ts", "built/local"], ["/.lib", "tests/lib"], ["/.projects", "tests/projects"]] as const;
+export type JsMountFile = { virtualPath: string; hostPath: string; sha256: string };
+
+function readMountFile(path: string): Buffer {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("mount entry is not a plain file");
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
+}
+
+/** Verify the entire shared mount tree once in the shard parent. Workers see
+ * only these names and verify the bytes of every file they actually read. */
+export function verifyJsMounts(mounts: OfficialJsProgramInput["hostMounts"], checkout: string): JsMountFile[] {
+  const files: JsMountFile[] = [];
   function walk(directory: string, prefix = ""): string[] {
-    if (prefix === "" && !existsSync(directory)) return [];
+    if (prefix === "") {
+      const stat = lstatSync(directory, { throwIfNoEntry: false });
+      if (stat === undefined) return [];
+      if (!stat.isDirectory() || realpathSync(directory) !== directory) throw new Error(`mount root is not a plain directory: ${directory}`);
+    }
     return readdirSync(join(directory, prefix), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
       .flatMap((entry) => {
         const name = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -94,30 +168,58 @@ export function restoreJsMounts(input: OfficialJsProgramInput, checkout: string)
         return [name];
       });
   }
-  const expected = [["/.ts", "built/local"], ["/.lib", "tests/lib"], ["/.projects", "tests/projects"]] as const;
-  if (input.hostMounts.length !== expected.length) throw new Error("missing official mount identity");
-  for (const [path, source] of expected) {
-    const mount = input.hostMounts.find((m) => m.path === path && m.source === source);
+  if (mounts.length !== runnerMounts.length) throw new Error("missing official mount identity");
+  for (const [path, source] of runnerMounts) {
+    const mount = mounts.find((m) => m.path === path && m.source === source);
     if (!mount) throw new Error(`missing official mount ${path}`);
     const directory = join(checkout, source);
     const names = walk(directory);
-    // The verifier normalizes membership order; the digest retains the capture's traversal order.
     if (!isDeepStrictEqual([...names].sort(), [...mount.files].sort())) throw new Error(`official mount membership changed: ${path}`);
     const digest = createHash("sha256");
     for (const name of names) {
-      const bytes = readFileSync(join(directory, name));
+      const hostPath = join(directory, name);
+      const bytes = readMountFile(hostPath);
       digest.update(`${name.length}:`).update(name).update(bytes).update("\n");
-      files.set(`${path}/${name}`, bytes.toString("utf8"));
+      files.push({ virtualPath: `${path}/${name}`, hostPath, sha256: sha256(bytes) });
     }
     if ((names.length ? digest.digest("hex") : null) !== mount.treeSha256) throw new Error(`official mount bytes changed: ${path}`);
   }
   return files;
 }
 
+/** Per worker, cache content only after its digest matches the parent receipt. */
+export function lazyJsMounts(files: readonly JsMountFile[]): JsVirtualMountFiles {
+  const entries = new Map(files.map((file) => [file.virtualPath, file]));
+  if (entries.size !== files.length) throw new Error("duplicate virtual mount file");
+  const loaded = new Map<string, string>();
+  return {
+    paths: [...entries.keys()],
+    read(path) {
+      const file = entries.get(path);
+      if (!file) throw new OfficialJsMountError(`unverified mount entry: ${path}`);
+      let text = loaded.get(path);
+      if (text !== undefined) return text;
+      let bytes: Buffer;
+      try {
+        if (realpathSync(file.hostPath) !== file.hostPath) {
+          throw new Error("no longer a plain file at the verified location");
+        }
+        bytes = readMountFile(file.hostPath);
+        if (sha256(bytes) !== file.sha256) throw new Error("byte digest differs");
+      } catch (error) {
+        throw new OfficialJsMountError(`official mount changed after validation: ${path}: ${String(error)}`);
+      }
+      text = bytes.toString("utf8");
+      loaded.set(path, text);
+      return text;
+    },
+  };
+}
+
 export type JsCandidateRun =
   | { status: "uncovered"; stage: "input" | "invocation"; reason: string; parseErrors?: JsPhaseDiagnostic[] }
   | { status: "executed"; reason: string }
-  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; argv: string[]; config?: ConfigEvidence };
+  | { status: "executed"; phases: JsPhasesObserved; actual: Diagnostic[]; options: ts.CompilerOptions; settings: readonly (readonly [string, string])[]; typeScriptVersion?: string; config?: ConfigEvidence };
 
 function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: string) => string | undefined) {
   const path = d.file === null ? null : normalizedAbsolutePath(d.file, cwd);
@@ -136,16 +238,28 @@ function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: st
     return root.toLowerCase() === cwdRoot.toLowerCase() ? posix.relative(`/${cwd.slice(cwdRoot.length)}`, `/${path.slice(root.length)}`) : path;
   };
   return { code: d.code, category: d.category, ...(path === null ? { location: null } : { file: relative(path) }),
-    ...(d.start === null ? { location: null } : { ...position(d.start),
+    // Some native related diagnostics carry an offset but no source file.
+    // Preserve the raw offset, but don't attach it to the parent's file.
+    ...(path === null || d.start === null ? { location: null } : { ...position(d.start),
       ...(d.length === null ? {} : { width: d.length, end: position(d.start + d.length) }) }),
     message: d.message, messageChain: d.messageChain, attributes: d.attributes } as const;
 }
 
-export function jsPhaseDiagnostics(trace: { diagnostics: readonly JsPhaseDiagnostic[] }, cwd: string, files: Map<string, string>,
-  config?: { path: string; text: string }, readVirtual?: (path: string) => string | undefined): Diagnostic[] {
-  const read = (path: string) => config?.path === path ? config.text : readVirtual === undefined ? files.get(path)?.replace(/^\uFEFF/, "") : readVirtual(path);
+export function jsPhaseDiagnostics(trace: { diagnostics: readonly JsPhaseDiagnostic[]; sources?: JsPhasesObserved["post"]["sources"] },
+  cwd: string, files: Map<string, string>, config?: { path: string; text: string }, readVirtual?: (path: string) => string | undefined): Diagnostic[] {
+  const raw = (path: string) => readVirtual === undefined ? files.get(path)?.replace(/^\uFEFF/, "") : readVirtual(path);
+  const redirects = new Map((trace.sources ?? []).flatMap(({ file, sha256: digest, redirect }) => redirect === undefined ? [] :
+    [[normalizedAbsolutePath(file, cwd), { target: normalizedAbsolutePath(redirect.target, cwd), digest }] as const]));
+  const read = (path: string) => {
+    if (config?.path === path) return config.text;
+    const redirect = redirects.get(path);
+    if (redirect === undefined) return raw(path);
+    const text = raw(redirect.target);
+    if (text === undefined || sha256(text) !== redirect.digest) throw new Error(`unverified diagnostic redirection for ${path}`);
+    return text;
+  };
   return trace.diagnostics.filter(({ code }) => code !== -1).map((d) => ({ ...normalizedDiagnostic(d, cwd, read),
-    related: d.related.map((item): RelatedDiagnostic => normalizedDiagnostic(item, cwd, read)), raw: d }));
+    related: d.related.map((item): RelatedDiagnostic => ({ ...normalizedDiagnostic(item, cwd, read), raw: item })), raw: d }));
 }
 
 export function jsInputFiles(input: OfficialJsProgramInput, mounted: Map<string, string>) {
@@ -168,14 +282,13 @@ type ConfigEvidence = {
 /** Replay the two input stages of the pinned JS test runner. Only the
  * candidate compiler interprets the JSON and computes the files it includes. */
 function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: ReadonlyMap<string, string>):
-  { parseErrors: JsPhaseDiagnostic[] } | { argv: string[]; roots: readonly string[]; options: ConfigOptions; config?: ConfigEvidence } {
-  const argv = jsCandidateArgv(input);
-  const parsed = ts.parseCommandLine(argv, () => undefined);
-  if (parsed.errors.length || parsed.fileNames.length) return { parseErrors: parsed.errors.map((d) => diagnosticOf(ts, d)) };
+  { parseProblem: string; parseErrors: JsPhaseDiagnostic[] } | { settings: readonly (readonly [string, string])[]; roots: readonly string[]; options: ConfigOptions; config?: ConfigEvidence } {
+  const parsed = parseHarnessSettings(ts, input);
+  if (parsed.problem !== undefined) return { parseProblem: parsed.problem, parseErrors: parsed.errors.map((d) => diagnosticOf(ts, d)) };
   const cwd = input.vfsCwd;
   const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
   let options: ConfigOptions = { newLine: ts.NewLineKind.CarriageReturnLineFeed, skipDefaultLibCheck: true, noErrorTruncation: true };
-  let roots = input.programRoots;
+  let roots = input.rootFiles.filter((name) => !/\.json$/i.test(name));
   let config: ConfigEvidence | undefined;
   const document = input.options.configDocument;
   if (document !== undefined) {
@@ -246,7 +359,8 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
     Object.defineProperty(options, "configFile", { value: attached, enumerable: false });
   }
   Object.assign(options, ts.convertToOptionsWithAbsolutePaths({ ...options, ...parsed.options }, absolute));
-  return { argv, roots, options, config };
+  roots = [...roots, ...mountedRootNames(input, options)];
+  return { settings: parsed.settings, roots, options, config };
 }
 
 /** Validate the input projection against the reference runner, never using its
@@ -254,7 +368,7 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
 export function jsReferenceProjectionGap(ts: JsCompiler, input: OfficialJsProgramInput): string | undefined {
   try {
     const prepared = candidateProgram(ts, input, jsInputFiles(input, new Map()));
-    if (!("options" in prepared)) return "reference settings have no faithful parser projection";
+    if (!("options" in prepared)) return `reference settings have no faithful parser projection: ${prepared.parseProblem}`;
     const { options, roots, config } = prepared;
     const seen = Object.fromEntries(Object.entries(input.options.effective).filter(([key]) => !harnessMetadata.has(key.toLowerCase())));
     if (!isDeepStrictEqual(seen, options)) return "parser projection changed the reference runner's in-process options";
@@ -271,22 +385,23 @@ export function jsReferenceProjectionGap(ts: JsCompiler, input: OfficialJsProgra
 
 /** Separate Programs with the *same* compiler host, as in compilerImpl.ts. */
 export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput, files: Map<string, string>,
-  onCandidateStart?: () => void): JsCandidateRun {
+  onCandidateStart?: () => void, mounts?: JsVirtualMountFiles, onCandidateReturn?: () => void): JsCandidateRun {
   const reason = jsCandidateInputGap(input);
   if (reason !== undefined) return { status: "uncovered", stage: "input", reason };
   let vfs;
-  try { vfs = officialJsVfs(input, files); }
+  try { vfs = officialJsVfs(input, files, mounts); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   const originalFiles = new Map(files);
-  onCandidateStart?.();
   let prepared;
   try { prepared = candidateProgram(ts, input, files); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   if (!("options" in prepared)) {
-    return { status: "uncovered", stage: "invocation", reason: "candidate parser rejected the in-process settings projection; no Program created",
+    return { status: "uncovered", stage: "invocation", reason: `${prepared.parseProblem}; no Program created`,
       parseErrors: prepared.parseErrors };
   }
-  const { argv, roots, options, config } = prepared;
+  const { settings, roots, options, config } = prepared;
+  const mounted = mountedRootNames(input, options);
+  if (mounted.some((path) => !mounts?.paths.includes(path) || vfs.read(path) === undefined)) return { status: "uncovered", stage: "input", reason: "explicit official library root was not delivered" };
   if (roots.length === 0 || options.project !== undefined || options.build !== undefined) {
     return { status: "uncovered", stage: "invocation", reason: "candidate parser selected an empty-root or different invocation" };
   }
@@ -328,6 +443,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     readFile: vfs.read,
     trace: () => {},
   };
+  onCandidateStart?.();
   const observe = phaseObserver(ts);
   const suggestions = input.options.harness.captureSuggestions === "true";
   observe.start(suggestions);
@@ -348,15 +464,19 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     observe.end(program, list);
     return list;
   }
+  // The runner passes this test-only version into Program, to exercise
+  // deprecation checks. It neither selects another binary nor edits tsconfig.
+  const typeScriptVersion = input.options.harness.typeScriptVersion || undefined;
+  const mode: { typeScriptVersion?: string } = typeScriptVersion === undefined ? {} : { typeScriptVersion };
   let pre: readonly ts.Diagnostic[] | undefined;
   // This condition uses the *explicit* declaration property, not the getter
   // (composite may request declaration diagnostics without omitting pre).
   if (!(roots.length >= 100 || !!options.skipLibCheck && !!options.declaration)) {
-    const program = ts.createProgram({ rootNames: roots, options: { ...options, ...(options.configFile === undefined ? {} : { configFile: options.configFile }), traceResolution: false }, host });
+    const program = ts.createProgram({ rootNames: roots, ...mode, options: { ...options, ...(options.configFile === undefined ? {} : { configFile: options.configFile }), traceResolution: false }, host });
     observe.program("pre", program, host);
     pre = collect(program);
   }
-  const program = ts.createProgram({ rootNames: roots, options, host });
+  const program = ts.createProgram({ rootNames: roots, ...mode, options, host });
   observe.program("post", program, host);
   // Count only writes made during this Program's emit. The pre pass and
   // diagnostics collection may neither write nor contribute stale output.
@@ -367,6 +487,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     observe.emit(program, emit, [...outputs].map(([file, text]) => ({ file, text })));
   } finally { emitWrites = undefined; }
   const post = collect(program);
+  onCandidateReturn?.();
   // The note is a harness result, never a compiler diagnostic in the comparator.
   const shorter = pre !== undefined && pre.length < post.length ? pre : post;
   const different = pre !== undefined && pre.length !== post.length;
@@ -379,19 +500,19 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
       ...longer!.filter((d) => !shorter.some((other) => ts.compareDiagnostics(d, other) === 0))] }] : post;
   try {
     const phases = validateJsPhaseTrace(observe.finish(pre, post, selected));
-    return { status: "executed", phases, actual: jsPhaseDiagnostics(phases, cwd, originalFiles,
+    return { status: "executed", phases, actual: jsPhaseDiagnostics(phases.selection === "pre-plus-note" ? phases.pre! : phases.post, cwd, originalFiles,
       config && input.options.configDocument ? { path: config.path, text: input.options.configDocument.text } : undefined,
-      officialJsVfs(input, originalFiles).read),
-      options, argv, ...(config === undefined ? {} : { config }) };
+      officialJsVfs(input, originalFiles, mounts).read),
+      options, settings, ...mode, ...(config === undefined ? {} : { config }) };
   } catch (error) { return { status: "executed", reason: `candidate diagnostic evidence incomplete: ${String(error)}` }; }
 }
 
 /** Verify the old-runner phase and input boundary without using diagnostic equality as a gate. */
-export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesObserved, candidate: JsPhasesObserved, files: Map<string, string>): string | undefined {
+export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesObserved, candidate: JsPhasesObserved, files: Map<string, string>, mounts?: JsVirtualMountFiles): string | undefined {
   if (reference.captureSuggestions !== candidate.captureSuggestions || !isDeepStrictEqual(reference.events, candidate.events)) {
     return "different Program/emit/diagnostic sequence";
   }
-  const vfs = officialJsVfs(input, files);
+  const vfs = officialJsVfs(input, files, mounts);
   for (const key of ["pre", "post"] as const) {
     const wanted = reference[key], actual = candidate[key];
     if ((wanted === null) !== (actual === null)) return `${key}: Program presence disagrees`;
@@ -407,11 +528,24 @@ export function jsReplayGap(input: OfficialJsProgramInput, reference: JsPhasesOb
     if (!isDeepStrictEqual(wanted.groups.map(({ name }) => name), actual.groups.map(({ name }) => name))) {
       return `${key}: legacy diagnostic groups disagree`;
     }
-    const addresses = (pass: typeof actual) => pass.sources.map(({ file, sha256: hash }) => {
-      const path = normalizedAbsolutePath(file, input.vfsCwd);
+    const verifyBytes = (path: string, hash: string) => {
       const bytes = vfs.read(path);
-      if (bytes === undefined || sha256(bytes) !== hash) throw new Error(`${key}: unverified source bytes for ${file}`);
-      return `${path}:${hash}`;
+      if (bytes === undefined || sha256(bytes) !== hash) throw new Error(`${key}: unverified source bytes for ${path}`);
+    };
+    const addresses = (pass: typeof actual) => pass.sources.map(({ file, sha256: hash, redirect }) => {
+      const path = normalizedAbsolutePath(file, input.vfsCwd);
+      if (redirect === undefined) {
+        verifyBytes(path, hash);
+        return JSON.stringify([path, hash]);
+      }
+      const target = normalizedAbsolutePath(redirect.target, input.vfsCwd);
+      const ownFile = normalizedAbsolutePath(redirect.ownFile, input.vfsCwd);
+      if (vfs.key(ownFile) !== vfs.key(path) || vfs.key(target) === vfs.key(path)) {
+        throw new Error(`${key}: invalid package redirection for ${file}`);
+      }
+      verifyBytes(ownFile, redirect.ownSha256);
+      verifyBytes(target, hash);
+      return JSON.stringify([path, hash, target, redirect.ownSha256]);
     }).sort();
     try {
       if (!isDeepStrictEqual(addresses(wanted), addresses(actual))) return `${key}: loaded source set differs (including libraries)`;
