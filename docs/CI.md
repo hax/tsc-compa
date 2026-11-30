@@ -35,6 +35,19 @@ Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-
 
 生产成功后，`Publish official coverage evidence` 核对运行来源，将逐案证据保存到公开报告数据分支，再重新部署 Pages。若存储或部署失败，可从默认分支手动运行发布任务并传入原生产 run ID，不用重跑评测。若生产任务本身失败，从默认分支发起新的收集任务；发布不接受同一 run 的重跑工件。页面单列不同官方类别、未覆盖阶段和逐案下载；外部候选评测仍走独立入口。
 
+### 在本地暂存 ProjectRunner 诊断自校准
+
+已有两版的 ProjectRunner 重放报告时，可在本地生成 Pages 快照和逐案下载，不重新跑检查：
+
+```sh
+bun scripts/publish-official-coverage.ts --out out/data/official-coverage \
+  --js-project-calibration=5.9.3 /path/to/project-5.9.3-replay.json \
+  --js-project-calibration=6.0.3 /path/to/project-6.0.3-replay.json
+bun scripts/stage-public-reports-official.ts out/data out/site
+```
+
+暂存时核对固定运行器和发布版编译器的摘要、全部官方 ID、覆盖统计和诊断比较。页面把发布版重放和官方参考检查分开；此快照只覆盖诊断，不覆盖 ProjectRunner 的模块解析、产物或声明断言。现有 CI 自动发布链尚未收集这份重放工件。
+
 ## CI 兼容性门禁（`smoke.yml`）
 
 PR 只运行 `smoke.yml` 的一份轻量检查：类型检查、单元测试、固定版本差异探针、五个项目输入校准例和稳定的 `compat-gate` 汇总。不上传 PR 工件。分支推送、合并和定时任务不再自动启动六档兼容性矩阵。

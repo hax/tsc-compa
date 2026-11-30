@@ -561,3 +561,43 @@ test("rejects mutated cached TS7 bytes and same-ID projection tampering at inges
     .toThrow("bytes are not the pinned cached member");
   expect(buildOfficialCoverage({ transpile: [{ version: "7.1.0-beta", inventory: worker }] }).index.snapshots).toHaveLength(1);
 }), 20_000);
+
+const calibrationVersion = "5.9.3";
+const calibrationFixture = {
+  version: calibrationVersion, scope: "official-js-project-runner-diagnostics",
+  authority: { packageVersion: calibrationVersion, commit: pins[calibrationVersion].commit,
+    runnerSha256: "92ae18d1f98e800faca8a79e13e257809b02258fe0495237dc33a309b04d61ca" },
+  candidate: { version: calibrationVersion, sha256: "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675" },
+  captureSha256: HASH,
+  rows: [{ id: "project/truncated.json#module=amd", equal: true, expected: [], actual: [],
+    coverage: { result: "compared", executed: true, restored: true } }],
+};
+
+test("ProjectRunner self-calibration rejects a wrong compiler, forged comparison and truncated official IDs", () => withRoot((root) => {
+  const file = join(root, "replay.json");
+  const build = () => buildOfficialCoverage({ jsProjectCalibration: [{ version: calibrationVersion, file }] });
+  writeFileSync(file, JSON.stringify({ ...calibrationFixture, candidate: { ...calibrationFixture.candidate, sha256: HASH } }));
+  expect(build).toThrow("does not use the pinned runner and npm compiler");
+  writeFileSync(file, JSON.stringify({ ...calibrationFixture, rows: [{ ...calibrationFixture.rows[0], equal: false }] }));
+  expect(build).toThrow("verdict contradicts its diagnostics");
+  writeFileSync(file, JSON.stringify({ ...calibrationFixture, rows: [{ ...calibrationFixture.rows[0], expected: [null], actual: [null] }] }));
+  expect(build).toThrow("must be an object");
+  writeFileSync(file, JSON.stringify(calibrationFixture));
+  expect(build).toThrow("does not match the fixed official IDs");
+}));
+
+const projectReplays = process.env.TSC_PROJECT_CALIBRATION_EVIDENCE;
+test.skipIf(!projectReplays)("stages both real fixed ProjectRunner diagnostic replays without external candidate results", () => withRoot((root) => {
+  const built = buildOfficialCoverage({ jsProjectCalibration: (["5.9.3", "6.0.3"] as const)
+    .map((version) => ({ version, file: join(projectReplays!, `${version}.json`) })) });
+  expect(built.index.snapshots.map(({ kind, selfCalibration, counts, evidence }) =>
+    [kind, selfCalibration?.pass, counts.uncoveredInstances, evidence.records])).toEqual([
+      ["js-projects-calibration", 634, 0, 634], ["js-projects-calibration", 632, 0, 632],
+  ]);
+  writeOfficialCoverage(join(root, "data", "official-coverage"), built);
+  expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site"))).toEqual({ snapshots: 2, records: 1266 });
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("覆盖不完整");
+  expect(html).toContain("不包括模块解析、产物或声明断言");
+  expect(html).toContain("无第三方候选结果");
+}));
