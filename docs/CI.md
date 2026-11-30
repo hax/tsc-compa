@@ -33,7 +33,7 @@ Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-
 bun scripts/official-ts71-fourslash.ts .cache/official-ts71-fourslash.json
 ```
 
-此命令只读取锁定的官方运行记录，不编译 Go，也不运行候选。报告逐案保留官方注册、执行结果、跳过理由和实际 `textDocument/diagnostic` 请求及响应。没有观察到该请求的用例不等于不涉及类型检查；候选会话及编辑序列尚未还原，不计为比较。
+此命令只读取锁定的官方运行记录，不编译 Go，也不运行候选。报告逐案保留官方注册、执行结果、跳过理由和实际 `textDocument/diagnostic` 请求及响应。官方主动跳过的 413 条单列，不算候选重放缺口。没有观察到该请求的用例不等于不涉及类型检查；候选会话及编辑序列尚未还原，不计为比较。
 
 ### 公开官方覆盖证据
 

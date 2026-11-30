@@ -142,12 +142,15 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
     const checks = requests.get(id) ?? [];
     const status = results.get(id) ?? "not-observed";
     const details = status === "pass" ? undefined : output.get(id);
-    const candidateGap = checks.length > 0 ? "未还原语言服务会话、文件编辑与诊断请求，未运行候选。"
+    const candidateGap = status === "skip" ? null
+      : checks.length > 0 ? "未还原语言服务会话、文件编辑与诊断请求，未运行候选。"
       : status === "pass" ? "未观察到 textDocument/diagnostic；其他语言服务操作的类型检查范围尚未核实。"
-      : "官方执行未提供可确认的诊断请求；不能据此排除测试。";
+      : "未核实官方执行，不计为官方排除。";
+    const disposition = status === "skip" ? "officially-skipped" : checks.length > 0 ? "uncovered-diagnostic-replay"
+      : "diagnostic-scope-unverified";
     return { id, registration: registeredNames.has(id) ? "top-level" : "runtime-subtest", status,
       ...(status === "pass" ? {} : { reason: details?.join("\n") || (status === "skip" ? "官方运行器跳过，未给出具体原因。" : "未能核实官方测试完成。") }),
-      checks, candidateGap };
+      checks, disposition, candidateGap };
   });
   const totals = {
     registered: top.length, subtests: ids.length - top.length,

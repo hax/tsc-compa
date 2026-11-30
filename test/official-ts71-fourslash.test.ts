@@ -24,7 +24,7 @@ test("joins top-level declarations and runtime subtests, retaining raw calls and
   });
   expect(report.records[0]).toMatchObject({ id: "TestExample", checks: [] });
   expect(report.records[1]).toMatchObject({ id: "TestExample/change", registration: "runtime-subtest", checks: [call] });
-  expect(report.records[2]).toMatchObject({ id: "TestSkipped", reason: "a_test.go:9: upstream skip" });
+  expect(report.records[2]).toMatchObject({ id: "TestSkipped", reason: "a_test.go:9: upstream skip", disposition: "officially-skipped", candidateGap: null });
 });
 
 test("fails closed on missing registrations, terminal events and uncorrelated calls", () => {
@@ -60,7 +60,9 @@ test("imports the retained official events and request evidence with no candidat
   } });
   expect(report.headline).toStartWith("覆盖不完整");
   expect(report.records).toHaveLength(4638);
-  expect(report.records.every(({ candidateGap }) => candidateGap.length > 0)).toBeTrue();
+  expect(report.records.filter(({ disposition }) => disposition === "officially-skipped")).toHaveLength(413);
+  expect(report.records.filter(({ disposition }) => disposition === "uncovered-diagnostic-replay")).toHaveLength(688);
+  expect(report.records.every(({ status, candidateGap }) => status === "skip" ? candidateGap === null : candidateGap !== null && candidateGap.length > 0)).toBeTrue();
   for (const tampered of ["registration", "execution", "requests"] as const) {
     expect(() => verifyHistoricalFourSlash((key) => {
       const bytes = readFileSync(new URL(`../config/evidence/ts71/${lock.sidecars[key].member}`, import.meta.url));
