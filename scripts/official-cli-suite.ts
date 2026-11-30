@@ -42,6 +42,7 @@ const HELP_OR_NON_CHECK = new Set([
   "--help", "-h", "--all", "--version", "-v", "--init", "--showconfig",
   "--build", "-b", "--watch", "-w",
 ]);
+const FILE_LIST_ONLY = "--listfilesonly";
 const CONTENT_MAPPER = new Set(["--runexternalcode"]);
 const BOOLEAN_VALUES = new Set(["true", "false", "null"]);
 const VALUE_OPTIONS = new Set([
@@ -398,7 +399,10 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
     const incremental = receipts.length === 1 && receipts[0]?.pass === "incremental";
     const cold = incremental && options.coldIncremental !== undefined
       ? coldIncrementalBuildInfo(record, capture, restoration.files, root, options.checkout) : undefined;
-    const gap = cold && "reason" in cold ? cold.reason : comparabilityGap(receipts, options.fixture, cold !== undefined);
+    const fileListOnly = capture.args?.some((arg, index, args) => arg.toLowerCase() === `${FILE_LIST_ONLY}=true` ||
+      (arg.toLowerCase() === FILE_LIST_ONLY && !["false", "null"].includes(args[index + 1]?.toLowerCase() ?? ""))) === true;
+    const gap = fileListOnly ? "--listFilesOnly skips semantic checking; file listing is not evidence of zero type diagnostics"
+      : cold && "reason" in cold ? cold.reason : comparabilityGap(receipts, options.fixture, cold !== undefined);
     if (gap === undefined && cold && "path" in cold) options.coldIncremental!.set(record.id, cold.path);
     const explains = options.explainFiles !== undefined && capture.args?.some((arg) => arg.toLowerCase() === "--explainfiles") === true;
     const official = gap === undefined && explains ? separateExplainFiles(capture.output, {
@@ -609,8 +613,15 @@ async function main(args: string[]): Promise<void> {
     writeFileSync(resolve(out, "observed-output.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-observed-output",
       version: 1, runnerCommit: inventory.runnerCommit, count: environment.length, cases: environment }, null, 2)}\n`);
     writeFileSync(resolve(out, "cold-incremental.json"), `${JSON.stringify([...observedBuildInfo].map(([id, receipt]) => ({ id, ...receipt })), null, 2)}\n`);
-    writeFileSync(resolve(out, "explain-files.json"), `${JSON.stringify([...(explainFiles ?? [])].map(([id, official]) =>
-      ({ id, official: official.files, candidate: candidateExplain.get(id)?.files ?? null })), null, 2)}\n`);
+    const traceIdentity = (entries: ExplainFilesEvidence["traces"]) => entries.map(({ lines: _lines, ...entry }) => entry);
+    const explanations = [...(explainFiles ?? [])].map(([id, official]) => {
+      const actual = candidateExplain.get(id);
+      return { id, official: official.files, candidate: actual?.files ?? null,
+        traces: { official: official.traces, candidate: actual?.traces ?? null,
+          sameResolutions: actual === undefined || (official.traces.length === 0 && actual.traces.length === 0) ? null
+            : JSON.stringify(traceIdentity(official.traces)) === JSON.stringify(traceIdentity(actual.traces)) } };
+    });
+    writeFileSync(resolve(out, "explain-files.json"), `${JSON.stringify(explanations, null, 2)}\n`);
     const notComparable = notComparableEvidence(inventory, result.details as readonly Record<string, unknown>[], inventory.programs ?? []);
     writeFileSync(resolve(out, "not-comparable.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-not-comparable", version: 1,
       runnerCommit: inventory.runnerCommit, count: notComparable.length, cases: notComparable }, null, 2)}\n`);

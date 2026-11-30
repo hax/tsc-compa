@@ -517,3 +517,13 @@ test("Program receipt controls comparability: no libs comparable, reduced defaul
     { id: oneShot.id, pass: "incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] },
   ])).toContain("无法确定");
 });
+
+test("a file listing is never zero type diagnostics even when the CLI exits successfully", async () => {
+  const argv = ["src/main.ts", "--listFilesOnly"];
+  const [listed] = plan([{ ...oneShot, args: argv }], [{ ...capture, args: argv, output: "/work/project/src/main.ts\n", diagnostics: undefined }]);
+  expect(await listed!.restore()).toMatchObject({ status: "ok", input: { invocation: { args: argv } } });
+  expect(await listed!.reference()).toMatchObject({ status: "uncovered", reason: expect.stringContaining("skips semantic checking") });
+  const enabled = ["src/main.ts", "--listFilesOnly", "false"];
+  const [checked] = plan([{ ...oneShot, args: enabled }], [{ ...capture, args: enabled }]);
+  expect(await checked!.reference()).toMatchObject({ status: "ok" });
+});

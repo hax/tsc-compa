@@ -35,3 +35,22 @@ test("an unknown file, extra output or misplaced diagnostic cannot become clean 
   if (mixed.status !== "ok") throw new Error(mixed.reason);
   expect(tscProjectParse(context.root, context.cwd, mixed.evidence.diagnosticText, "", 0).status).toBe("skip");
 });
+
+test("complete resolution frames preserve outcome, and cannot hide diagnostic or arbitrary output", () => {
+  const opening = "======== Resolving module 'foo' from '/fixture/project/foo.ts'. ========";
+  const explanation = "File '/fixture/project/package.json' does not exist according to earlier cached lookups.";
+  const closing = "======== Module name 'foo' was successfully resolved to '/fixture/other/index.d.ts' with Package ID 'foo/index.d.ts@1.2.3'. ========";
+  const output = [opening, explanation, closing, ...sections, ""].join("\n");
+  expect(separateExplainFiles(output, context)).toMatchObject({ status: "ok", evidence: {
+    diagnosticText: "",
+    traces: [{ module: "foo", from: "project/foo.ts", resolved: "other/index.d.ts", packageId: "foo/index.d.ts@1.2.3",
+      lines: [opening, explanation, closing] }],
+  } });
+  for (const changed of [
+    output.replace(closing, ""), output.replace(closing, closing.replace("'foo'", "'bar'")),
+    output.replace(closing, closing.replace("/fixture/other/", "/fixture-sibling/")),
+    output.replace(explanation, "unclassified output"),
+    output.replace(explanation, "   error TS2322: this must not disappear"),
+    output.replace(explanation, "File 'error TS2322: this must not disappear' does not exist."),
+  ]) expect(separateExplainFiles(changed, context)).toMatchObject({ status: "uncovered", reason: expect.stringContaining("traceResolution") });
+});
