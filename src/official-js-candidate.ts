@@ -4,7 +4,7 @@ import { join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type ts from "typescript-6-0";
 import { diagnosticOf, phaseObserver } from "./official-js-phase-observer.mjs";
-import { normalizedAbsolutePath, type OfficialJsProgramInput } from "./official-js-program.ts";
+import { jsProgramDirname, jsProgramDiskRoot, normalizedAbsolutePath, type OfficialJsProgramInput } from "./official-js-program.ts";
 import { validateJsPhaseTrace, type JsPhaseDiagnostic, type JsPhasesObserved } from "./official-js-phases.ts";
 import { sha256 } from "./provenance.ts";
 import { officialJsVfs } from "./official-js-vfs.ts";
@@ -26,7 +26,9 @@ export const jsCandidates = { "5.9.3": "typescript-5-9", "6.0.3": "typescript-6-
 // not affect this diagnostic operation. Unrecognized settings go to the
 // candidate parser, never to a permissive conversion/ignore list.
 const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferences", "notypesandsymbols", "fullemitpaths", "reportdiagnostics", "capturesuggestions", "currentdirectory", "usecasesensitivefilenames", "link", "symlink"]);
-const portableVirtualPath = (path: string) => !path.includes("\\") && !path.includes("\0") && !/^[A-Za-z]:|^\/\//.test(path);
+const portableVirtualPath = (path: string) => !path.includes("\0") && !/^[\\/]{2}|^[A-Za-z]:(?![\\/])/.test(path);
+const isCanonicalVirtualPath = (path: string) => /^(?:[A-Za-z]:)?\/(?!\/)/.test(path) && !path.includes("\\") && !path.includes("\0") &&
+  normalizedAbsolutePath(path, undefined) === path;
 const specialSettings = new Set(["libfiles", "includebuiltfile", "typescriptversion", "project"]);
 
 export function jsCandidateArgv(input: OfficialJsProgramInput) {
@@ -43,16 +45,15 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
     const names = configInput!.units.map(({ name }) => name);
     const keys = names.map((name) => normalizedAbsolutePath(name, "/.src").toLowerCase());
     if (new Set(keys).size !== keys.length ||
-        names.some((name) => name.includes("\\") || name.includes("\0") || /^[A-Za-z]:|^\/\//.test(name)) ||
+        names.some((name) => !portableVirtualPath(name)) ||
         input.tree.some(({ unitName }) => /(?:^|\/)(?:ts|js)config\.json$/i.test(unitName))) {
-      return "config-project: case-folded collisions or non-POSIX config parser inputs are not supported";
+      return "config-project: case-folded collisions or unsupported config parser paths are not supported";
     }
   }
   if (input.programRoots.length === 0) return "empty-roots: the runner may discover a project";
   const unsupported = Object.keys(input.options.harness).filter((key) => specialSettings.has(key.toLowerCase()));
   if (unsupported.length !== 0) return `unsupported-invocation: ${unsupported.join(", ")}`;
   const mounts = ["/.ts", "/.lib", "/.projects"];
-  const ordinary = (path: string) => path.startsWith("/") && !path.startsWith("//") && !path.includes("\\") && !path.includes("\0") && posix.normalize(path) === path;
   const mounted = (path: string) => {
     const lookup = input.caseSensitive ? path : path.toLowerCase();
     return mounts.some((root) => lookup === root || lookup.startsWith(`${root}/`));
@@ -65,13 +66,17 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
     ...input.links.flatMap(({ path, target }) => [path, target])].some((path) => /[^\x20-\x7e]/.test(path))) {
     return "unrestored-path: non-ASCII paths require the official VFS case folding";
   }
-  if (input.links.some(({ path, target }) => !ordinary(normalizedAbsolutePath(path, input.vfsCwd)) ||
-    !ordinary(normalizedAbsolutePath(target, input.vfsCwd)) || !portableVirtualPath(path) || !portableVirtualPath(target) ||
-    normalizedAbsolutePath(path, input.vfsCwd) === "/" || mounted(normalizedAbsolutePath(path, input.vfsCwd)))) {
+  const absolute = (path: string) => normalizedAbsolutePath(path, input.vfsCwd);
+  const validPath = (path: string) => portableVirtualPath(path) && isCanonicalVirtualPath(absolute(path));
+  if (input.links.some(({ path, target }) => {
+    const link = absolute(path);
+    return !validPath(path) || !validPath(target) || jsProgramDiskRoot(link) === link || mounted(link);
+  })) {
     return "unrestored-path: unsupported virtual link or link overriding a host mount";
   }
-  if (!ordinary(input.vfsCwd) || mounted(input.vfsCwd) || input.tree.some(({ unitName }) => !ordinary(unitName) || mounted(unitName)) ||
-      input.programRoots.some((path) => path.includes("\\") || /^[A-Za-z]:|^\/\//.test(path) || mounted(normalizedAbsolutePath(path, input.vfsCwd)))) {
+  if (!isCanonicalVirtualPath(input.vfsCwd) || mounted(input.vfsCwd) ||
+      input.tree.some(({ unitName }) => !isCanonicalVirtualPath(unitName) || mounted(unitName)) ||
+      input.programRoots.some((path) => !validPath(path) || mounted(absolute(path)))) {
     return "unrestored-path: unsupported virtual path or explicit host-mount entry";
   }
 }
@@ -126,7 +131,11 @@ function normalizedDiagnostic(d: JsPhaseDiagnostic, cwd: string, read: (file: st
     }
     return { line: lines.length - 1, col: lines.at(-1)!.length };
   };
-  return { code: d.code, category: d.category, ...(path === null ? { location: null } : { file: posix.relative(cwd, path) }),
+  const relative = (path: string) => {
+    const root = jsProgramDiskRoot(path), cwdRoot = jsProgramDiskRoot(cwd);
+    return root.toLowerCase() === cwdRoot.toLowerCase() ? posix.relative(`/${cwd.slice(cwdRoot.length)}`, `/${path.slice(root.length)}`) : path;
+  };
+  return { code: d.code, category: d.category, ...(path === null ? { location: null } : { file: relative(path) }),
     ...(d.start === null ? { location: null } : { ...position(d.start),
       ...(d.length === null ? {} : { width: d.length, end: position(d.start + d.length) }) }),
     message: d.message, messageChain: d.messageChain, attributes: d.attributes } as const;
@@ -189,7 +198,7 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
     };
     const json = ts.parseJsonText(document.unitName, document.text);
     const configResult = ts.parseJsonSourceFileConfigFileContent(json as ts.TsConfigSourceFile, parseHost,
-      posix.dirname(configPath), undefined, configPath);
+      jsProgramDirname(configPath), undefined, configPath);
     const configOptions: ConfigOptions = configResult.options;
     const attached = configOptions.configFile;
     if (attached !== json || configOptions.configFilePath !== configPath) throw new Error("candidate did not attach the original config to its options");
