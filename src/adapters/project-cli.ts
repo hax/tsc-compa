@@ -18,6 +18,8 @@ export interface ProjectCliInvocation {
 export interface ProjectCliOptions {
   /** Runs after shared materialization and before the process starts. */
   prepare?: (materialized: MaterializedProjectInput) => void;
+  /** Verify required on-disk evidence before deleting the case directory. */
+  verifyCompletion?: (materialized: MaterializedProjectInput) => void;
   invocation: (materialized: MaterializedProjectInput, input: ProjectInput) => ProjectCliInvocation;
   /** `root` is the project root; `cwd` is the actual child process cwd. */
   parse: (root: string, cwd: string, stdout: string, stderr: string, exitCode: number) => ProjectCliParse;
@@ -189,6 +191,12 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
     let parsed: ProjectCliParse;
     try {
       parsed = options.parse(materialized.root, materialized.cwd, stdout, stderr, r.status);
+      if (parsed.status === "ok" && options.verifyCompletion) {
+        try { options.verifyCompletion(materialized); }
+        catch (error) {
+          parsed = { status: "skip", diagnostics: parsed.diagnostics, reason: `候选执行证据不足：${String(error)}` };
+        }
+      }
     } catch (error) {
       // The checker did run; a parser exception is a harness collection gap,
       // not candidate evidence of a crash.

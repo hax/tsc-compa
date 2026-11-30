@@ -194,6 +194,16 @@ describe("runProjectCli evidence and lifecycle", () => {
     expect(gap).toMatchObject({ status: "skip", executed: true, rawOutput: { stdout: "", stderr: "" } });
   });
 
+  test("a missing post-run receipt preserves diagnostics and does not count as a crash", () => {
+    const outcome = runProjectCli("receipt", input([{ path: "a.ts", text: "export {};" }]), {
+      invocation: () => ({ args: [process.execPath, "-e", ""], timeoutMs: 5_000, lastNormalExit: 2 }),
+      parse: () => ({ status: "ok", diagnostics: [{ code: 2209, location: null }] }),
+      verifyCompletion: () => { throw new Error("state not written"); },
+    });
+    expect(outcome).toMatchObject({ status: "skip", executed: true, diagnostics: [{ code: 2209 }],
+      skipReason: expect.stringContaining("state not written") });
+  });
+
   test("launch failure skips with executed:false; completed run parses output", async () => {
     const missing = await runProjectCli("missing", input([{ path: "a.ts", text: "" }]), {
       invocation: () => ({ args: ["/definitely/missing/checker"], timeoutMs: 1_000, lastNormalExit: 1 }),
