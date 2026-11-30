@@ -20,6 +20,7 @@
 
 import { lstatSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve, sep } from "node:path";
+import { sha256 } from "./provenance.ts";
 
 export type ProjectFile =
   | { path: string; text: string; kind?: "file" }
@@ -29,6 +30,23 @@ export type ProjectInvocation =
   | { kind: "project"; configPath: string }
   | { kind: "cli"; args: readonly string[] }
   | { kind: "files"; files: readonly string[]; args: readonly string[] };
+
+/**
+ * Canonical bytes for one official Program source unit.
+ *
+ * This is deliberately not a host path or a mount description. The adapter
+ * owns the temporary regular file, host mount and cleanup; callers can only
+ * supply the logical virtual path, the bytes and their verified identity.
+ */
+export interface ProjectRawByteFile {
+  /** Project-root-relative POSIX path. Must also be one of the Program roots. */
+  path: string;
+  /** Canonical base64 of the exact unit bytes. */
+  contentBase64: string;
+  size: number;
+  /** SHA-256 of the exact unit bytes before any text decoding. */
+  sha256: string;
+}
 
 /**
  * Direct-program options for the official compiler runner's two independent
@@ -57,6 +75,8 @@ export interface ProjectProgramOptions {
   programPasses: "independent-pre-post";
   /** Emit runs on the post-emit Program before its diagnostics are queried. */
   emitOn: "post-emit";
+  /** At most one verified raw-byte unit; the adapter supplies the only host mount. */
+  rawByteFiles?: readonly ProjectRawByteFile[];
 }
 
 export interface ProjectInput {
@@ -161,6 +181,11 @@ export function projectUsesVirtualDrive(input: ProjectInput): boolean {
       programOptionsUseVirtualDrive(input.program.preCompilerOptions)));
 }
 
+/** Raw-byte units are supplied only by the official Program input path. */
+export function programRawByteFiles(input: ProjectInput): readonly ProjectRawByteFile[] {
+  return input.program?.rawByteFiles ?? [];
+}
+
 
 function isFile(file: ProjectFile): file is { path: string; text: string; kind?: "file" } {
   return file.kind !== "symlink";
@@ -217,8 +242,9 @@ export function lexicalSymlinkTarget(file: Extract<ProjectFile, { kind: "symlink
  * 归一成真实目标；target 中含 `..` 且路径祖先本身是链接时，词法归一可能改变
  * `..` 深度。目标是否存在、是否越界由落盘或 API 使用方按真实语义检查。
  */
-export function validateProjectInput(input: ProjectInput, options: { stagedOfficialProgram?: boolean } = {}): ProjectInputValidation {
-  const drives = input.invocation.kind === "files" && (input.program !== undefined || options.stagedOfficialProgram === true);
+export function validateProjectInput(input: ProjectInput, options: { stagedOfficialProgram?: boolean; stagedOfficialConfig?: boolean } = {}): ProjectInputValidation {
+  const drives = (input.invocation.kind === "files" && (input.program !== undefined || options.stagedOfficialProgram === true)) ||
+    (input.invocation.kind === "project" && options.stagedOfficialConfig === true);
   const projectPath = (value: string, what: string) => drives && isVirtualDrivePath(value) && !value.endsWith("/")
     ? { path: value } : normalizeRelativePath(value, what, false);
   const issues: ProjectInputIssue[] = [];
@@ -357,6 +383,55 @@ export function validateProjectInput(input: ProjectInput, options: { stagedOffic
     if (input.program.preCompilerOptions.traceResolution !== false) {
       issues.push(pathIssue("invalid-program-options", "program.preCompilerOptions.traceResolution 必须为 false", "program.preCompilerOptions.traceResolution"));
     }
+    const rawFiles = input.program.rawByteFiles;
+    if (rawFiles !== undefined) {
+      if (invocation.kind !== "files") {
+        issues.push(pathIssue("invalid-program-options", "rawByteFiles 只适用于 official Program files 调用", "program.rawByteFiles"));
+      } else {
+        if (rawFiles.length === 0) {
+          issues.push(pathIssue("invalid-program-options", "rawByteFiles 不为空时至少包含一个单元", "program.rawByteFiles"));
+        }
+        if (rawFiles.length > 1) {
+          issues.push(pathIssue("invalid-program-options", "当前只承认一个已核实的 official raw-byte 单元", "program.rawByteFiles"));
+        }
+        const rootPaths = new Set(invocation.files);
+        const rawPaths = new Set<string>();
+        for (const raw of rawFiles) {
+          const normalized = projectPath(raw.path, "program.rawByteFiles.path");
+          if ("issue" in normalized) {
+            issues.push(normalized.issue);
+            continue;
+          }
+          if (rawPaths.has(normalized.path)) {
+            issues.push(pathIssue("duplicate-path", `rawByteFiles 路径重复：${normalized.path}`, normalized.path));
+            continue;
+          }
+          rawPaths.add(normalized.path);
+          if (!rootPaths.has(raw.path)) {
+            issues.push(pathIssue("invalid-program-options", `rawByteFiles 必须是已声明入口：${raw.path}`, raw.path));
+          }
+          const projectFile = seen.get(normalized.path);
+          if (projectFile === undefined || !isFile(projectFile)) {
+            issues.push(pathIssue("invalid-program-options", `rawByteFiles 必须在文本文件树中声明普通文件：${raw.path}`, raw.path));
+          }
+          if (typeof raw.contentBase64 !== "string" || raw.contentBase64.length === 0) {
+            issues.push(pathIssue("invalid-program-options", `rawByteFiles 缺少 canonical bytes：${raw.path}`, raw.path));
+            continue;
+          }
+          const bytes = Buffer.from(raw.contentBase64, "base64");
+          if (bytes.toString("base64") !== raw.contentBase64) {
+            issues.push(pathIssue("invalid-program-options", `rawByteFiles 不是 canonical base64：${raw.path}`, raw.path));
+            continue;
+          }
+          if (!Number.isSafeInteger(raw.size) || raw.size < 0 || bytes.length !== raw.size) {
+            issues.push(pathIssue("invalid-program-options", `rawByteFiles.size 与 bytes 不一致：${raw.path}`, raw.path));
+          }
+          if (typeof raw.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(raw.sha256) || sha256(bytes) !== raw.sha256) {
+            issues.push(pathIssue("invalid-program-options", `rawByteFiles.sha256 与 bytes 不一致：${raw.path}`, raw.path));
+          }
+        }
+      }
+    }
   }
 
   return issues.length === 0 ? { ok: true } : { ok: false, issues };
@@ -379,6 +454,9 @@ export function materializeProjectInput(dir: string, input: ProjectInput): Mater
 
   if (projectUsesVirtualDrive(input)) {
     throw new Error("带盘符的官方虚拟文件只允许通过完整 API VFS 交付，不能落盘");
+  }
+  if (programRawByteFiles(input).length > 0) {
+    throw new Error("官方 Program raw-byte 输入只能由已核实的 API 适配器交付，不能落盘或交给 CLI");
   }
   const root = resolve(dir);
   const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
