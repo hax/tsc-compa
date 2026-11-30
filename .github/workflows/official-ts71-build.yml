@@ -61,9 +61,10 @@ jobs:
             all($report.cases[]; (.executed != true or .restored == true)) and
             $report.buildSequencesExecuted == ([$report.cases[] | select(.buildSequence and .executed)] | length) and
             $report.buildSequencesMatchingObservedPhases == ([$report.cases[] | select(.buildSequence.observedPhasesEqual == true)] | length) and
+            $report.buildSequencesExecuted == 2 and $report.buildSequencesMatchingObservedPhases == 2 and
             all($report.cases[] | select(.buildSequence != null);
               .buildSequence.internalStateCompared == false and .status != "diagnostics-and-emit" and
-              (if .buildSequence.observedPhasesEqual then (.buildSequence.phases | length) == 3 and
+              (if .buildSequence.observedPhasesEqual then (.buildSequence.phases | length) == .buildSequence.expectedPhases and
                 all(.buildSequence.phases[]; .diagnosticsEqual and .fileOutputEqual and .emit.scopedEqual and .preservedPreviousBuildInfo and
                   .expectedActions == .actualActions and .expectedExit == .actualExit) else true end)) and
             $report.fileEffectsCompared == ([$report.cases[] | select(.emit.scope == "project-tree")] | length) and

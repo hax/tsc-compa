@@ -29,7 +29,7 @@ import { buildTraceIdentity, readBuildFileOutput, type BuildFileObservation, typ
 import { separateCliResolutionTrace, type ResolutionTrace } from "./official-cli-resolution-trace.ts";
 import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 
-import { BUILD_SEQUENCE_ID, buildSequenceActions, recoverBuildSequence } from "./official-build-sequence.ts";
+import { buildSequenceActions, buildSequenceDescriptor, recoverBuildSequence } from "./official-build-sequence.ts";
 
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const defaultLibPrefix = "/home/src/tslibs/TS/Lib/";
@@ -373,7 +373,7 @@ export function runBuildSequence(record: CliInventoryRecord, corpus: string, bin
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "tsc-compa-build-sequence-")));
   const executable = resolve(bin);
   const rows: SequencePhaseResult[] = [];
-  const sequenceEvidence = () => ({ baselineSha256: sequence.baselineSha256, phases: rows,
+  const sequenceEvidence = () => ({ baselineSha256: sequence.baselineSha256, expectedPhases: sequence.phases.length, phases: rows,
     internalStateCompared: false as const, observedPhasesEqual: rows.length === sequence.phases.length && rows.every((row) => row.gap === undefined &&
       row.actualExit === row.expectedExit && row.diagnosticsEqual === true && row.fileOutputEqual === true && row.emit?.scopedEqual === true &&
       JSON.stringify(row.expectedActions) === JSON.stringify(row.actualActions) && row.preservedPreviousBuildInfo) });
@@ -452,7 +452,7 @@ export interface BuildCaseResult {
   emit?: { expectedFiles: number; actualFiles: number } & ReturnType<typeof classifyEmit>;
   text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; stdoutSha256: string; stderrSha256: string; equal: boolean };
   output?: { stdout: string; stderr: string };
-  buildSequence?: { baselineSha256: string; phases: readonly SequencePhaseResult[]; internalStateCompared: false; observedPhasesEqual: boolean };
+  buildSequence?: { baselineSha256: string; expectedPhases: number; phases: readonly SequencePhaseResult[]; internalStateCompared: false; observedPhasesEqual: boolean };
   /** Orchestrator status lines are presentation, not diagnostics. */
   actor?: { expectedLines: number; actualLines: number };
   fileOutput?: { official: readonly BuildFileObservation[]; candidate: readonly BuildFileObservation[]; sameFileIdentities: boolean; sameRecordedReasons: boolean };
@@ -634,7 +634,7 @@ async function main(args: string[]): Promise<void> {
   }
   const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record): BuildCaseResult => {
     const capture = captures.get(record.id);
-    if (capture === undefined && record.id === BUILD_SEQUENCE_ID) return runBuildSequence(record, resolve(corpus), fixture.bin,
+    if (capture === undefined && buildSequenceDescriptor(record.id) !== undefined) return runBuildSequence(record, resolve(corpus), fixture.bin,
       { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, 120_000);
     if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
     return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes, binarySha256: fixture.manifest.native.copiedSha256 }, receipts: programs.get(record.id) ?? [], corpus: resolve(corpus) });

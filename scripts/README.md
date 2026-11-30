@@ -16,7 +16,7 @@
 - [`official-cli-link-baselines.ts`](official-cli-link-baselines.ts) 用锁定的官方 CLI 初始文件树基线补回五条历史捕捉遗漏的符号链接。先逐字节对照已有文件、工作目录和参数；未提供基线或证据不一致时，该案仍记为未还原。
 
 - [`official-build-suite.ts`](official-build-suite.ts) 用发布版 TS 7.1 原生命令重放官方单次构建，分别报告诊断、文件效果、文件列表及模块解析结果。只从输出中分离能核实格式和文件身份的列表、解释和解析记录；无法分类的输出标为诊断未核实。用例自带的声明库与原生命令放在逐案隔离的目录中，保留它们与项目的相对位置，不修改共享的合成声明库。交付前核对声明库内容与官方 Program 记录；构建后对照被记录的自带声明库及项目文件。
-- [`official-build-sequence.ts`](official-build-sequence.ts) 从锁定的官方基线还原首次构建、无改动重建、清理三步。候选每一步沿用自己的产物和增量文件，不回填官方输出；内部缓存未核实，不并入单次构建的比较数。
+- [`official-build-sequence.ts`](official-build-sequence.ts) 从锁定的官方基线还原一组有序构建阶段：`TestBuildClean` 的首次构建、无改动重建、清理三步，以及 `TestBuildSolutionProject` 的首次构建与无改动重建两步。候选每一步沿用自己的产物和增量文件，不回填官方输出；内部缓存未核实，不并入单次构建的比较数。
 - [`official-build-link-baselines.ts`](official-build-link-baselines.ts) 为历史构建工件核对原始参数、前后文件摘要与锁定的初始基线，补回初始符号链接。历史工件未记录这些链接的构建后状态，因此只比较可核实文件的效果，不能判定构建后整棵树一致；独立报告可比较的诊断。
 
 命令与产物见 [CI 使用说明](../docs/CI.md)。改参数、产物或退出条件时，同时核对[工作流](../.github/workflows/README.md)与[测试](../test/README.md)；生成的报告不提交到本分支。
