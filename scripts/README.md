@@ -7,6 +7,7 @@
 - [`curate-compatibility.ts`](curate-compatibility.ts) 从固定 Actions 产物生成[差异样本草案](../config/curated-difference-v1/README.md)，不派发评测。
 - [`curated-comparison.ts`](curated-comparison.ts) 将已审阅的 v1 证据生成[只读比较产物](../docs/CI.md#精选差异样本-v1单候选重跑与六方对照)，不改公开报告索引。
 - [`reuse-official-ts71-reference.ts`](reuse-official-ts71-reference.ts) 校验并读取固定 TS 7.1 官方参考记录，不编译 Go。
+- [`official-project-suite.ts`](official-project-suite.ts) 按 TS 7.1 官方 Program 清单还原和执行。嵌入配置的用例先核对原始配置、依赖、链接和工作目录；若候选入口无法同时保留配置语法树与官方运行器的进程内条件，保留输入与参考诊断，逐案记「调用未执行」。
 - [`project-compatibility.ts`](project-compatibility.ts) 执行已还原的项目计划，按实例记录执行结果及参考证据。
 - [`detect-changes.ts`](detect-changes.ts) 和 [`merge-reports.ts`](merge-reports.ts) 分别负责门禁的变化检测、报告合并。
 - [`public-evaluation.ts`](public-evaluation.ts) 组织公开评测，[`persist-public-evaluation.sh`](persist-public-evaluation.sh) 保存结果，[`stage-public-reports.ts`](stage-public-reports.ts) 校验并暂存发布数据。[`native-suite.ts`](native-suite.ts) 服务独立的自有检查器入口。
@@ -15,6 +16,9 @@
 
 - [`official-cli-link-baselines.ts`](official-cli-link-baselines.ts) 用锁定的官方 CLI 初始文件树基线补回五条历史捕捉遗漏的符号链接。先逐字节对照已有文件、工作目录和参数；未提供基线或证据不一致时，该案仍记为未还原。
 
+- [`official-build-suite.ts`](official-build-suite.ts) 用发布版 TS 7.1 原生命令重放官方单次构建，分别报告诊断、文件效果、文件列表及模块解析结果。只从输出中分离能核实格式和文件身份的列表、解释和解析记录；无法分类的输出标为诊断未核实。用例自带的声明库与原生命令放在逐案隔离的目录中，保留它们与项目的相对位置，不修改共享的合成声明库。交付前核对声明库内容与官方 Program 记录；构建后对照被记录的自带声明库及项目文件。
+- [`official-build-sequence.ts`](official-build-sequence.ts) 从锁定的官方基线还原一组有序构建阶段：`TestBuildClean` 的首次构建、无改动重建、清理三步，以及 `TestBuildSolutionProject` 的首次构建与无改动重建两步。候选每一步沿用自己的产物和增量文件，不回填官方输出；内部缓存未核实，不并入单次构建的比较数。
+- [`official-build-link-baselines.ts`](official-build-link-baselines.ts) 为历史构建工件核对原始参数、前后文件摘要与锁定的初始基线，补回初始符号链接。历史工件未记录这些链接的构建后状态，因此只比较可核实文件的效果，不能判定构建后整棵树一致；独立报告可比较的诊断。
 - [`official-cli-cold-incremental.ts`](official-cli-cold-incremental.ts) 对照固定的官方 CLI 初始文件树、命令和输出证据，确认首次增量调用没有旧 `.tsbuildinfo`。只有原样运行后在对应路径看到新的状态文件，才比较诊断；不比较状态文件字节，也不把后续编辑纳入一次性检查。
 
 - [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。原始输出和文件解释仍留存；诊断比较不代表文件纳入原因已经核对，也不会把未识别的 trace 当作零诊断。

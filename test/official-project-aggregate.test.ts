@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aggregateOfficialProjects } from "../scripts/official-project-aggregate.ts";
+import { aggregateOfficialProjects, officialProgramHeadline } from "../scripts/official-project-aggregate.ts";
 import { verifyOfficialInventory, type OfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import { compareDiagnostics } from "../src/comparison.ts";
@@ -70,6 +70,15 @@ test("aggregation accounts for missing and invalid shards instead of shrinking t
   });
 });
 
+test("verified Program denominator is visible without claiming full TypeScript scope", () => {
+  fixture((root, write) => {
+    write(1, metaFor(["a", "b", "c"]), [compared("a"), compared("b"), compared("c")]);
+    const result = aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1);
+    expect(officialProgramHeadline(result.coverage, result.executableCategories)).toStartWith("覆盖不完整｜本类别官方可执行实例 3｜已还原 3｜已执行 3｜已比较 3");
+    expect(officialProgramHeadline(result.coverage, result.executableCategories)).not.toContain("尚未核实");
+  });
+});
+
 test("instance verdicts distinguish comparison differences, candidate failures and harness gaps", () => {
   fixture((root, write) => {
     const actual = [{ code: 2322, severity: "error" as const }];
@@ -84,6 +93,25 @@ test("instance verdicts distinguish comparison differences, candidate failures a
     expect(summary.records.map(({ id, coverage, verdict }) => [id, coverage.result, verdict])).toEqual([
       ["a", "compared", "fail"], ["b", "crash", "fail"], ["c", "uncovered", null],
     ]);
+  });
+});
+
+test("reconciliation preserves a blocked official config and refuses to count it as executed", () => {
+  const evidence = { ...inputEvidence, invocation: { kind: "project", configPath: ".src/tsconfig.json" },
+    blockedBoundary: { kind: "official-config-program", baseDirectory: "/.src", observedRootFiles: ["/.src/a.ts"],
+      observedCompilerOptions: {}, caseSensitive: true, captureSuggestions: false, directives: [] } };
+  const caseRow = { ...uncovered("a", "invocation", evidence), coverage: {
+    result: "uncovered", stage: "invocation", reason: "missing original config Program entry", restored: true, executed: false } };
+  fixture((root, write) => {
+    const rows = (a: unknown) => [a, uncovered("b", "input"), uncovered("c", "input")];
+    write(1, metaFor(["a", "b", "c"]), rows(caseRow));
+    expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1)).toMatchObject({ errors: [], matchedIds: 3,
+      coverage: { restored: 1, executed: 0, compared: 0, uncovered: 3, byStage: { invocation: 1 } } });
+    for (const invalid of [compared("a", evidence), { ...caseRow, coverage: { ...caseRow.coverage, executed: true } },
+      { ...caseRow, inputEvidence: { ...evidence, blockedBoundary: { ...evidence.blockedBoundary, observedRootFiles: [42] } } }]) {
+      write(1, metaFor(["a", "b", "c"]), rows(invalid));
+      expect(aggregateOfficialProjects(inventory, INVENTORY_HASH, root, 1).errors).toHaveLength(1);
+    }
   });
 });
 
@@ -313,6 +341,42 @@ test("pinned checkout binds input, reference diagnostics, and two-pass execution
   } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
 
+test("a restored, blocked config row cannot invent a reference or substitute its invocation reason", async () => {
+  const { officialProjectCase } = await import("../scripts/official-project-suite.ts");
+  const { projectInputEvidence } = await import("../src/project-runner.ts");
+  const checkout = mkdtempSync(join(tmpdir(), "tsc-blocked-reference-"));
+  try {
+    const config = '{}';
+    const code = 'export {};';
+    const text = `// @filename: tsconfig.json\n${config}\n// @filename: a.ts\n${code}`;
+    const sourceDir = join(checkout, "tsc/testdata/tests/cases/compiler");
+    mkdirSync(sourceDir, { recursive: true });
+    writeFileSync(join(sourceDir, "a.ts"), text);
+    const entry = { ...entries[0]!, sourceSha256: hash(text),
+      configuration: { ...entries[0]!.configuration!, runnerInput: { cwd: "/.src", baseDirectory: "/.src", rootFiles: ["/.src/a.ts"],
+        compilerOptions: { configFilePath: "/.src/tsconfig.json" }, caseSensitive: true, captureSuggestions: false,
+        fixtureFiles: { "/.src/tsconfig.json": hash(config), "/.src/a.ts": hash(code) }, fixtureLinks: {} } },
+      reference: { status: "official-run-zero", path: null, sha256: null, reason: null, runnerDiagnosticCount: 0 },
+    } satisfies OfficialInventoryEntry;
+    const plan = officialProjectCase(checkout, entry, { requireRunnerInput: true });
+    const restored = await plan.restore();
+    if (restored.status !== "ok" || !restored.blockedInvocation) throw new Error(`fixture did not restore: ${JSON.stringify(restored)}`);
+    const evidence = projectInputEvidence(restored.input, restored.blockedInvocation.boundary);
+    const caseRow = { ...uncovered("a", "invocation", evidence), expectedOutput: "", coverage: {
+      result: "uncovered", stage: "invocation", reason: restored.blockedInvocation.reason, restored: true, executed: false } };
+    fixture((root, write) => {
+      const result = (row: unknown) => {
+        write(1, metaFor(["a"]), [row]);
+        return aggregateOfficialProjects({ ...inventory, entries: [entry] }, INVENTORY_HASH, root, 1, checkout);
+      };
+      expect(result(caseRow).errors).toEqual([]);
+      expect(result({ ...caseRow, expected: [{ code: 2322 }] }).errors[0]).toContain("reference disagrees");
+      expect(result({ ...caseRow, expectedOutput: "unsupported" }).errors[0]).toContain("reference disagrees");
+      expect(result({ ...caseRow, coverage: { ...caseRow.coverage, reason: "not the runner reason" } }).errors[0]).toContain("invocation boundary");
+    });
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+});
+
 test("official exclusions retain their IDs and reasons without changing candidate totals", () => {
   const gated: OfficialInventoryEntry = { ...entries[0]!, id: "gated",
     configuration: { ...entries[0]!.configuration!, executionGate: "skip-unsupported-option", executionGateReason: "module=system" } };
@@ -320,8 +384,13 @@ test("official exclusions retain their IDs and reasons without changing candidat
     status: "skipped-by-runner", runnerSkipReason: "skippedTests" };
   fixture((root, write) => {
     write(1, metaFor(["c"]), [compared("c")]);
-    const summary = aggregateOfficialProjects({ ...inventory, entries: [gated, skipped, entries[2]!] }, INVENTORY_HASH, root, 1);
+    const authority = { ...inventory.authority, categories: [{ name: "compiler" as const, enumeratedSources: 2, runnerSkippedSources: 1,
+      enumeratedInstances: 2, executionGatedInstances: 1 }] };
+    const summary = aggregateOfficialProjects({ ...inventory, authority, entries: [gated, skipped, entries[2]!] }, INVENTORY_HASH, root, 1);
     expect(summary.errors).toEqual([]);
+    expect(summary.coverage.enumeratedCategories).toEqual([{ name: "compiler", instances: 2 }]);
+    expect(summary.executableCategories).toEqual([{ name: "compiler", instances: 1 }]);
+    expect(officialProgramHeadline(summary.coverage, summary.executableCategories)).toContain("分项可执行实例：compiler 1");
     expect(summary.records.map(({ id }) => id)).toEqual(["c"]);
     expect(summary.coverage).toMatchObject({ restored: 1, executed: 1, compared: 1, uncovered: 0 });
     expect(summary.runnerExclusions).toEqual([
