@@ -232,6 +232,24 @@ export interface ProgramPassReceipt {
   loadedOwnedFiles?: readonly string[];
   /** Actual SDK getSourceFile text hashes for those paths only, not unread files or host SDK libraries. */
   observedOwnedFileHashes?: Readonly<Record<string, string>>;
+  /** Only present when this pass consumed an adapter-owned raw-byte source. */
+  rawByteTransport?: {
+    kind: "adapter-owned-host-mount";
+    /** Exact pinned SDK and native backend identities checked before delivery. */
+    sdkSha256: string;
+    nativeSha256: string;
+    /** One host mount, keyed by its verified virtual source path. */
+    mounts: Readonly<Record<string, { host: true }>>;
+    /** Full request digest including the exact temporary host mount. */
+    requestSha256: string;
+  };
+  /** Exact unit bytes read from this pass's native SourceFile response. */
+  rawByteReceipts?: Readonly<Record<string, {
+    sha256: string;
+    size: number;
+    /** Pinned SDK's native 128-bit source content hash (hex). */
+    contentHash?: string;
+  }>>;
 }
 
 export interface ToolIdentity {

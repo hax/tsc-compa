@@ -5,6 +5,7 @@
 [`official-ts71-reference.json`](../../official-ts71-reference.json)。将原文件压缩入库是为了不依赖 Actions 的工件保留期；不会重新构建 Go。
 
 - `program.json.gz`：官方 `compiler`／`conformance` 清单及运行器参考记录。与纯编译器发布版分开。
+  对非 UTF-8 的 `compiler/regexInvalidUtf8WithUnicodeFlag.ts#default`，原始字节从固定源码读取，分别核对源文件与官方虚拟文件的摘要，再交给发布版 async API。前后两次 Program 都须从原生 `SourceFile` 返回相同字节；不能用包含 `U+FFFD` 的文本代替。此路径目前只使用固定的 macOS arm64 和 Linux x64 发布包，其他后端仍按未覆盖处理。
 - `cli.json.gz`：单次检查、构建与 watch 官方调用清单。导入单次检查时舍弃原生产者无法证明的构建 Program 记录，不删除用例。
 - `build.json.gz`：含构建输入、结果和部分官方环境记录。原记录中有一个 ID 的空 Program 缺少解释；导入时舍弃该 ID 的环境记录，保留它的用例。
 - `transpile.json.gz`：已有的 41 条官方输出基线核对，未执行候选。

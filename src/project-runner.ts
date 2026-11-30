@@ -1,7 +1,7 @@
 import { compareCase, skipRecord, type CaseRecord } from "./compare.ts";
 import type { CaseCoverage, UncoveredStage } from "./coverage.ts";
 import { sha256 } from "./provenance.ts";
-import type { ProjectInput } from "./project-input.ts";
+import { programRawByteFiles, type ProjectInput } from "./project-input.ts";
 import { isConfigurationRejection } from "./configuration-diagnostics.ts";
 import type { CaseOutcome } from "./types.ts";
 
@@ -26,8 +26,9 @@ export interface ProjectCaseRecord extends CaseRecord {
 }
 
 export function projectInputEvidence(input: ProjectInput): NonNullable<ProjectCaseRecord["inputEvidence"]> {
+  const rawHashes = new Map(programRawByteFiles(input).map(({ path, sha256 }) => [path, sha256]));
   return { sha256: sha256(JSON.stringify(input)), cwd: input.cwd, invocation: input.invocation,
-    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }),
+    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: rawHashes.get(file.path) ?? sha256(file.text) }),
     ...(input.program === undefined ? {} : { program: input.program }) };
 }
 
