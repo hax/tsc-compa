@@ -55,7 +55,7 @@ test("duplicate emit basenames stay attached to their expected paths and source 
 });
 
 const pinnedCheckout = process.env.TSC_TS71_OVERLAY_CHECKOUT;
-test.skipIf(!pinnedCheckout)("checks all twelve fixed cases, including diagnostics, types, symbols and multi-file emit", async () => {
+test.skipIf(!pinnedCheckout)("checks all fifteen fixed cases, including diagnostics, types, symbols and multi-file emit", async () => {
   const { execFileSync } = await import("node:child_process");
   const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -67,7 +67,7 @@ test.skipIf(!pinnedCheckout)("checks all twelve fixed cases, including diagnosti
     const script = fileURLToPath(new URL("../scripts/official-ts71-config-overlay.ts", import.meta.url));
     execFileSync(process.execPath, [script, pinnedCheckout!, output]);
     const report = JSON.parse(readFileSync(output, "utf8"));
-    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 12, selected: 12 });
+    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 15, selected: 15 });
     const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
     expect(byId.get("compiler/pathMappingWithoutBaseUrl2.ts#default")).toMatchObject({
       status: "verified-with-overlay", diagnostics: 0,
@@ -91,5 +91,14 @@ test.skipIf(!pinnedCheckout)("checks all twelve fixed cases, including diagnosti
     expect(byId.get("compiler/packageJsonImportsWildcardNoCrash.ts#default")).toMatchObject({
       status: "verified-with-overlay", diagnostics: 0, checks: { baselineSha256: null, resolution: { target: "/.src/src/b.ts" } },
     });
+    for (const [n, mode, code] of [[1, "mts", 2552], [2, "cts", 2304], [3, "mts", 2552]] as const) {
+      expect(byId.get(`conformance/moduleResolution/resolutionModeTripleSlash${n}.ts#default`)).toMatchObject({
+        status: "verified-with-overlay", roots: ["/app.ts"], diagnostics: 1,
+        checks: { assertion: "triple-slash-resolution", resolvedFile: `/node_modules/@types/foo/index.d.${mode}`,
+          declaration: n === 2 ? { path: "/app.d.ts", sha256: "6a0bcb5d0f9a8115f57b5734e6e32a5bb9aabc5b2eb39c8b4d9119e74fdf91dd" } : null,
+          diagnostics: [{ file: "/app.ts", code, related: n === 2 ? [] : [{ file: "bundled:///libs/lib.scripthost.d.ts", code: 2728 }] }],
+          sdkLibrarySha256: { "bundled:///libs/lib.scripthost.d.ts": "f13f4b465c99041e912db5c44129a94588e1aafee35a50eab51044833f50b4ee" } },
+      });
+    }
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 20_000);

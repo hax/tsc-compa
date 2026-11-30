@@ -15,6 +15,7 @@ import { virtualProgramPath } from "../src/program-receipt.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
 import type { ApiDiagnosticResponse, ApiProgramLike } from "../src/adapters/ts7-api.ts";
 import { sha256 } from "../src/provenance.ts";
+import { officialSdkLibraryFiles } from "../src/adapters/project-async.ts";
 import { officialProjectCase } from "./official-project-suite.ts";
 
 const target = { target: "es2015" } as const;
@@ -78,14 +79,53 @@ const diagnosticCases = {
   },
 } satisfies Record<string, { options: Readonly<Record<string, unknown>>; baseline: string | null; sha256: string | null;
   resolution?: { from: string; specifier: string; target: string } }>;
+const tripleSlashCases = {
+  "conformance/moduleResolution/resolutionModeTripleSlash1.ts#default": {
+    options: target, baseline: "resolutionModeTripleSlash1.errors.txt",
+    sha256: "919b746f24df43b3f159de837d42429938183aa2933c17a7c319a80fd86b3cb1",
+    target: "/node_modules/@types/foo/index.d.mts",
+  },
+  "conformance/moduleResolution/resolutionModeTripleSlash2.ts#default": {
+    options: target, baseline: "resolutionModeTripleSlash2.errors.txt",
+    sha256: "949386808dcda7ff20fcaf075e906e51c81d2bc10ed97a09f779db0f10055f16",
+    target: "/node_modules/@types/foo/index.d.cts",
+    declaration: { path: "/app.d.ts", baseline: "resolutionModeTripleSlash2.js",
+      sha256: "cb52d1ceb18ee23814b29c032436b1752ec6de0f89b1bbb03973447ab90bbae7" },
+  },
+  "conformance/moduleResolution/resolutionModeTripleSlash3.ts#default": {
+    options: target, baseline: "resolutionModeTripleSlash3.errors.txt",
+    sha256: "5f984204ea7042dedce78bd36d412ce90dc89ddce7ad12711893e62a9178a42c",
+    target: "/node_modules/@types/foo/index.d.mts",
+  },
+} satisfies Record<string, { options: Readonly<Record<string, unknown>>; baseline: string; sha256: string; target: string;
+  declaration?: { path: string; baseline: string; sha256: string } }>;
 const reviewed = [...variants, { id: emitCase, options: target }, { id: typesCase, options: {} },
-  ...Object.entries({ ...diagnosticCases, ...multiEmitCases }).map(([id, { options }]) => ({ id, options }))];
+  ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases }).map(([id, { options }]) => ({ id, options }))];
 
 /** Compare observable fields, not transport-only formatting or unknown internals. */
-export function overlayDiagnostic(d: ApiDiagnosticResponse): unknown {
-  return { file: d.fileName ?? null, pos: d.pos, end: d.end, code: d.code, category: d.category,
-    source: d.source ?? null, text: d.text, chain: (d.messageChain ?? []).map(overlayDiagnostic),
-    related: (d.relatedInformation ?? []).map(overlayDiagnostic) };
+function diagnosticProjection(d: ApiDiagnosticResponse, libraryAliases: ReadonlyMap<string, string>): unknown {
+  return { file: d.fileName === undefined ? null : libraryAliases.get(d.fileName) ?? d.fileName,
+    pos: d.pos, end: d.end, code: d.code, category: d.category, source: d.source ?? null, text: d.text,
+    chain: (d.messageChain ?? []).map((child) => diagnosticProjection(child, libraryAliases)),
+    related: (d.relatedInformation ?? []).map((child) => diagnosticProjection(child, libraryAliases)) };
+}
+
+// Only exact SDK paths with byte-equal counterparts in the pinned corpus are aliases.
+// Avoid mapping project files with the same basename into the bundled namespace.
+async function overlayLibraryAliases(checkout: string) {
+  const aliases = new Map<string, string>(), hashes: Record<string, string> = {};
+  for (const path of await officialSdkLibraryFiles()) {
+    const name = posix.basename(path);
+    if (name !== "lib.scripthost.d.ts") continue;
+    const actual = sha256(readFileSync(path));
+    const expected = sha256(readFileSync(join(checkout, "tsc/internal/bundled/libs", name)));
+    if (actual === expected) {
+      const identity = `bundled:///libs/${name}`;
+      aliases.set(path, identity);
+      hashes[identity] = expected;
+    }
+  }
+  return { aliases, hashes };
 }
 
 export function virtualInheritedConfig(input: ProjectInput, options: Readonly<Record<string, unknown>>) {
@@ -103,8 +143,8 @@ export function virtualInheritedConfig(input: ProjectInput, options: Readonly<Re
   return { path, text, originalPath, originalSha256: sha256(original.text), sha256: sha256(text) };
 }
 
-function baseline(checkout: string, path: string, expectedHash: string) {
-  const bytes = readFileSync(join(checkout, OFFICIAL_REFERENCE_ROOT, "compiler", path));
+function baseline(checkout: string, path: string, expectedHash: string, suite = "compiler") {
+  const bytes = readFileSync(join(checkout, OFFICIAL_REFERENCE_ROOT, suite, path));
   if (sha256(bytes) !== expectedHash) throw new Error(`官方基线不符：${path}`);
   return bytes.toString("utf8");
 }
@@ -212,10 +252,13 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
     const audited = diagnosticCases[entry.id as keyof typeof diagnosticCases];
     const reference = entry.reference;
     const expected = reference.runnerDiagnostics ?? [];
+    const libraries = entry.id in tripleSlashCases ? await overlayLibraryAliases(checkout) : { aliases: new Map<string, string>(), hashes: {} };
+    const actualDiagnostics = diagnostics.selected.map((d) => diagnosticProjection(d, libraries.aliases));
+    const expectedDiagnostics = sortApiDiagnostics(expected).map((d) => diagnosticProjection(d, new Map()));
     if (expected.length !== reference.runnerDiagnosticCount ||
         (expected.length === 0 ? reference.status !== "official-run-zero" : reference.status !== "baseline-file") ||
         diagnostics.countMismatch ||
-        !isDeepStrictEqual(diagnostics.selected.map(overlayDiagnostic), sortApiDiagnostics(expected).map(overlayDiagnostic))) {
+        !isDeepStrictEqual(actualDiagnostics, expectedDiagnostics)) {
       throw new Error(`诊断未对上：${diagnostics.selected.map(({ code }) => code).join(", ")}`);
     }
     const emitted = (diagnostics.post.emitResult as Awaited<ReturnType<typeof postProgram.emitToString>>).outputFiles;
@@ -240,7 +283,35 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
         checks: { assertion: "diagnostics-exact", baselineSha256: audited.sha256, resolution,
-          diagnostics: diagnostics.selected.map(overlayDiagnostic) } } as const;
+          diagnostics: actualDiagnostics } } as const;
+    }
+    const tripleSlash = tripleSlashCases[entry.id as keyof typeof tripleSlashCases];
+    if (tripleSlash) {
+      const { baseline: file, sha256: hash, target } = tripleSlash;
+      if (expected.length === 0 || reference.path !== `conformance/${file}` || reference.sha256 !== hash) {
+        throw new Error("官方三斜线诊断基线与清单不符");
+      }
+      baseline(checkout, file, hash, "conformance");
+      const source = await postProgram.getSourceFile("/app.ts");
+      const [directive] = source?.typeReferenceDirectives ?? [];
+      const resolved = source && directive && await postProgram.getResolvedTypeReferenceDirectiveFromTypeReferenceDirective(directive, source.fileName);
+      if (!source || source.typeReferenceDirectives.length !== 1 || directive?.fileName !== "foo" || resolved?.resolvedFileName !== target) {
+        throw new Error("三斜线类型引用未解析到预期的声明文件");
+      }
+      let declaration: { path: string; sha256: string; baselineSha256: string } | null = null;
+      if ("declaration" in tripleSlash) {
+        const want = tripleSlash.declaration;
+        const sections = baseline(checkout, want.baseline, want.sha256, "conformance").split(`//// [${posix.basename(want.path)}]\r\n`);
+        const actual = [...emitted].find(([name]) => name === want.path)?.[1];
+        if (emitted.size !== 1 || sections.length !== 2 || !actual || actual.sourceFileName !== source.fileName || actual.text !== sections[1]) {
+          throw new Error("三斜线用例的声明产物不符");
+        }
+        declaration = { path: want.path, sha256: sha256(actual.text), baselineSha256: want.sha256 };
+      } else if (emitted.size !== 0) throw new Error("noEmit 仍生成了文件");
+      return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+        overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
+        checks: { assertion: "triple-slash-resolution", baselineSha256: hash, resolvedFile: resolved.resolvedFileName, declaration, sdkLibrarySha256: libraries.hashes,
+          diagnostics: actualDiagnostics } } as const;
     }
     const emitAudit = multiEmitCases[entry.id as keyof typeof multiEmitCases];
     if (emitAudit) {
@@ -258,7 +329,7 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       const checks = await checkTypedBaseline(checkout, postProject, emitted);
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
-        checks: { ...checks, diagnostics: diagnostics.selected.map(overlayDiagnostic) } } as const;
+        checks: { ...checks, diagnostics: actualDiagnostics } } as const;
     }
     if (expected.length !== 0) throw new Error("本用例应为零诊断");
     const checks = entry.id === emitCase ? (() => {
