@@ -1,0 +1,154 @@
+// Standalone release calibration. A derived config is not the exact official
+// Program invocation; these results never enter its coverage counter.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { gunzipSync } from "node:zlib";
+import { API, type Snapshot } from "typescript-7-1/async";
+import { isImportDeclaration, isStringLiteral } from "typescript-7-1/ast/is";
+import { createFileSystemWithLib } from "typescript-7-1/fs";
+import pin from "../config/official-ts71-reference.json" with { type: "json" };
+import { executableEntries, OFFICIAL_REFERENCE_ROOT, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
+import { collectOfficialProgramDiagnostics, officialProgramSource, officialPostProgramSource, sortApiDiagnostics } from "../src/official-program.ts";
+import { virtualProgramPath } from "../src/program-receipt.ts";
+import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
+import type { ApiProgramLike } from "../src/adapters/ts7-api.ts";
+import { sha256 } from "../src/provenance.ts";
+import { officialProjectCase } from "./official-project-suite.ts";
+
+const target = { target: "es2015" } as const;
+const defaults = { newLine: "crlf", skipDefaultLibCheck: true, noErrorTruncation: true } as const;
+const release = { version: "7.1.0-beta", adapter: "typescript-7-1/async" };
+const emitCase = "compiler/declarationEmitJsReExportDefault.ts#default";
+const sideEffectCase = "compiler/sideEffectImports2.ts";
+const sideEffectBaseline = "e3f8f2693616e9d4db3ea7eef4f8c72cecf94bbd983aae6c07fb9212f5936bf1";
+const declarationBaseline = "59e3f99e06ecb93ce1cc4053492bfcea5f49beef7f6d06d3d6354d19f0f175cf";
+const variants = [false, true].flatMap((noImplicitAny) => [false, true].map((noUncheckedSideEffectImports) => ({
+  id: `${sideEffectCase}#noimplicitany=${noImplicitAny},nouncheckedsideeffectimports=${noUncheckedSideEffectImports}`,
+  options: { ...target, module: "nodenext", noEmit: true, noImplicitAny, noUncheckedSideEffectImports },
+})));
+const reviewed = [...variants, { id: emitCase, options: target }];
+
+export function virtualInheritedConfig(input: ProjectInput, options: Readonly<Record<string, unknown>>) {
+  if (!validateProjectInput(input).ok) throw new Error("原项目文件树不合法");
+  if (input.invocation.kind !== "project" || input.program !== undefined) throw new Error("必须提供原始项目配置");
+  const originalPath = input.invocation.configPath;
+  const original = input.files.find(({ path }) => path === originalPath);
+  if (!original || original.kind === "symlink") throw new Error("原始配置不是项目中的普通文件");
+  const path = posix.join(posix.dirname(originalPath), "tsconfig-cli.json");
+  const normalized = path.toLowerCase();
+  if (input.files.some(({ path }) => path.toLowerCase() === normalized || path.toLowerCase().startsWith(`${normalized}/`))) {
+    throw new Error("虚拟配置路径与原项目冲突");
+  }
+  const text = JSON.stringify({ extends: `./${posix.basename(originalPath)}`, compilerOptions: options }, null, 2) + "\n";
+  return { path, text, originalPath, originalSha256: sha256(original.text), sha256: sha256(text) };
+}
+
+function baseline(checkout: string, path: string, expectedHash: string) {
+  const bytes = readFileSync(join(checkout, OFFICIAL_REFERENCE_ROOT, "compiler", path));
+  if (sha256(bytes) !== expectedHash) throw new Error(`官方基线不符：${path}`);
+  return bytes.toString("utf8");
+}
+
+async function runCase(checkout: string, entry: OfficialInventoryEntry, options: Readonly<Record<string, unknown>>) {
+  const restored = officialProjectCase(checkout, entry, { requireRunnerInput: true }).restore();
+  const receipt = entry.configuration?.runnerInput;
+  if (restored instanceof Promise || restored.status !== "ok" || !restored.blockedInvocation || !receipt || receipt.compilerOptions.runExternalCode) {
+    throw new Error("未核实嵌入配置与原始文件树");
+  }
+  const input = restored.input;
+  const compilerOptions = { ...defaults, ...options };
+  const pre = virtualInheritedConfig(input, { ...compilerOptions, traceResolution: false });
+  const post = virtualInheritedConfig(input, compilerOptions);
+  const activePath = virtualProgramPath(post.path);
+  const files: [string, string][] = [];
+  const symlinks: Record<string, { target: string }> = {};
+  for (const file of input.files) {
+    const path = virtualProgramPath(file.path);
+    if (file.kind === "symlink") symlinks[path] = { target: posix.resolve(posix.dirname(path), file.target) };
+    else files.push([path, file.text]);
+  }
+  const api = new API({ cwd: receipt.cwd, useCaseSensitiveFileNames: receipt.caseSensitive });
+  const snapshots: Snapshot[] = [];
+  try {
+    const open = async (config: typeof post, isPre: boolean) => {
+      const snapshot = await api.createSnapshot({ openProjects: [activePath], ensurePrograms: true,
+        fileSystem: createFileSystemWithLib([...files, [activePath, config.text]], { symlinks }) });
+      snapshots.push(snapshot);
+      const project = snapshot.getConfiguredProject(activePath);
+      if (!project || !isDeepStrictEqual(project.parsedCommandLine.fileNames, receipt.rootFiles)) throw new Error("实际项目入口与官方不同");
+      const { configFilePath, ...actual } = project.program.getCompilerOptions();
+      const { configFilePath: original, ...expected } = receipt.compilerOptions;
+      if (original !== virtualProgramPath(post.originalPath) || configFilePath !== activePath ||
+          !isDeepStrictEqual(actual, isPre ? { ...expected, traceResolution: false } : expected)) throw new Error("实际编译选项与官方不同");
+      return project.program;
+    };
+    const preProgram = await open(pre, true);
+    let postProgram: Awaited<ReturnType<typeof open>> | undefined;
+    // SDK diagnostics are structurally the same; our adapter type adds an open index signature.
+    const diagnostics = await collectOfficialProgramDiagnostics({ pre: async () => officialProgramSource(preProgram as unknown as ApiProgramLike), post: async () => {
+      postProgram = await open(post, false);
+      return officialPostProgramSource(postProgram as unknown as ApiProgramLike);
+    } }, { emitDeclarations: receipt.compilerOptions.declaration === true || receipt.compilerOptions.composite === true,
+      captureSuggestions: receipt.captureSuggestions, sortAndDeduplicate: sortApiDiagnostics });
+    if (!postProgram || snapshots.length !== 2 || snapshots[0]!.id === snapshots[1]!.id) throw new Error("未获得两个独立的项目快照");
+    if (entry.reference.status !== "official-run-zero" || entry.reference.runnerDiagnosticCount !== 0 ||
+        diagnostics.countMismatch || diagnostics.selected.length !== 0) throw new Error(`诊断未对上：${diagnostics.selected.map(({ code }) => code).join(", ")}`);
+    const emitted = (diagnostics.post.emitResult as Awaited<ReturnType<typeof postProgram.emitToString>>).outputFiles;
+    const checks = entry.id === emitCase ? (() => {
+      const source = baseline(checkout, "declarationEmitJsReExportDefault.js", declarationBaseline).split("//// [index.d.mts]\r\n");
+      const path = "/index.d.mts" as const;
+      const text = [...emitted].find(([name]) => name === path)?.[1].text;
+      if (source.length !== 2 || emitted.size !== 1 || text === undefined || text !== source[1]) throw new Error("声明输出与官方基线不同");
+      return { assertion: "declaration-exact", path, sha256: sha256(text), baselineSha256: declarationBaseline };
+    })() : await (async () => {
+      const stem = posix.basename(entry.configuration!.configuredName, ".ts");
+      baseline(checkout, `${stem}.types`, sideEffectBaseline);
+      baseline(checkout, `${stem}.symbols`, sideEffectBaseline);
+      // The pinned baselines contain only the source line, no annotated type or symbol.
+      const file = await postProgram.getSourceFile(receipt.rootFiles[0]!);
+      const statement = file?.statements[0];
+      if (!file || !statement || !isImportDeclaration(statement) || statement.importClause || !statement.moduleSpecifier ||
+          !isStringLiteral(statement.moduleSpecifier)) throw new Error("未读取官方副作用导入");
+      const specifier = statement.moduleSpecifier;
+      const resolved = await postProgram.getResolvedModuleFromModuleSpecifier(specifier, file.fileName);
+      const expected = "/.src/node_modules/source-map-support/register.js";
+      if (specifier.text !== "source-map-support/register" || resolved?.resolvedFileName !== expected || emitted.size !== 0) {
+        throw new Error("副作用导入没有解析到用例内的 JS，或 noEmit 仍生成了文件");
+      }
+      return { assertion: "side-effect-import", specifier: specifier.text, resolved: expected, baselineSha256: sideEffectBaseline };
+    })();
+    return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+      overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0, checks } as const;
+  } finally {
+    try { await Promise.all(snapshots.map((snapshot) => snapshot.dispose())); } finally { await api.close(); }
+  }
+}
+
+async function main([checkout, output, extra]: string[]) {
+  if (!checkout || !output || extra !== undefined) throw new Error("用法：bun scripts/official-ts71-config-overlay.ts <固定 TypeScript 检出> <report.json>");
+  if (execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== pin.typescriptCommit) {
+    throw new Error("TypeScript 检出不是锁定提交");
+  }
+  const raw = gunzipSync(readFileSync(new URL("../config/evidence/ts71/program.json.gz", import.meta.url)), { maxOutputLength: 64 * 1024 * 1024 });
+  if (sha256(raw) !== pin.program.inventorySha256) throw new Error("官方清单摘要不同");
+  const entries = new Map(executableEntries(verifyOfficialInventory(JSON.parse(raw.toString("utf8")))).map((row) => [row.id, row]));
+  const rows = [];
+  for (const { id, options } of reviewed) {
+    try {
+      const entry = entries.get(id);
+      if (!entry) throw new Error("未找到可执行的官方实例");
+      rows.push(await runCase(checkout, entry, options));
+    } catch (error) {
+      rows.push({ id, status: "unverified", reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  const verified = rows.filter(({ status }) => status === "verified-with-overlay").length;
+  writeFileSync(output, JSON.stringify({ mode: "virtual-inherited-config", release, runnerCommit: pin.typescriptCommit,
+    inventorySha256: pin.program.inventorySha256, verified, selected: rows.length, rows }, null, 2) + "\n", { flag: "wx" });
+  console.log(`虚拟继承配置验证 ${verified}/${rows.length}（不计为官方原样执行）`);
+  if (verified !== rows.length) process.exitCode = 1;
+}
+
+if (import.meta.main) await main(process.argv.slice(2));
