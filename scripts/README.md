@@ -27,5 +27,7 @@
 
 - [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。文件解释与诊断分开记录：候选未保留 `--explainFiles` 是调用缺口；两侧都有证据但文件或原因顺序不同是断言失败，不记未覆盖；缺少候选证据时保留诊断结果，但不把整案算作已完整比较。原始输出和两侧证据都写入 `explain-files.json`。
 - [`official-ts71-watch-startup.ts`](official-ts71-watch-startup.ts) 在真实伪终端重放不进入持续监听的官方命令；报告与完整 Watch 生命周期分开。
+- 已核实格式的 `traceResolution` 另记模块名、来源、解析目标和包身份；诊断相符不等于解析记录相符。
+- [`official-cli-color.ts`](official-cli-color.ts) 从锁定的官方源和基线还原 7 条明确使用管道的颜色用例。保留原参数，子进程只收到官方环境变量；`pipe-color.json` 分开记录退出码和原始彩色输出，不把诊断相符当成颜色行为已核对。需要真实终端的用例仍不走管道。
 
 命令与产物见 [CI 使用说明](../docs/CI.md)。改参数、产物或退出条件时，同时核对[工作流](../.github/workflows/README.md)与[测试](../test/README.md)；生成的报告不提交到本分支。
