@@ -1,0 +1,152 @@
+{
+  "TestTscComposite/tsc/synthetic_jsx_import_of_ESM_module_from_CJS_module_error_on_jsx_element": {
+    "baseline": "composite/synthetic-jsx-import-of-ESM-module-from-CJS-module-error-on-jsx-element.js",
+    "sha256": "cff4464494f29989c0f81ff46b2cc81f86a64ac951a30e6d8bfe8abf3cff03ad",
+    "buildInfoPath": "/home/src/projects/project/tsconfig.tsbuildinfo",
+    "captureSha256": "2b8d16e861a9194a1d3c7749e9add429793d7e375483f8dd293048c443cb3dd6"
+  },
+  "TestTscComposite/tsc/synthetic_jsx_import_of_ESM_module_from_CJS_module_no_crash_no_jsx_element": {
+    "baseline": "composite/synthetic-jsx-import-of-ESM-module-from-CJS-module-no-crash-no-jsx-element.js",
+    "sha256": "f33df577f1517eb571080a10c9fa698c2de83b50d1d27625c40f0ea246d989ed",
+    "buildInfoPath": "/home/src/projects/project/tsconfig.tsbuildinfo",
+    "captureSha256": "7d8ed7754d38e321836f303043b32b7e0e356eb8c69b45174679f568fba771e8"
+  },
+  "TestTscExtends/tsc/resolves_the_symlink_path": {
+    "baseline": "extends/resolves-the-symlink-path.js",
+    "sha256": "7213c25b23df57af0f39408a142c1f1e12d833e6637e33abdf8e056b8a4364ae",
+    "buildInfoPath": "/users/user/projects/myproject/src/tsconfig.tsbuildinfo",
+    "captureSha256": "70b29e6d5b4a2539bf973573ba2401bd5e9316f03bdf318cc6b9a32b210a9915"
+  },
+  "TestTscIncremental/tsc/js_file_with_import_in_jsdoc_in_composite_project": {
+    "baseline": "incremental/js-file-with-import-in-jsdoc-in-composite-project.js",
+    "sha256": "76d70f41aea6d4223706b79de09f051ad9de483aca9e9ea0d1deb4f24cfac3e2",
+    "buildInfoPath": "/home/src/workspaces/project/tsconfig.tsbuildinfo",
+    "captureSha256": "c9b51e387cefdf7fa57249cd38c2a380a9900193935c17567fc1148f9ae553ab"
+  },
+  "TestTscIncremental/tsc/react-jsx-emit-mode_with_no_backing_types_found_doesnt_crash": {
+    "baseline": "incremental/react-jsx-emit-mode-with-no-backing-types-found-doesnt-crash.js",
+    "sha256": "676ea6472392099b505e819b2fc2131a01b04abca2a2ab64267f4acc2929aca1",
+    "buildInfoPath": "/home/src/workspaces/project/tsconfig.tsbuildinfo",
+    "captureSha256": "096892a71155066ab499044e538d8f3a2477c79bf7b40110a87175c5446a11dd"
+  },
+  "TestTscIncremental/tsc/react-jsx-emit-mode_with_no_backing_types_found_doesnt_crash_under_--strict": {
+    "baseline": "incremental/react-jsx-emit-mode-with-no-backing-types-found-doesnt-crash-under---strict.js",
+    "sha256": "507440add568f7761cb164cb5799bfd83ae0409b4e9176354411bea6e13f6c5c",
+    "buildInfoPath": "/home/src/workspaces/project/tsconfig.tsbuildinfo",
+    "captureSha256": "c45c325fd9653f3ee69c8d98ba7a961be2d0b14b7faab415e6990dec826dff68"
+  },
+  "TestTscIncremental/tsc/serializing_composite_project": {
+    "baseline": "incremental/serializing-composite-project.js",
+    "sha256": "f1fc2e51c268f454b128f9c99bf60d086f4b07e5b14db196b67b8a161808d353",
+    "buildInfoPath": "/home/src/workspaces/project/tsconfig.tsbuildinfo",
+    "captureSha256": "2e698e7eee85ca446cd9f6bc62511f50430c96f0fb00c8e7befc7ce464527f5c"
+  },
+  "TestTscLibraryResolution/tsc/unknown_lib": {
+    "baseline": "libraryResolution/unknown-lib.js",
+    "sha256": "c8a43334ffcd6ba9aa54cde3b52210ff1e4daf4a00a656d016ffd9a2cf1a0338",
+    "buildInfoPath": "/home/src/workspace/projects/project1/tsconfig.tsbuildinfo",
+    "captureSha256": "88fbcb00a420363d135660fb4dfbffad04acb2ef863016d909dd6dc95fae9de1"
+  },
+  "TestTscLibraryResolution/tsc/with_config": {
+    "baseline": "libraryResolution/with-config.js",
+    "sha256": "80f2509f6686cc0a5a4358ec72e823dae909f626edffabd7c8f5264b18e7b5c0",
+    "buildInfoPath": "/home/src/workspace/projects/project1/tsconfig.tsbuildinfo",
+    "captureSha256": "39dffc4a1f3e9de9f8b0628ba827bf0eaf51d4694855511ad8c9dd075ed0e6c4"
+  },
+  "TestTscLibraryResolution/tsc/with_config_with_libReplacement": {
+    "baseline": "libraryResolution/with-config-with-libReplacement.js",
+    "sha256": "fd856cd2690d0f756b4a866baa38a116c353eb246e16634538f2088659be660c",
+    "buildInfoPath": "/home/src/workspace/projects/project1/tsconfig.tsbuildinfo",
+    "captureSha256": "e7f2f25657da6c99f3cb582870703628d981fb4711abf5d0222d0b16e0e27daa"
+  },
+  "TestTscProjectReferences/tsc/default_setup_was_created_correctly": {
+    "baseline": "projectReferences/default-setup-was-created-correctly.js",
+    "sha256": "99a45d5dd5a768476bb438f87c8625dfd916d036b8c629318763a0718ed57357",
+    "buildInfoPath": "/home/src/workspaces/project/primary/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "cf4f6d483e5c7a67ab4b433523d6f3ad34da629be4ebb4d09b8553014acbbd4f"
+  },
+  "TestTscProjectReferences/tsc/does_not_error_when_the_referenced_project_doesnt_have_composite_if_its_a_container_project": {
+    "baseline": "projectReferences/does-not-error-when-the-referenced-project-doesnt-have-composite-if-its-a-container-project.js",
+    "sha256": "06ff1423f4a335cdd7df8158411d89bbe405cc635779e1a1bac9a6484dcb6540",
+    "buildInfoPath": "/home/src/workspaces/project/reference/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "d10525b3de21beab7d5767f01e871fcee0ba8782c973d2b52bbbee13d91ca53e"
+  },
+  "TestTscProjectReferences/tsc/doesnt_infer_the_rootDir_from_source_paths": {
+    "baseline": "projectReferences/doesnt-infer-the-rootDir-from-source-paths.js",
+    "sha256": "5a5a3a95e6dba00b0d9ab989867f89efc6752365b33f43a04d57f62bdf8e5ff3",
+    "buildInfoPath": "/home/src/workspaces/project/alpha/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "6425af7e3c646c590f1468c03bf44a0f325a0549db1a8cb9ecfbfea88998bd5a"
+  },
+  "TestTscProjectReferences/tsc/errors_when_a_file_is_outside_the_rootdir": {
+    "baseline": "projectReferences/errors-when-a-file-is-outside-the-rootdir.js",
+    "sha256": "bd8d29403696f440f38c179474de9226f817794684f8ae3ab487449f9ca72cc0",
+    "buildInfoPath": "/home/src/workspaces/project/alpha/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "f637420e120e94e34211a6998ae7674eb1336a31d105f729f758785f4eeeb758"
+  },
+  "TestTscProjectReferences/tsc/errors_when_declaration_=_false": {
+    "baseline": "projectReferences/errors-when-declaration-=-false.js",
+    "sha256": "df00c1e83fa899320592500ec7f6253bad762d85a3a8ba1c2204470551d1b18b",
+    "buildInfoPath": "/home/src/workspaces/project/primary/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "dbfe05d090392ae128df74bbb3da47d8dae7d6072683125b10a78a5f1b0d0593"
+  },
+  "TestTscProjectReferences/tsc/errors_when_the_file_list_is_not_exhaustive": {
+    "baseline": "projectReferences/errors-when-the-file-list-is-not-exhaustive.js",
+    "sha256": "5f5eef0d75c1783d165a8944d5ed8a629aea3d6a667ab4ec13846e55c305eb47",
+    "buildInfoPath": "/home/src/workspaces/project/primary/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "caf3645cc7a6e11cc0bba6b9d234905bb173158c642ed7bcdd4b30ff779a52a8"
+  },
+  "TestTscProjectReferences/tsc/errors_when_the_referenced_project_doesnt_exist": {
+    "baseline": "projectReferences/errors-when-the-referenced-project-doesnt-exist.js",
+    "sha256": "bfd9dfd7495bf15f2ed8c06dea9749ff99a08c356e15b6cd409c306c4f13d174",
+    "buildInfoPath": "/home/src/workspaces/project/primary/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "55c187f54afc1855cb5c7fc58c54648b3f6414fa4db6e51d08496aa1dfb3555c"
+  },
+  "TestTscProjectReferences/tsc/errors_when_the_referenced_project_doesnt_have_composite": {
+    "baseline": "projectReferences/errors-when-the-referenced-project-doesnt-have-composite.js",
+    "sha256": "14648fb0907ad972d9b49ea03202e65ec455c85a84a08972548a15dca8c39c82",
+    "buildInfoPath": "/home/src/workspaces/project/reference/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "417e08488d89e571d4fdc5f0af8514c89cc46a0581e3e77f77c999869539186e"
+  },
+  "TestTscProjectReferences/tsc/incremental_nested_triple-slash_reference_to_composite_project_source": {
+    "baseline": "projectReferences/incremental-nested-triple-slash-reference-to-composite-project-source.js",
+    "sha256": "624adf570c657678930f1cd20f2551bd2ed6978443c4732f226f87c68ee1440e",
+    "buildInfoPath": "/home/src/workspaces/solution/project/tsconfig.tsbuildinfo",
+    "captureSha256": "ce2ac66d3a81f48b38cd943e97298a0436e5f23afc2c67e43a723c4a209652db"
+  },
+  "TestTscProjectReferences/tsc/issues_a_nice_error_when_the_input_file_is_missing": {
+    "baseline": "projectReferences/issues-a-nice-error-when-the-input-file-is-missing.js",
+    "sha256": "e62fe593f402ae950f6cfbf956dc653a11612187a1c884fa8bf4a86edd76f19a",
+    "buildInfoPath": "/home/src/workspaces/project/beta/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "624bb93c8206b84e2e5f946e9961c60259b35f63c6ac78791874a5f3ee77cef0"
+  },
+  "TestTscProjectReferences/tsc/issues_a_nice_error_when_the_input_file_is_missing_when_module_reference_is_not_relative": {
+    "baseline": "projectReferences/issues-a-nice-error-when-the-input-file-is-missing-when-module-reference-is-not-relative.js",
+    "sha256": "04ee4a4398640fd34c17999e8a257c9098d484d39475f73b606fd834b7e2893b",
+    "buildInfoPath": "/home/src/workspaces/project/beta/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "fa828dad3020caf36b2dbbef2d6c0aaef3b73fff3a43ee747e1c1688ffe6fe0a"
+  },
+  "TestTscProjectReferences/tsc/redirects_to_the_output_dts_file": {
+    "baseline": "projectReferences/redirects-to-the-output-dts-file.js",
+    "sha256": "6224daea9a6b9fddfc6442ce37d778ebb1562a7a431543c6b6a0eef095487532",
+    "buildInfoPath": "/home/src/workspaces/project/beta/bin/tsconfig.tsbuildinfo",
+    "captureSha256": "fb572945f7bdfe7f0244fc2cfd50e238fac9a3a8983d16849243e128778e6e3c"
+  },
+  "TestTscProjectReferences/tsc/rewriteRelativeImportExtensionsProjectReferences2": {
+    "baseline": "projectReferences/rewriteRelativeImportExtensionsProjectReferences2.js",
+    "sha256": "8f73c7bcdf4a83eea01137640300a58a20fffa7c8923ccc90d6cb46977d2cf9b",
+    "buildInfoPath": "/home/src/workspaces/solution/dist/services/tsconfig.tsbuildinfo",
+    "captureSha256": "e87bcd5eafb345e51130c95b6b9d0b4567f36cf9cdec0c27b32e5db88e3f4703"
+  },
+  "TestTscProjectReferences/tsc/rewriteRelativeImportExtensionsProjectReferences3": {
+    "baseline": "projectReferences/rewriteRelativeImportExtensionsProjectReferences3.js",
+    "sha256": "d1ff4e6b63ce91059d93fc17c7dc184156243e771f8b0aa77a5af13fefeacfae",
+    "buildInfoPath": "/home/src/workspaces/solution/dist/services/tsconfig.tsbuildinfo",
+    "captureSha256": "ca17ed60faa4bf82a425a276c783645e2b891f48b8d0f3ea50c3cbd4bf727215"
+  },
+  "TestTypeAcquisition/tsc/parse_tsconfig_with_typeAcquisition": {
+    "baseline": "typeAcquisition/parse-tsconfig-with-typeAcquisition.js",
+    "sha256": "f93b8aba5e586566a086dbddcb6d3ec161c83eba2d424421e3f4623f6b41ab1b",
+    "buildInfoPath": "/home/src/workspaces/project/tsconfig.tsbuildinfo",
+    "captureSha256": "8e51f440090f6a3df3efb1b64b432a319f776ffcfc76bb6fb9cdc37d245ffeab"
+  }
+}

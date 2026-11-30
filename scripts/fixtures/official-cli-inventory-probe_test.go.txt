@@ -244,6 +244,7 @@ func recordCliInput(t *testing.T, test *tscInput, sys *TestSys) {
 // pre-execution tree and the post-build tree.
 func captureFiles(sys *TestSys) []cliCaptureFile {
 	files := make([]cliCaptureFile, 0)
+	var links []string
 	libFiles := map[string]struct{}{}
 	if sys.fs.defaultLibs != nil {
 		for libPath := range sys.fs.defaultLibs.Keys() {
@@ -256,15 +257,20 @@ func captureFiles(sys *TestSys) []cliCaptureFile {
 		}
 		switch {
 		case file.Mode&fs.ModeSymlink != 0:
-			target, ok := sys.mapFs().GetTargetOfSymlink(path)
-			if !ok {
-				panic("capture: unresolved symlink " + path)
-			}
-			files = append(files, cliCaptureFile{Path: path, Symlink: target})
+			links = append(links, path)
 		case file.Mode.IsRegular():
 			content := string(file.Data)
 			files = append(files, cliCaptureFile{Path: path, Content: &content})
 		}
+	}
+	// Entries holds a read lock. Resolve link targets after the iterator
+	// has released it rather than reacquiring it under a waiting writer.
+	for _, path := range links {
+		target, ok := sys.mapFs().GetTargetOfSymlink(path)
+		if !ok {
+			panic("capture: unresolved symlink " + path)
+		}
+		files = append(files, cliCaptureFile{Path: path, Symlink: target})
 	}
 	return files
 }

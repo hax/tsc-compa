@@ -19,21 +19,23 @@
 // Absolute project paths, help/build/watch and content-mapper hosts are
 // recorded as uncovered instead of being rewritten into a different call.
 import { readFileSync, writeFileSync } from "node:fs";
-import { posix, resolve } from "node:path";
+import { dirname, posix, resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
 import { looksLikePrettyDiagnostics, parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
 import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
-import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
+import { TscCliAdapter, tscProjectParse } from "../src/adapters/tsc-cli.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_CLI_TS_VERSION } from "../src/official-cli-fixture.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
-import type { CaseOutcome, Diagnostic } from "../src/types.ts";
+import type { CaseOutcome, Diagnostic, FileExplanationEvidence } from "../src/types.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
-import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
+import { verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 import { recoverHistoricalCliLinks } from "./official-cli-link-baselines.ts";
+import { separateExplainFiles, type ExplainFilesEvidence } from "./official-cli-explain-files.ts";
+import { coldIncrementalBuildInfo, verifyColdIncrementalInitiallyAbsent, verifyColdIncrementalReceipt } from "./official-cli-cold-incremental.ts";
 import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 
 const HELP_OR_NON_CHECK = new Set([
@@ -148,7 +150,7 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
 }
 
 function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase, checkout?: string):
-  { status: "ok"; input: ProjectInput; root: string } | ReturnType<typeof failure> {
+  { status: "ok"; input: ProjectInput; root: string; files: readonly CliCaptureFile[] } | ReturnType<typeof failure> {
   // The effective cwd comes from the pre-execution capture. An empty inventory
   // cwd means the runner chose a default, not that the captured directory is
   // absent. A non-empty inventory cwd must still match the capture exactly.
@@ -175,7 +177,7 @@ function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase, che
   // A missing explicit root remains absent: faithfulArgs never fills it and
   // the Program receipt still gates reference comparability.
   const validation = validateProjectInput(input);
-  return validation.ok ? { status: "ok", input, root: files.root } : failure(validation.issues.map(({ message }) => message).join("；"));
+  return validation.ok ? { status: "ok", input, root: files.root, files: tree.files } : failure(validation.issues.map(({ message }) => message).join("；"));
 }
 
 // Match whole URLs first, so even a path-shaped query value stays prose.
@@ -237,11 +239,12 @@ function withoutRaw(diagnostic: Diagnostic): Diagnostic {
   };
 }
 
-function referenceFor(capture: CliCaptureCase, root: string): ReferenceEvidence {
-  const { output, status } = capture;
-  const rawOutput = { stdout: output, stderr: "" };
+function referenceFor(capture: CliCaptureCase, root: string, explain?: ExplainFilesEvidence): ReferenceEvidence {
+  const { status } = capture;
+  const output = explain?.diagnosticText ?? capture.output;
+  const rawOutput = { stdout: capture.output, stderr: "" };
   if (output.length === 0) {
-    return status === 0 && capture.diagnostics === 0
+    return status === 0 && (capture.diagnostics === 0 || explain !== undefined)
       ? { status: "ok", outcome: { diagnostics: [], fullText: "", exitCode: 0, rawOutput } }
       : failure("official runner did not supply direct zero-diagnostic evidence for this invocation");
   }
@@ -285,7 +288,7 @@ function referenceFor(capture: CliCaptureCase, root: string): ReferenceEvidence 
  * only the read-only Program receipt, never a diagnostic or argv heuristic.
  */
 function comparabilityGap(receipts: readonly CliProgramReceipt[], fixture?: FixtureLibDelivery,
-  capture?: CliCaptureCase): string | undefined {
+  allowColdIncremental = false): string | undefined {
   if (receipts.length === 0) {
     // A missing receipt cannot be replaced by a fixture: it also leaves the
     // official execution path (one-shot vs incremental) unknown, so an
@@ -303,7 +306,7 @@ function comparabilityGap(receipts: readonly CliProgramReceipt[], fixture?: Fixt
   }
   const [receipt] = receipts;
   if (receipt!.pass === "unobserved" || receipt!.pass === "build") return "该记录没有单次类型检查的 Program 观察";
-  if (receipt!.pass === "incremental") {
+  if (receipt!.pass === "incremental" && !allowColdIncremental) {
     return "官方参考来自 incremental Program；真实 CLI 的一次性调用没有相同 build-info 会话，不能按同一输入比较";
   }
   const defaultLibs = receipt!.defaultLibs;
@@ -371,6 +374,9 @@ export interface OfficialCliPlanOptions {
   fixture?: FixtureLibDelivery;
   /** Pinned corpus with official initial input baselines for omitted symlinks. */
   checkout?: string;
+  /** Only a runner that verifies a newly written build-info file may enable this. */
+  coldIncremental?: Map<string, string>;
+  explainFiles?: Map<string, ExplainFilesEvidence>;
 }
 
 export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options: OfficialCliPlanOptions = {}): PlannedProjectCase[] {
@@ -388,11 +394,31 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
       return { id: record.id, restore: () => restoration, reference: () => restoration };
     }
     const { input, root } = restoration;
-    const gap = comparabilityGap(programs.get(record.id) ?? [], options.fixture, capture);
+    const receipts = programs.get(record.id) ?? [];
+    const incremental = receipts.length === 1 && receipts[0]?.pass === "incremental";
+    const cold = incremental && options.coldIncremental !== undefined
+      ? coldIncrementalBuildInfo(record, capture, restoration.files, root, options.checkout) : undefined;
+    const gap = cold && "reason" in cold ? cold.reason : comparabilityGap(receipts, options.fixture, cold !== undefined);
+    if (gap === undefined && cold && "path" in cold) options.coldIncremental!.set(record.id, cold.path);
+    const explains = options.explainFiles !== undefined && capture.args?.some((arg) => arg.toLowerCase() === "--explainfiles") === true;
+    const official = gap === undefined && explains ? separateExplainFiles(capture.output, {
+      cwd: capture.cwd, root, files: input.files.filter((file) => file.kind !== "symlink").map(({ path }) => path),
+      libraryDirectory: "/home/src/tslibs/TS/Lib", libraries: receipts[0]?.defaultLibs.map(({ path }) => posix.basename(path)) ?? [],
+    }) : undefined;
+    const officialEvidence: FileExplanationEvidence | undefined = official?.status === "ok" ? { files: official.evidence.files } : undefined;
     return {
       id: record.id,
       restore: () => ({ status: "ok", input }),
-      reference: () => gap === undefined ? referenceFor(capture, root) : failure(gap),
+      reference: () => {
+        if (gap !== undefined) return failure(gap);
+        if (official?.status === "uncovered") return failure(official.reason);
+        const reference = referenceFor(capture, root, official?.evidence);
+        if (official?.status === "ok" && reference.status === "ok") {
+          options.explainFiles!.set(record.id, official.evidence);
+          return { status: "ok", outcome: { ...reference.outcome, fileExplanation: officialEvidence } };
+        }
+        return reference;
+      },
     };
   });
 }
@@ -475,6 +501,35 @@ export function normalizeCandidateOutcome(outcome: CaseOutcome, input: ProjectIn
   return { ...outcome, diagnostics, ...(fullText === undefined ? {} : { fullText }) };
 }
 
+/** The selected assertion is valid only if the exact prepared argv carries it. */
+export function preparedHasExplainFiles(prepared: { args: readonly string[] } | undefined): boolean {
+  return prepared !== undefined && prepared.args.some((arg) => arg.toLowerCase() === "--explainfiles");
+}
+
+/** Per-case assertion ledger for --explainFiles; diagnostics remain in details.json. */
+export function explainFilesReport(details: readonly Record<string, unknown>[]) {
+  return {
+    schema: "tsc-compa-official-cli-explain-files",
+    version: 1,
+    count: details.filter((detail) => detail.fileExplanation !== undefined).length,
+    cases: details.flatMap((detail) => {
+      const value = detail.fileExplanation;
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
+      const evidence = value as Record<string, unknown>;
+      const official = evidence.official ?? null, candidate = evidence.candidate ?? null;
+      return [{
+        id: String(detail.id),
+        status: evidence.status,
+        ...(typeof evidence.reason === "string" ? { reason: evidence.reason } : {}),
+        official,
+        candidate,
+        officialSha256: official === null ? null : sha256(JSON.stringify(official)),
+        candidateSha256: candidate === null ? null : sha256(JSON.stringify(candidate)),
+      }];
+    }),
+  };
+}
+
 async function main(args: string[]): Promise<void> {
   if (args.length !== 3 && args.length !== 5) {
     throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out> [--fixture-libs <manifest.json>]");
@@ -487,7 +542,6 @@ async function main(args: string[]): Promise<void> {
   const inventory = verifyCliInventory(JSON.parse(raw));
   if (inventory.records.length === 0) throw new Error("官方 CLI 清单为空");
   const fixture = fixturePath === undefined ? undefined : loadFixtureLibDelivery(fixturePath, process.env.TSC_PINNED_CORPUS);
-  const cases = plannedOfficialCliCases(inventory, { fixture, checkout: process.env.TSC_PINNED_CORPUS });
   const baselineCount = new Set(inventory.records.map((record) => record.baselineId)).size;
   // With a verified delivery, the adapter must execute the delivery's own copy
   // of the pinned npm native binary — not the wrapper path the user typed.
@@ -499,8 +553,11 @@ async function main(args: string[]): Promise<void> {
       wrapperPath: fixture.wrapper.path, wrapperSha256: fixture.wrapper.sha256, wrapperVersion: fixture.wrapper.version,
     },
   });
+  const coldIncremental = fixture !== undefined && adapter instanceof TscCliAdapter ? new Map<string, string>() : undefined;
+  const explainFiles = coldIncremental === undefined ? undefined : new Map<string, ExplainFilesEvidence>();
   const reference = { path: `official-tsctests:${inventory.runnerCommit}`, version: OFFICIAL_CLI_TS_VERSION, sha256: sha256(raw) };
   try {
+    const cases = plannedOfficialCliCases(inventory, { fixture, checkout: process.env.TSC_PINNED_CORPUS, coldIncremental, explainFiles });
     const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
     if (fixture !== undefined) {
       // The provenance must describe what actually ran, not what was requested.
@@ -525,8 +582,46 @@ async function main(args: string[]): Promise<void> {
     const categories = (["check", "build", "watch"] as const).map((kind) => ({ name: `tsctests/${kind}`,
       instances: inventory.records.filter((record) => record.kind === kind).length }));
     const check = adapter.checkProject?.bind(adapter);
+    const observedBuildInfo = new Map<string, { path: string; sha256: string; version: string }>();
+    async function checkCase(id: string, input: ProjectInput) {
+      const path = coldIncremental?.get(id);
+      const explain = explainFiles?.get(id);
+      if (!(adapter instanceof TscCliAdapter) || (!path && !explain)) return check!(id, input);
+      return adapter.checkProject(id, input, {
+        prepare: path === undefined ? undefined : ({ root }) => {
+          // Enforce the expected initially-absent path through the same
+          // resolved path rules used after execution (no symlink parents).
+          verifyColdIncrementalInitiallyAbsent(root, path);
+        },
+        verifyCompletion: path === undefined ? undefined : ({ root }) => {
+          observedBuildInfo.set(id, verifyColdIncrementalReceipt(root, path, OFFICIAL_CLI_TS_VERSION));
+        },
+        parse: explain === undefined ? undefined : (root, cwd, stdout, stderr, exitCode, prepared) => {
+          const gap = (reason: string, invocationIssue?: string): ReturnType<typeof tscProjectParse> => {
+            const fallback = tscProjectParse(root, cwd, stdout, stderr, exitCode);
+            return { status: "skip", reason, diagnostics: fallback.diagnostics,
+              ...(invocationIssue === undefined ? {} : { invocationIssue }) };
+          };
+          // The selected flag must survive adapter preparation into the exact
+          // argv handed to the child. Do not accept an explanation from a call
+          // that dropped or rewrote --explainFiles.
+          if (!preparedHasExplainFiles(prepared)) {
+            return gap("prepared candidate argv does not contain --explainFiles",
+              "实际执行的 argv 未保留官方 --explainFiles，不能核对文件解释");
+          }
+          if (stderr.trim() !== "") return gap("explainFiles requires an independently classifiable stdout and no stderr");
+          const observed = separateExplainFiles(stdout, {
+            root, cwd, files: input.files.filter((file) => file.kind !== "symlink").map(({ path }) => path),
+            libraryDirectory: dirname(fixture!.bin), libraries: [...fixture!.libHashes.keys()],
+          });
+          if (observed.status !== "ok") return gap(observed.reason);
+          return { ...tscProjectParse(root, cwd, observed.evidence.diagnosticText, stderr, exitCode),
+            fileExplanation: { files: observed.evidence.files } };
+        },
+      });
+    }
     const result = await runProjectSuite({ cases, enumeratedCategories: categories },
-      check === undefined ? undefined : async (id, input) => normalizeCandidateOutcome(await check(id, input), input, adapter instanceof TscCliAdapter),
+      check === undefined ? undefined : async (id, input) => normalizeCandidateOutcome(await checkCase(id, input), input, adapter instanceof TscCliAdapter),
       meta, { dir: out, report: true });
     // Record only what the two runs actually emitted. ANSI presence is a byte
     // observation, not proof that either side had a TTY; no TTY is claimed here
@@ -550,6 +645,8 @@ async function main(args: string[]): Promise<void> {
     });
     writeFileSync(resolve(out, "observed-output.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-observed-output",
       version: 1, runnerCommit: inventory.runnerCommit, count: environment.length, cases: environment }, null, 2)}\n`);
+    writeFileSync(resolve(out, "cold-incremental.json"), `${JSON.stringify([...observedBuildInfo].map(([id, receipt]) => ({ id, ...receipt })), null, 2)}\n`);
+    writeFileSync(resolve(out, "explain-files.json"), `${JSON.stringify(explainFilesReport(result.details as readonly Record<string, unknown>[]), null, 2)}\n`);
     const notComparable = notComparableEvidence(inventory, result.details as readonly Record<string, unknown>[], inventory.programs ?? []);
     writeFileSync(resolve(out, "not-comparable.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-not-comparable", version: 1,
       runnerCommit: inventory.runnerCommit, count: notComparable.length, cases: notComparable }, null, 2)}\n`);

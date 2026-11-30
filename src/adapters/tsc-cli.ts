@@ -20,7 +20,7 @@ import type { Adapter, CaseInput, CaseOutcome, Diagnostic, ToolIdentity } from "
 import type { ProjectInput } from "../project-input.ts";
 import { containsOnlyKnownAuxiliaryLines, looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap, rejectsCompilerOptions, unsupportedCliDiagnostics } from "./plain-diagnostics.ts";
 import { parseProjectPrettyDiagnostics } from "./pretty-diagnostics.ts";
-import { completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
+import { type ProjectCliOptions, completeLineText, isConfigurationRejection, projectInvocationArgv, runProjectCli, type ProjectCliParse } from "./project-cli.ts";
 
 const sha256File = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -223,14 +223,15 @@ export class TscCliAdapter implements Adapter {
   }
 
   /** Shared project executor path; the legacy per-case check is unchanged. */
-  async checkProject(id: string, input: ProjectInput): Promise<CaseOutcome> {
+  async checkProject(id: string, input: ProjectInput, evidence?: Partial<Pick<ProjectCliOptions, "prepare" | "verifyCompletion" | "parse">>): Promise<CaseOutcome> {
     return runProjectCli(id, input, {
+      ...evidence,
       invocation: (materialized) => ({
         args: [this.bin, ...projectInvocationArgv(materialized)],
         timeoutMs: this.timeoutMs,
         lastNormalExit: 2,
       }),
-      parse: (root, cwd, stdout, stderr, exitCode) => tscProjectParse(root, cwd, stdout, stderr, exitCode),
+      parse: evidence?.parse ?? tscProjectParse,
       // Captured complete diagnostic blocks can still be compared; do not invent
       // a clean result from truncated bytes.
       parsePartial: (root, cwd, stdout, stderr) => tscPartialProjectParse(root, cwd, stdout, stderr),
