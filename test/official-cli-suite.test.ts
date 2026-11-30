@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parsePrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
-import { normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases } from "../scripts/official-cli-suite.ts";
+import { normalizeCandidateAbsolutePaths, normalizeCandidateOutcome, normalizeCapturedReferencePaths, plannedOfficialCliCases, preparedHasExplainFiles } from "../scripts/official-cli-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
 import { tscProjectParse } from "../src/adapters/tsc-cli.ts";
@@ -516,4 +516,32 @@ test("Program receipt controls comparability: no libs comparable, reduced defaul
     { id: oneShot.id, pass: "non-incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] },
     { id: oneShot.id, pass: "incremental", sourceFileCount: 1, defaultLibs: [], testLibs: [] },
   ])).toContain("无法确定");
+});
+
+test("an official --explainFiles capture carries its file explanation into the reference", async () => {
+  const args = ["--noEmit", "--explainFiles", "src/main.ts"];
+  const record = { ...oneShot, args };
+  const explainCapture = {
+    ...capture, args, output: [
+      "src/main.ts(1,1): error TS2322: Example.",
+      "src/main.ts",
+      "   Part of 'files' list in tsconfig.json",
+      "",
+    ].join("\n"), diagnostics: undefined, status: 2,
+  };
+  const [entry] = plannedOfficialCliCases(
+    verifyCliInventory({ runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records: [record], captured: [explainCapture],
+      programs: [noDefaultLibProgram(record.id)] }),
+    { explainFiles: new Map() },
+  );
+  expect(await entry!.restore()).toMatchObject({ status: "ok", input: { invocation: { kind: "cli", args } } });
+  expect(await entry!.reference()).toMatchObject({ status: "ok", outcome: { diagnostics: [{ code: 2322 }],
+    fileExplanation: { files: [{ file: "src/main.ts", reasons: ["Part of 'files' list in tsconfig.json"] }] } } });
+});
+
+test("prepared argv binding accepts only an actual --explainFiles flag", () => {
+  expect(preparedHasExplainFiles({ args: ["--noEmit", "--explainFiles", "a.ts"] })).toBe(true);
+  expect(preparedHasExplainFiles({ args: ["--noEmit", "--explainfiles=false", "a.ts"] })).toBe(false);
+  expect(preparedHasExplainFiles({ args: ["--noEmit", "a.ts"] })).toBe(false);
+  expect(preparedHasExplainFiles(undefined)).toBe(false);
 });
