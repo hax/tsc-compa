@@ -8,6 +8,9 @@
 - [`curated-comparison.ts`](curated-comparison.ts) 将已审阅的 v1 证据生成[只读比较产物](../docs/CI.md#精选差异样本-v1单候选重跑与六方对照)，不改公开报告索引。
 - [`reuse-official-ts71-reference.ts`](reuse-official-ts71-reference.ts) 校验并读取固定 TS 7.1 官方参考记录，不编译 Go。
 - [`official-project-suite.ts`](official-project-suite.ts) 按 TS 7.1 官方 Program 清单还原和执行。嵌入配置的用例先核对原始配置、依赖、链接和工作目录；若候选入口无法同时保留配置语法树与官方运行器的进程内条件，保留输入与参考诊断，逐案记「调用未执行」。
+- [`official-ts71-fourslash.ts`](official-ts71-fourslash.ts) 重验已有的 FourSlash 注册、结果及文档诊断请求，保留候选未执行的逐案原因。
+- [`official-ts71-config-overlay.ts`](official-ts71-config-overlay.ts) 用发布版 Async API 打开逐案生成的虚拟继承配置，核对已审阅用例的诊断、解析或生成文件；结果与原样执行分开。
+- [`official-js-project-replay.ts`](official-js-project-replay.ts) 用发布版 TS 5.9／6.0 重放官方 ProjectRunner 诊断边界，重新核实参考和实际加载的文件。
 - [`project-compatibility.ts`](project-compatibility.ts) 执行已还原的项目计划，按实例记录执行结果及参考证据。
 - [`detect-changes.ts`](detect-changes.ts) 和 [`merge-reports.ts`](merge-reports.ts) 分别负责门禁的变化检测、报告合并。
 - [`public-evaluation.ts`](public-evaluation.ts) 组织公开评测，[`persist-public-evaluation.sh`](persist-public-evaluation.sh) 保存结果，[`stage-public-reports.ts`](stage-public-reports.ts) 校验并暂存发布数据。[`native-suite.ts`](native-suite.ts) 服务独立的自有检查器入口。
@@ -22,5 +25,6 @@
 - [`official-cli-cold-incremental.ts`](official-cli-cold-incremental.ts) 对照固定的官方 CLI 初始文件树、命令和输出证据，确认首次增量调用没有旧 `.tsbuildinfo`。只有原样运行后在对应路径看到新的状态文件，才比较诊断；不比较状态文件字节，也不把后续编辑纳入一次性检查。
 
 - [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。原始输出和文件解释仍留存；诊断比较不代表文件纳入原因已经核对，也不会把未识别的 trace 当作零诊断。
+- [`official-ts71-watch-startup.ts`](official-ts71-watch-startup.ts) 在真实伪终端重放不进入持续监听的官方命令；报告与完整 Watch 生命周期分开。
 
 命令与产物见 [CI 使用说明](../docs/CI.md)。改参数、产物或退出条件时，同时核对[工作流](../.github/workflows/README.md)与[测试](../test/README.md)；生成的报告不提交到本分支。

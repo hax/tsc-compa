@@ -1,0 +1,37 @@
+{
+  "typescriptCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+  "exitCode": 0,
+  "toolVersion": "go version go1.27.4 darwin/arm64",
+  "clientSha256": "288643adcf487c2b181b69c9d661e9507e6960219516b189f9afbf95198b9947",
+  "baselineSha256": "3011176234618fdb0cc5aae1ee77f1a0a66264bb8211958f5f285e1bedce3de5",
+  "probeSha256": "e047acbabe352b29f5adfeade0515c1853c3df1310197452f7dfcc4c46696795",
+  "sidecars": {
+    "registration": {
+      "member": "fourslash-registered.txt.gz",
+      "sha256": "55d1261fbd305d64733921865fd1903da8271c357cea2b00697f59eade287b26",
+      "bytes": 171155
+    },
+    "execution": {
+      "member": "fourslash-go.jsonl.gz",
+      "sha256": "2ce3b93d13509060b7d406cf430ee011846b45a182ae5aaf5a9d58f8303ca93b",
+      "bytes": 8135864
+    },
+    "requests": {
+      "member": "fourslash-requests.jsonl.gz",
+      "sha256": "9ca3d70a140442bba822bd56f3b2a13cefdd159eea76b5c7926382913f9a7b24",
+      "bytes": 649212
+    }
+  },
+  "totals": {
+    "registered": 4562,
+    "subtests": 76,
+    "passed": 4225,
+    "skipped": 413,
+    "failed": 0,
+    "notObserved": 0,
+    "diagnosticCases": 688,
+    "diagnosticRequests": 924,
+    "candidateExecuted": 0,
+    "compared": 0
+  }
+}
