@@ -163,6 +163,8 @@ export interface OfficialCoverageSnapshot {
   producer: OfficialProducerIdentity | null;
   fixture: OfficialFixtureIdentity | null;
   categories: OfficialCoverageCategory[];
+  /** Executable Program instances by suite; never includes exclusions. */
+  executableCategories?: OfficialCoverageCategory[];
   counts: OfficialCoverageCounts;
   /** Null on legacy snapshots that did not publish the excluded IDs. */
   runnerExclusions?: { sources: number; configurations: number } | null;
@@ -544,6 +546,7 @@ export function verifyProgramExclusions(exclusions: readonly unknown[], executab
   const usedSources = new Set<string>();
   const skippedSources = new Set<string>();
   const bySuite = new Map<string, number>();
+  const executableBySuite = new Map<string, number>();
   const sourceOf = (id: string) => id.slice(0, id.lastIndexOf("#"));
   const validSource = (source: string) => /^(?:compiler|conformance)\/[A-Za-z0-9_.@+/-]+\.tsx?$/.test(source) &&
     !source.split("/").some((name) => name === "" || name === "." || name === "..");
@@ -558,6 +561,8 @@ export function verifyProgramExclusions(exclusions: readonly unknown[], executab
     if (!ROW_ID.test(id) || !validSource(source) || id.slice(source.length + 1) === "" || id.endsWith("#runner-skip") || ids.has(id)) fail(`invalid executable Program ID: ${id}`);
     ids.add(id);
     addConfiguration(source);
+    const suite = source.split("/", 1)[0]!;
+    executableBySuite.set(suite, (executableBySuite.get(suite) ?? 0) + 1);
   }
   let configurations = 0;
   for (const entry of exclusions) {
@@ -584,13 +589,15 @@ export function verifyProgramExclusions(exclusions: readonly unknown[], executab
       categories.some(({ name, instances }) => (bySuite.get(name) ?? 0) !== instances)) {
     fail("official Program outcomes and exclusions do not reconcile by category");
   }
-  return { sources: skippedSources.size, configurations };
+  return { sources: skippedSources.size, configurations,
+    executableCategories: categories.map(({ name }) => ({ name, instances: executableBySuite.get(name) ?? 0 })) };
 }
 
 function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot {
   const snapshot = object(value, `snapshots[${index}]`);
   const optional = `${Object.hasOwn(snapshot, "producer") ? " producer" : ""}${Object.hasOwn(snapshot, "fixture") ? " fixture" : ""}${Object.hasOwn(snapshot, "referenceOutcomes") ? " referenceOutcomes" : ""}${Object.hasOwn(snapshot, "transpileSourceSha256") ? " transpileSourceSha256" : ""}${Object.hasOwn(snapshot, "release") ? " release" : ""}${Object.hasOwn(snapshot, "runnerExclusions") ? " runnerExclusions" : ""}`;
-  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}`)) {
+  const executable = Object.hasOwn(snapshot, "executableCategories") ? " executableCategories" : "";
+  if (!exactKeys(snapshot, `id kind label version generatedAt source candidate categories counts referenceChecks selfCalibration evidence${optional}${executable}`)) {
     fail(`snapshots[${index}] has unexpected or missing fields`);
   }
   const id = text(snapshot.id, `snapshots[${index}].id`);
@@ -601,6 +608,7 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
   if (!Object.hasOwn(PINS, version)) fail(`snapshots[${index}].version is unknown`);
   const isTs7 = kind === "ts7-program" || kind === "ts7-cli" || kind === "ts7-cli-fixture";
   if (kind !== "transpile-reference" && isTs7 !== (version === "7.1.0-beta")) fail(`snapshots[${index}] has an incompatible kind and version`);
+  if (executable && kind !== "ts7-program") fail("executableCategories is only valid for TS7 Program");
   const label = text(snapshot.label, `snapshots[${index}].label`);
   if (label.length === 0 || label.length > 160) fail(`snapshots[${index}].label must contain 1 through 160 characters`);
   const generatedAt = text(snapshot.generatedAt, `snapshots[${index}].generatedAt`);
@@ -614,6 +622,7 @@ function parseSnapshot(value: unknown, index: number): OfficialCoverageSnapshot 
     fixture: parseFixture(snapshot.fixture, kind),
     candidate: parseCandidate(snapshot.candidate, kind, version),
     categories: parseCategories(snapshot.categories),
+    ...(executable ? { executableCategories: parseCategories(snapshot.executableCategories) } : {}),
     counts: parseCounts(snapshot.counts, kind),
     runnerExclusions: parseRunnerExclusions(snapshot.runnerExclusions, kind),
     referenceOutcomes: parseReferenceOutcomes(snapshot.referenceOutcomes, kind),
@@ -810,9 +819,14 @@ function validateEvidence(snapshot: OfficialCoverageSnapshot, sourceDir: string)
   });
   if (snapshot.runnerExclusions) {
     const observed = verifyPinnedProgramScope(exclusions, rows, snapshot.categories);
+    if (snapshot.executableCategories !== undefined && JSON.stringify(snapshot.executableCategories) !== JSON.stringify(observed.executableCategories)) {
+      fail(`${snapshot.id} executable categories contradict official Program evidence`);
+    }
     if (observed.sources !== snapshot.runnerExclusions.sources || observed.configurations !== snapshot.runnerExclusions.configurations ||
         observed.configurations !== snapshot.counts.executionGatedInstances) fail(`${snapshot.id} official exclusion counts contradict per-case evidence`);
-  } else if (exclusions.length !== 0) fail(`${snapshot.id} official exclusions require declared Program metadata`);
+  } else if (exclusions.length !== 0 || snapshot.executableCategories !== undefined) {
+    fail(`${snapshot.id} official exclusions require declared Program metadata`);
+  }
   const derived = deriveCounts(rows, snapshot.kind);
   if (snapshot.kind === "js-reference") {
     compareCounts(snapshot.counts, derived, "counts");
@@ -1208,6 +1222,7 @@ function snapshotHtml(snapshot: OfficialCoverageSnapshot): string {
 <dl class="provenance">
 <dt>官方提交</dt><dd><a href="${commitUrl}"><code>${escapeHtml(source.commit)}</code></a></dd>
 <dt>标签</dt><dd>${tag}</dd>
+${snapshot.executableCategories ? `<dt>分项可执行实例</dt><dd>${snapshot.executableCategories.map(({ name, instances }) => `${escapeHtml(name)} ${instances}`).join("、")}</dd>` : ""}
 <dt>${snapshot.kind === "ts7-program" ? "官方枚举类别（含排除配置）" : "官方类别"}</dt><dd>${snapshot.categories.map((category) => `${escapeHtml(category.name)} ${category.instances}`).join("、")}</dd>
 ${source.runnerSha256 === null ? "" : `<dt>官方运行器 SHA-256</dt><dd><code>${escapeHtml(source.runnerSha256)}</code></dd>`}
 ${snapshot.producer === null ? "<dt>生产来源</dt><dd>未记录（无法判断新旧）</dd>" : `<dt>生产来源</dt><dd>run ${snapshot.producer.runId} 第 ${snapshot.producer.runAttempt} 次尝试 · <code>${escapeHtml(snapshot.producer.createdAt)}</code></dd>`}

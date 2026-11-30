@@ -21,12 +21,12 @@
 // cannot overwrite a previous public snapshot. All counts are recomputed from
 // per-case rows; producer summaries are only compared, never trusted alone.
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
-import { JS_PROJECT_CALIBRATION_PINS } from "./official-js-project-calibration-pins.ts";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { gzipSync } from "node:zlib";
+import { JS_PROJECT_CALIBRATION_PINS } from "./official-js-project-calibration-pins.ts";
 import { verifyPinnedProgramScope, writeMergedOfficialCoverage, type OfficialCandidateIdentity, type OfficialCoverageIndex } from "./stage-public-reports-official.ts";
 import { verifyCliInventory } from "./official-cli-inventory.ts";
 import { verifyOfficialJsInventory } from "../src/official-js-inventory.ts";
@@ -601,12 +601,18 @@ function programSnapshot(inputPath: string, version: Version, generatedAt: strin
   const exclusionCounts = runnerExclusions === null ? null : verifyPinnedProgramScope(runnerExclusions, rows, categories);
   if (exclusionCounts !== null && (exclusionCounts.sources !== count(inventory.runnerSkippedSources, "summary.runnerSkippedSources") ||
       exclusionCounts.configurations !== counts.executionGatedInstances)) fail("Program exclusion totals contradict the runner summary");
+  if (summary.executableCategories !== undefined && (exclusionCounts === null ||
+      !isDeepStrictEqual(summary.executableCategories, exclusionCounts.executableCategories))) {
+    fail("Program executable categories contradict the pinned runner evidence");
+  }
   const snapshot = calibrationCoverage({
     kind: "ts7-program", version, label: "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
     runnerSha256: null, categories, counts, rows, generatedAt, candidate, selfCalibrationStatus,
     workflow: sourceWorkflow(workflowNameOverride, "official-project-coverage"),
   });
-  return exclusionCounts === null ? snapshot : { ...snapshot, runnerExclusions: exclusionCounts,
+  return exclusionCounts === null ? snapshot : { ...snapshot,
+    executableCategories: exclusionCounts.executableCategories,
+    runnerExclusions: { sources: exclusionCounts.sources, configurations: exclusionCounts.configurations },
     rows: [...snapshot.rows, ...runnerExclusions!.map((runnerExclusion) => ({ runnerExclusion }))] };
 }
 
@@ -831,7 +837,8 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
       delivered: number; scope: string } | null;
     rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
     transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null;
-    runnerExclusions?: { sources: number; configurations: number } };
+    runnerExclusions?: { sources: number; configurations: number };
+    executableCategories?: { name: string; instances: number }[] };
   const candidates: Candidate[] = [];
   const gaps = validateGaps(options.gaps);
   const generatedAt = options.generatedAt === undefined ? new Date().toISOString() : timestamp(options.generatedAt, "generatedAt");

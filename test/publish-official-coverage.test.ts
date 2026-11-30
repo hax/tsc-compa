@@ -623,6 +623,7 @@ test("publishes the fixed official Program exclusions separately from executable
   const built = buildOfficialCoverage(options);
   const snapshot = built.index.snapshots[0]!;
   expect(snapshot.runnerExclusions).toEqual({ sources: 42, configurations: 1720 });
+  expect(snapshot.executableCategories).toEqual([{ name: "compiler", instances: 7074 }, { name: "conformance", instances: 6654 }]);
   expect(snapshot.counts).toMatchObject({ plannedInstances: 13728, executedInstances: 0, comparedInstances: 0, uncoveredInstances: 13728 });
   expect(snapshot.evidence.records).toBe(15490);
   expect(built.evidence[0]!.records.trim().split("\n").slice(-1).map((line) => JSON.parse(line))).toEqual([
@@ -632,6 +633,9 @@ test("publishes the fixed official Program exclusions separately from executable
   stagePublicOfficialCoverage(join(root, "data"), join(root, "site"));
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("官方可执行 Program 配置：13728");
+  expect(html).toContain("分项可执行实例</dt><dd>compiler 7074、conformance 6654");
+  writeFileSync(file, JSON.stringify({ ...summary, executableCategories: [{ name: "compiler", instances: 13728 }] }));
+  expect(() => buildOfficialCoverage(options)).toThrow("executable categories contradict");
   expect(html).toContain("官方另排除 1720 个配置和 42 个源用例");
   expect(html).toContain("测试器未覆盖 13728");
   // Consistent record counts and a well-formed but invented source exclusion aren't sufficient.

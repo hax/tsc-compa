@@ -1,11 +1,23 @@
 import { compareCase, skipRecord, type CaseRecord } from "./compare.ts";
 import type { CaseCoverage, UncoveredStage } from "./coverage.ts";
 import { sha256 } from "./provenance.ts";
-import type { ProjectInput } from "./project-input.ts";
+import { programRawByteFiles, type ProjectInput } from "./project-input.ts";
 import { isConfigurationRejection } from "./configuration-diagnostics.ts";
 import type { CaseOutcome } from "./types.ts";
 
-export type ProjectRestoration = { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string };
+/** Official in-process config cases cannot use a generic project invocation.
+ * The recorded input can nevertheless be verified and kept for a future adapter. */
+export interface OfficialConfigProgramBoundary {
+  kind: "official-config-program";
+  baseDirectory: string;
+  observedRootFiles: readonly string[];
+  observedCompilerOptions: Readonly<Record<string, unknown>>;
+  caseSensitive: boolean;
+  captureSuggestions: boolean;
+  directives: readonly { name: string; value: string }[];
+}
+export type ProjectRestoration = { status: "ok"; input: ProjectInput; blockedInvocation?: { reason: string; boundary: OfficialConfigProgramBoundary } }
+  | { status: "uncovered"; reason: string };
 export type ProjectReference = Pick<CaseOutcome, "diagnostics" | "fullText" | "exitCode" | "rawOutput" | "disposition" | "configurationRejection">;
 export type ReferenceEvidence = { status: "ok"; outcome: ProjectReference } | { status: "uncovered"; reason: string };
 export type ProjectChecker = (id: string, input: ProjectInput) => Promise<CaseOutcome>;
@@ -22,13 +34,15 @@ export interface ProjectCaseRecord extends CaseRecord {
     files: readonly ({ path: string; sha256: string } | { path: string; target: string })[];
     /** Direct-program options, when present; they never become argv. */
     program?: ProjectInput["program"];
+    blockedBoundary?: OfficialConfigProgramBoundary;
   };
 }
 
-export function projectInputEvidence(input: ProjectInput): NonNullable<ProjectCaseRecord["inputEvidence"]> {
-  return { sha256: sha256(JSON.stringify(input)), cwd: input.cwd, invocation: input.invocation,
-    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }),
-    ...(input.program === undefined ? {} : { program: input.program }) };
+export function projectInputEvidence(input: ProjectInput, blockedBoundary?: OfficialConfigProgramBoundary): NonNullable<ProjectCaseRecord["inputEvidence"]> {
+  const rawHashes = new Map(programRawByteFiles(input).map(({ path, sha256 }) => [path, sha256]));
+  return { sha256: sha256(JSON.stringify(blockedBoundary === undefined ? input : { input, blockedBoundary })), cwd: input.cwd, invocation: input.invocation,
+    files: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: rawHashes.get(file.path) ?? sha256(file.text) }),
+    ...(input.program === undefined ? {} : { program: input.program }), ...(blockedBoundary === undefined ? {} : { blockedBoundary }) };
 }
 
 function uncovered(id: string, stage: UncoveredStage, reason: string, restored = false, executed = false): ProjectCaseRecord {
@@ -46,7 +60,13 @@ export async function runProjectCase(
 ): Promise<ProjectCaseRecord> {
   if (restoration.status !== "ok") return uncovered(id, "input", restoration.reason);
   const { input } = restoration;
-  const inputEvidence = projectInputEvidence(input);
+  const inputEvidence = projectInputEvidence(input, restoration.blockedInvocation?.boundary);
+  if (restoration.blockedInvocation !== undefined) {
+    const expected = reference.status === "ok" ? reference.outcome : undefined;
+    return { ...uncovered(id, "invocation", restoration.blockedInvocation.reason, true), inputEvidence,
+      expected: expected?.diagnostics ?? [], expectedOutput: expected?.fullText ?? null, expectedExitCode: expected?.exitCode ?? null,
+      expectedRawOutput: expected?.rawOutput };
+  }
   if (check === undefined) return { ...uncovered(id, "invocation", "该适配器没有能保留此项目调用的入口", true), inputEvidence };
   if (input.program !== undefined && supportsProgramInput !== true) {
     return { ...uncovered(id, "invocation", "该适配器没有 direct-program 入口，不能把 program.compilerOptions 伪装成 CLI argv", true), inputEvidence };

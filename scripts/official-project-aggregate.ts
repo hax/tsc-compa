@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { compareDiagnostics } from "../src/comparison.ts";
-import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverage } from "../src/coverage.ts";
+import { countCoverage, coverageHeadline, uncoveredStageLabels, type CaseCoverage, type CoverageSummary } from "../src/coverage.ts";
 import { executableEntries, type OfficialExecutionGate, type OfficialInventory, type OfficialInventoryEntry, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import type { Diagnostic } from "../src/types.ts";
@@ -63,9 +63,19 @@ function verifyInputEvidence(value: unknown): void {
   }
   if (invocation.kind === "project") {
     if (typeof invocation.configPath !== "string" || invocation.configPath.length === 0) throw new Error("Invalid project invocation in inputEvidence");
-    if (invocation.args !== null) stringArray(invocation.args, "inputEvidence.invocation.args");
+    if (invocation.args !== undefined && invocation.args !== null) stringArray(invocation.args, "inputEvidence.invocation.args");
   } else stringArray(invocation.args, "inputEvidence.invocation.args");
   if (invocation.kind === "files") stringArray(invocation.files, "inputEvidence.invocation.files");
+  if (value.blockedBoundary !== undefined) {
+    const boundary = value.blockedBoundary;
+    if (!isObject(boundary) || boundary.kind !== "official-config-program" || value.program !== undefined || invocation.kind !== "project" ||
+        invocation.args !== undefined || typeof boundary.baseDirectory !== "string" || !boundary.baseDirectory ||
+        typeof boundary.caseSensitive !== "boolean" || typeof boundary.captureSuggestions !== "boolean" || !isObject(boundary.observedCompilerOptions) ||
+        !Array.isArray(boundary.directives) || !boundary.directives.every((entry) => isObject(entry) && typeof entry.name === "string" && typeof entry.value === "string")) {
+      throw new Error("Invalid official embedded-config boundary in inputEvidence");
+    }
+    stringArray(boundary.observedRootFiles, "blockedBoundary.observedRootFiles");
+  }
   if (value.program !== undefined) {
     const program = value.program;
     if (!isObject(program) || invocation.kind !== "files" || (invocation.args as string[]).length !== 0 ||
@@ -89,6 +99,10 @@ function resultEvidenceOf(row: Record<string, unknown>, coverage: CaseCoverage, 
   if (coverage.restored) {
     if (row.inputEvidence === null || row.inputEvidence === undefined) throw new Error(`${row.id} has no input evidence`);
     verifyInputEvidence(row.inputEvidence);
+  }
+  if (isObject(row.inputEvidence) && row.inputEvidence.blockedBoundary !== undefined &&
+      (coverage.result !== "uncovered" || coverage.stage !== "invocation" || !coverage.restored || coverage.executed)) {
+    throw new Error(`${row.id} claims execution of an unsupported official config Program boundary`);
   }
   if (!Array.isArray(row.expected) || !Array.isArray(row.actual)) throw new Error(`${row.id} lacks expected/actual result arrays`);
   if (coverage.result !== "compared") return;
@@ -154,15 +168,21 @@ function verifyAgainstRunner(checkout: string, row: Record<string, unknown>, cov
   if (!coverage.restored) return;
   const planned = officialProjectCase(checkout, entry, { requireRunnerInput: true });
   const restored = planned.restore();
-  if (restored instanceof Promise || restored.status !== "ok" || !isDeepStrictEqual(row.inputEvidence, projectInputEvidence(restored.input))) {
+  if (restored instanceof Promise || restored.status !== "ok" || !isDeepStrictEqual(row.inputEvidence, projectInputEvidence(restored.input, restored.blockedInvocation?.boundary))) {
     throw new Error(`${entry.id} input evidence disagrees with the pinned runner fixture`);
   }
-  if (coverage.result !== "compared") return;
+  const blocked = restored.blockedInvocation;
+  if (blocked !== undefined && (coverage.result !== "uncovered" || coverage.stage !== "invocation" || coverage.executed || coverage.reason !== blocked.reason)) {
+    throw new Error(`${entry.id} disagrees with the pinned runner invocation boundary`);
+  }
+  if (coverage.result !== "compared" && blocked === undefined) return;
   const reference = planned.reference();
-  if (reference instanceof Promise || reference.status !== "ok" || !isDeepStrictEqual(row.expected, reference.outcome.diagnostics) ||
-      row.expectedOutput !== reference.outcome.fullText) {
+  if (reference instanceof Promise || (coverage.result === "compared" && reference.status !== "ok") ||
+      !isDeepStrictEqual(row.expected, reference.status === "ok" ? reference.outcome.diagnostics : []) ||
+      row.expectedOutput !== (reference.status === "ok" ? reference.outcome.fullText : null)) {
     throw new Error(`${entry.id} reference disagrees with the pinned runner result`);
   }
+  if (coverage.result !== "compared") return;
   const program = restored.input.program;
   const proof = row.programEvidence;
   if (!program || !isObject(proof) || !Array.isArray(row.actual) || typeof row.actualOutput !== "string") {
@@ -252,7 +272,11 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
   } as const) }));
   // Even a flawless compiler/conformance run is not the complete TS type-check suite.
   const coverage = countCoverage(records.map((row) => row.coverage), null);
+  // Published snapshots retain the raw official enumeration for backwards
+  // compatibility. Give the run its own per-category executable denominator.
   coverage.enumeratedCategories = inventory.authority.categories.map(({ name, enumeratedInstances }) => ({ name, instances: enumeratedInstances }));
+  const executableCategories = inventory.authority.categories.map(({ name }) =>
+    ({ name, instances: cases.filter(({ suite }) => suite === name).length }));
   // Source exclusions are not configuration instances; keep them separate
   // from gated configurations, candidate outcomes, and restoration gaps.
   const runnerExclusions = inventory.entries.flatMap<RunnerExclusion>(({ id, suite, source, configuration, runnerSkipReason }) => {
@@ -261,8 +285,16 @@ export function aggregateOfficialProjects(inventory: OfficialInventory, inventor
     return [{ id, suite, source, kind: "configuration" as const,
       gate: configuration.executionGate, reason: configuration.executionGateReason! }];
   });
-  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors, runnerExclusions,
+  return { inventoryHash, shards, matchedIds: rows.size, summary: inventory.summary, coverage, verdicts, errors, runnerExclusions, executableCategories,
     evidence: { candidateNative: native, parsedInputsSha256: parsedInputs, officialInputsSha256: officialInputs, candidate: candidateEvidence }, records };
+}
+
+/** Known lane denominator is not a claim that the wider TypeScript test scope is known. */
+export function officialProgramHeadline(coverage: CoverageSummary, executableCategories: CoverageSummary["enumeratedCategories"]): string {
+  const prefix = `覆盖不完整｜本类别官方可执行实例 ${coverage.records}｜`;
+  const stats = coverageHeadline({ ...coverage, official: null, enumeratedCategories: undefined });
+  const suites = executableCategories?.map(({ name, instances }) => `${name} ${instances}`).join("、");
+  return prefix + stats.replace(/^覆盖不完整｜官方实例总数 尚未核实｜/, "") + (suites ? `｜分项可执行实例：${suites}` : "");
 }
 
 function main(args: string[]) {
@@ -271,7 +303,7 @@ function main(args: string[]) {
   const bytes = readFileSync(path);
   const summary = aggregateOfficialProjects(verifyOfficialInventory(JSON.parse(bytes.toString("utf8"))), sha256(bytes), root, Number(shards), checkout);
   const { coverage, errors } = summary;
-  const lines = ["# TypeScript 官方项目评测", "", `**${coverageHeadline(coverage)}**`, "",
+  const lines = ["# TypeScript 官方项目评测", "", `**${officialProgramHeadline(coverage, summary.executableCategories)}**`, "",
     `按官方清单核对 ${summary.matchedIds}/${coverage.records} 个可执行实例；官方预先排除 ${summary.summary.runnerSkippedSources} 个源用例，另有 ${summary.summary.executionGatedInstances} 个配置由运行器选项限制排除。`, "",
     `兼容通过 ${summary.verdicts.pass}，失败 ${summary.verdicts.fail}（含候选崩溃、超时和配置拒绝）。`, "",
     ...Object.entries(coverage.byStage).map(([stage, n]) => `- ${uncoveredStageLabels[stage as keyof typeof uncoveredStageLabels]}：${n}`),
