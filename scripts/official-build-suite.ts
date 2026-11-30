@@ -146,12 +146,20 @@ function postTape(capture: CliCaptureCase, virtualRoot: string, receipts: readon
 const BUILD_INFO = /\.tsbuildinfo$/;
 const RUNNER_ONLY = /\.readable\.baseline\.txt$/;
 
-/** Scope: project file effects with build-info existence but not byte equality. */
-export function classifyEmit(expected: Map<string, string>, actual: Map<string, string>, pre: Map<string, string>) {
+/** Compare the observed file effects without inventing any final symlink state. */
+export function classifyEmit(expected: Map<string, string>, actual: Map<string, string>, pre: Map<string, string>,
+  unobservedPostLinks: readonly string[] = []) {
   const added: string[] = [], changed: string[] = [], missing: string[] = [], notComparable: string[] = [];
   const expectedDeletions: string[] = [], actualDeletions: string[] = [], runnerOnly: string[] = [];
+  const unknown = new Set(unobservedPostLinks);
+  // When the probe couldn't report links, a new output link not in its tape
+  // also has no authoritative comparison. Known regular bytes remain usable.
+  if (unknown.size > 0) for (const [path, value] of actual) {
+    if (value.startsWith("symlink:") && !expected.has(path)) unknown.add(path);
+  }
   const keys = [...new Set([...pre.keys(), ...expected.keys(), ...actual.keys()])].sort();
   for (const path of keys) {
+    if (unknown.has(path)) continue;
     const initial = pre.get(path), wanted = expected.get(path), got = actual.get(path);
     if (wanted === initial && got === initial) continue;
     if (RUNNER_ONLY.test(path)) { runnerOnly.push(path); continue; }
@@ -159,13 +167,16 @@ export function classifyEmit(expected: Map<string, string>, actual: Map<string, 
     if (initial !== undefined && got === undefined) actualDeletions.push(path);
     if (wanted === undefined && got !== undefined) added.push(path);
     else if (wanted !== undefined && got === undefined) missing.push(path);
-    else if (BUILD_INFO.test(path) && wanted !== undefined && got !== undefined) {
+    else if (BUILD_INFO.test(path) && wanted !== undefined && got !== undefined &&
+        !wanted.startsWith("symlink:") && !got.startsWith("symlink:")) {
       if (initial === undefined || wanted !== initial || got !== initial) notComparable.push(path);
     } else if (wanted !== got) changed.push(path);
   }
+  const scopedEqual = added.length === 0 && changed.length === 0 && missing.length === 0;
+  const scope = unknown.size > 0 ? "observed-files-only" as const : "project-tree" as const;
   return { added, changed, missing, notComparable, runnerOnly, expectedDeletions, actualDeletions,
-    scopedEqual: added.length === 0 && changed.length === 0 && missing.length === 0,
-    exact: added.length || changed.length || missing.length ? false : notComparable.length ? null : true };
+    scope, unobservedPaths: [...unknown].sort(), scopedEqual,
+    exact: !scopedEqual ? false : scope === "observed-files-only" || notComparable.length || runnerOnly.length ? null : true };
 }
 
 /**
@@ -242,6 +253,8 @@ export function parseBuildOutput(root: string, cwd: string, text: string): Build
 
 export interface BuildCaseResult {
   id: string;
+  restored?: boolean;
+  executed?: boolean;
   status: "diagnostics-and-emit" | "partial" | "uncovered" | "crash" | "timeout";
   reason?: string;
   argv?: readonly string[];
@@ -251,9 +264,7 @@ export interface BuildCaseResult {
     expectedCount?: number; actualCount?: number; reason?: string;
     expected?: readonly string[]; actual?: readonly string[];
   };
-  emit?: { expectedFiles: number; actualFiles: number; added: string[]; changed: string[]; missing: string[];
-    /** tsbuildinfo / runner-written files: present but not byte-verifiable. */
-    notComparable: string[]; runnerOnly: string[]; expectedDeletions: string[]; actualDeletions: string[]; scopedEqual: boolean; exact: boolean | null };
+  emit?: { expectedFiles: number; actualFiles: number } & ReturnType<typeof classifyEmit>;
   text?: { expectedBytes: number; actualBytes: number; expectedSha256: string; actualSha256: string; equal: boolean };
   /** Orchestrator status lines and trace prose: counted, never compared. */
   actor?: { expectedLines: number; actualLines: number; expectedTrace: number; actualTrace: number };
@@ -279,7 +290,11 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
     }
     let preTape: Map<string, string>;
     try { preTape = treeTape(tmp); }
-    catch (error) { return { id, status: "uncovered", reason: `构建前文件树无法核实：${String(error)}`, pre: files.pre }; }
+    catch (error) { return { id, restored: false, executed: false, status: "uncovered", reason: `构建前文件树无法核实：${String(error)}`, pre: files.pre }; }
+    const plannedTape = new Map(files.pre.map((entry) => [entry.path, "target" in entry ? `symlink:${entry.target}` : entry.sha256]));
+    if (preTape.size !== plannedTape.size || [...plannedTape].some(([path, value]) => preTape.get(path) !== value)) {
+      return { id, status: "uncovered", reason: "物化的初始文件或链接与已核实输入不一致", pre: files.pre };
+    }
     const argv = files.input.invocation.kind === "cli" ? files.input.invocation.args : [];
     // The inherited PWD would name the harness checkout, not the materialized
     // root; a real shell/CLI sees a consistent cwd. Set it explicitly.
@@ -300,14 +315,14 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
       ...(errorCode === undefined ? {} : { error: errorCode }),
       sameExit: result.status === null || result.error !== undefined ? null : capture.status === result.status };
     if (failure !== undefined) {
-      return { id, status: failure.kind === "deadline" ? "timeout" : "crash", reason: `构建进程未正常结束：${JSON.stringify(failure)}`,
+      return { id, restored: true, executed: true, status: failure.kind === "deadline" ? "timeout" : "crash", reason: `构建进程未正常结束：${JSON.stringify(failure)}`,
         argv, process: outcome };
     }
     if (result.error !== undefined || result.status === null || result.status > lastOfficialExit || capture.status < 0 || capture.status > lastOfficialExit) {
-      return { id, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome };
+      return { id, restored: true, executed: result.error === undefined, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome };
     }
     if ((capture.status >= 3 || result.status >= 3) && capture.status !== result.status) {
-      return { id, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome };
+      return { id, restored: true, executed: true, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome };
     }
     const stdout = result.stdout ?? "";
     const stderr = result.stderr ?? "";
@@ -316,16 +331,17 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
     try { actualTape = treeTape(tmp); }
     catch (error) { actualEmitGap = `候选构建后文件树无法核实：${String(error)}`; }
     const gap = proof === undefined ? "缺少官方构建环境证明" : environmentGap(proof.receipts, proof.fixture);
-    const expectedTape = files.missingPostLinks.length === 0 ? postTape(capture, files.virtualRoot, proof?.receipts ?? []) : undefined;
-    const emitGap = gap ?? actualEmitGap ?? (files.missingPostLinks.length > 0 ? "官方历史捕捉缺少构建后符号链接；不能用构建前链接冒充结果"
-      : expectedTape === undefined ? "缺少可核实的完整构建后文件树" : undefined);
+    const expectedTape = postTape(capture, files.virtualRoot, proof?.receipts ?? []);
+    const unavailableEmit = gap ?? actualEmitGap ?? (expectedTape === undefined ? "缺少可核实的构建后文件记录" : undefined);
+    const emitGap = unavailableEmit ?? (files.missingPostLinks.length > 0
+      ? "官方历史捕捉缺少构建后符号链接；只比较可核实的文件效果" : undefined);
     const text = {
       expectedBytes: Buffer.byteLength(capture.output), actualBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
       expectedSha256: sha256(capture.output), actualSha256: sha256(`${stdout}`),
       equal: capture.output === stdout && stderr.length === 0,
     };
-    const emit = emitGap !== undefined || expectedTape === undefined || actualTape === undefined ? undefined : {
-      expectedFiles: expectedTape.size, actualFiles: actualTape.size, ...classifyEmit(expectedTape, actualTape, preTape),
+    const emit = unavailableEmit !== undefined || expectedTape === undefined || actualTape === undefined ? undefined : {
+      expectedFiles: expectedTape.size, actualFiles: actualTape.size, ...classifyEmit(expectedTape, actualTape, preTape, files.missingPostLinks),
     };
     const officialParsed = parseBuildOutput(files.virtualRoot, capture.cwd, capture.output);
     const actualParsed = parseBuildOutput(materialized.root, materialized.cwd, `${stdout}\n${stderr}`);
@@ -348,8 +364,8 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
             expected: expectedCodes, actual: actualCodes,
           };
         })();
-    const status = emit !== undefined && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
-    return { id, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap,
+    const status = emit?.scope === "project-tree" && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
+    return { id, restored: true, executed: true, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap,
       ...(files.missingPostLinks.length === 0 ? {} : { unobservedPostLinks: files.missingPostLinks }), text, actor };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -372,11 +388,12 @@ async function main(args: string[]): Promise<void> {
     own.push(receipt);
     programs.set(receipt.id, own);
   }
-  const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record) => {
+  const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record): BuildCaseResult => {
     const capture = captures.get(record.id);
     if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
     return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, receipts: programs.get(record.id) ?? [], corpus: resolve(corpus) });
   });
+  const cases = results.map(({ restored = false, executed = false, ...row }) => ({ ...row, restored, executed }));
   const summary = {
     schema: "tsc-compa-official-build-replay",
     version: 1,
@@ -385,19 +402,23 @@ async function main(args: string[]): Promise<void> {
     inventorySha256: sha256(inventoryBytes),
     fixture: { manifestSha256: fixture.manifest.manifestSha256, syntheticLibSha256: fixture.syntheticLibSha256, wrapper: fixture.wrapper },
     total: results.length,
+    restored: cases.filter((row) => row.restored).length,
+    executed: cases.filter((row) => row.executed).length,
     diagnosticsAndEmit: results.filter((result) => result.status === "diagnostics-and-emit").length,
     partial: results.filter((result) => result.status === "partial").length,
     crashed: results.filter((result) => result.status === "crash").length,
     timedOut: results.filter((result) => result.status === "timeout").length,
     uncovered: results.filter((result) => result.status === "uncovered").length,
     diagnosticsCompared: results.filter((result) => typeof result.diagnostics?.equal === "boolean").length,
-    fileEffectsCompared: results.filter((result) => result.emit !== undefined).length,
+    fileEffectsCompared: results.filter((result) => result.emit?.scope === "project-tree").length,
+    partialFileEffectsCompared: results.filter((result) => result.emit?.scope === "observed-files-only").length,
+    partialFileEffectsEqual: results.filter((result) => result.emit?.scope === "observed-files-only" && result.emit.scopedEqual).length,
     diagnosticsEqual: results.filter((result) => result.diagnostics?.equal === true).length,
-    scopedEmitEqual: results.filter((result) => result.emit?.scopedEqual === true).length,
+    scopedEmitEqual: results.filter((result) => result.emit?.scope === "project-tree" && result.emit.scopedEqual).length,
     coherentScopedMatches: results.filter((result) => result.status === "diagnostics-and-emit" && result.process?.sameExit === true &&
       result.diagnostics?.equal === true && result.emit?.scopedEqual === true).length,
     textEqual: results.filter((result) => result.text?.equal === true).length,
-    cases: results,
+    cases,
   };
   writeFileSync(resolve(out), `${JSON.stringify(summary, null, 2)}\n`);
   const { cases: _cases, ...counts } = summary;

@@ -125,3 +125,13 @@ test("build execution keeps sibling configs relative to the original cwd and com
     expect(runOne({ ...capture, args: ["-b", "@flags.rsp"] }, checker, 5_000)).toMatchObject({ status: "uncovered" });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("partial historical links neither hide regular file changes nor become verified deletions", () => {
+  const pre = new Map([["link", "symlink:../old"], ["a.d.ts", "old"]]);
+  const expected = new Map([["a.d.ts", "new"]]);
+  const actual = new Map([["link", "symlink:../new"], ["a.d.ts", "new"], ["new-link", "symlink:a.d.ts"]]);
+  expect(classifyEmit(expected, actual, pre, ["link"])).toMatchObject({ scope: "observed-files-only", exact: null,
+    unobservedPaths: ["link", "new-link"], scopedEqual: true, expectedDeletions: [], actualDeletions: [] });
+  actual.set("a.d.ts", "different");
+  expect(classifyEmit(expected, actual, pre, ["link"])).toMatchObject({ scope: "observed-files-only", changed: ["a.d.ts"], scopedEqual: false, exact: false });
+});

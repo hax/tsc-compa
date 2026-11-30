@@ -52,8 +52,14 @@ jobs:
             $report.total == 193 and $report.total == ($report.cases | length) and
             ($report.diagnosticsAndEmit + $report.partial + $report.uncovered + $report.crashed + $report.timedOut) == $report.total and
             $report.diagnosticsCompared == ([$report.cases[] | select(.diagnostics.equal | type == "boolean")] | length) and
-            $report.fileEffectsCompared == ([$report.cases[] | select(.emit != null)] | length) and
-            all($report.cases[] | select(.unobservedPostLinks != null); .emit == null and (.emitGap | length) > 0) and
+            $report.restored == ([$report.cases[] | select(.restored)] | length) and
+            $report.executed == ([$report.cases[] | select(.executed)] | length) and
+            all($report.cases[]; (.executed != true or .restored == true)) and
+            $report.fileEffectsCompared == ([$report.cases[] | select(.emit.scope == "project-tree")] | length) and
+            $report.partialFileEffectsCompared == ([$report.cases[] | select(.emit.scope == "observed-files-only")] | length) and
+            all($report.cases[] | select(.unobservedPostLinks != null);
+              (.emitGap | length) > 0 and .status == "partial" and
+              (.emit == null or (.emit.scope == "observed-files-only" and .emit.exact != true))) and
             all($report.cases[]; .id != "" and
               (if .status == "uncovered" or .status == "crash" or .status == "timeout" then (.reason | type == "string" and length > 0) else true end))
           ' official-build/inventory.json official-build/replay.json
@@ -65,8 +71,9 @@ jobs:
             echo '## Official TS7 build replay — coverage incomplete'
             echo
             if [[ -s official-build/replay.json ]]; then
-              jq -r '"enumerated \(.total); diagnostics and scoped effects compared \(.diagnosticsAndEmit); partial \(.partial); uncovered \(.uncovered)."' official-build/replay.json
+              jq -r '"enumerated \(.total); restored \(.restored); executed \(.executed); diagnostics and scoped effects compared \(.diagnosticsAndEmit); partial \(.partial); uncovered \(.uncovered)."' official-build/replay.json
               jq -r '"diagnostics equal \(.diagnosticsEqual)/\(.diagnosticsCompared) compared; scoped effects equal \(.scopedEmitEqual)/\(.fileEffectsCompared) compared; raw text equal \(.textEqual)."' official-build/replay.json
+              jq -r '"observed-file subset equal \(.partialFileEffectsEqual)/\(.partialFileEffectsCompared); missing link evidence is excluded from those comparisons."' official-build/replay.json
               echo
               echo 'Orchestrator status lines and `--traceResolution`/`--explainFiles` prose are not compared;'
               echo '`*.tsbuildinfo` existence is checked, not bytes; runner-written `.readable.baseline.txt` is separate.'
