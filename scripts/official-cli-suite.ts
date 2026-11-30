@@ -3,11 +3,11 @@
 // watch, and inputs whose original invocation cannot yet be reproduced.
 //
 // Input restoration and reference evidence are independent:
-// - an invocation is executable when its complete VFS is rooted at the captured
-//   cwd and its argv is preserved exactly, even when an explicit file in that
+// - an invocation is executable when its complete VFS and captured cwd can be
+//   delivered together with exact argv, even when an explicit file in that
 //   command was absent from the official VFS;
-// - a reference is comparable only when the captured output is strict plaintext
-//   whose diagnostic paths can be rebased to the case tree without guessing an
+// - a reference is comparable only when the captured output is explainable
+//   and its diagnostic paths can be rebased to the case tree without guessing an
 //   external path.
 //
 // Relative `--project`/`-p`/`--p` values and the default argv are supported.
@@ -26,14 +26,14 @@ import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostic
 import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
 import type { RunMeta } from "../src/compare.ts";
 import { OFFICIAL_CLI_TS_VERSION } from "../src/official-cli-fixture.ts";
-import { validateProjectInput, type ProjectFile, type ProjectInput } from "../src/project-input.ts";
-import type { ProjectRestoration, ReferenceEvidence } from "../src/project-runner.ts";
+import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
+import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
 import { runProjectSuite, type PlannedProjectCase } from "../src/run-projects.ts";
 import type { CaseOutcome, Diagnostic } from "../src/types.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
-import { rebaseCapturedDiagnosticHeaders, rebaseCapturedVfs, rebaseDiagnosticPathToken, sharedRootOf } from "./official-cli-sibling-inputs.ts";
+import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 
 const HELP_OR_NON_CHECK = new Set([
   "--help", "-h", "--all", "--version", "-v", "--init", "--showconfig",
@@ -62,10 +62,6 @@ function normalizeRelative(value: string): string | undefined {
   const normalized = posix.normalize(value);
   if (normalized === ".." || normalized.startsWith("../")) return undefined;
   return normalized;
-}
-
-function restoreFiles(capture: CliCaptureCase): { status: "ok"; root: string; cwd: string; files: ProjectFile[]; paths: Set<string> } | { status: "uncovered"; reason: string } {
-  return rebaseCapturedVfs(capture.cwd, capture.files);
 }
 
 function projectValues(args: readonly string[]): { values: string[]; error?: string } {
@@ -150,14 +146,27 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
   return { status: "ok" };
 }
 
-function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase): { status: "ok"; input: ProjectInput } | { status: "uncovered"; reason: string } {
+// These pinned tsctests constructs require links omitted by the historical VFS
+// inventory (tsc_test.go:1132–1162,3215–3320). An arbitrary symlink entry or a
+// resolution trace is not proof of a complete capture. Keep these exact IDs
+// blocked until separately verified complete link evidence can be delivered.
+const INCOMPLETE_LINK_CAPTURES = new Set([
+  "TestTscExtends/tsc/resolves_the_symlink_path",
+  "TestTscModuleResolution/tsc/pnpm_style_layout",
+]);
+
+function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase):
+  { status: "ok"; input: ProjectInput; root: string } | ReturnType<typeof failure> {
+  if (INCOMPLETE_LINK_CAPTURES.has(record.id)) {
+    return failure("historical capture omits required official symlink inputs; no verified complete link evidence");
+  }
   // The effective cwd comes from the pre-execution capture. An empty inventory
   // cwd means the runner chose a default, not that the captured directory is
   // absent. A non-empty inventory cwd must still match the capture exactly.
   if (record.cwd !== "" && capture.cwd !== record.cwd) {
     return failure(`captured cwd ${capture.cwd} does not match inventory cwd ${record.cwd}`);
   }
-  const files = restoreFiles(capture);
+  const files = rebaseCapturedVfs(capture.cwd, capture.files);
   if (files.status !== "ok") return files;
   // Explicit roots are checked relative to the captured cwd. The rebased tree
   // keeps that cwd and argv unchanged; root paths are only its container.
@@ -175,12 +184,12 @@ function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase): { 
   // A missing explicit root remains absent: faithfulArgs never fills it and
   // the Program receipt still gates reference comparability.
   const validation = validateProjectInput(input);
-  return validation.ok ? { status: "ok", input } : failure(validation.issues.map(({ message }) => message).join("；"));
+  return validation.ok ? { status: "ok", input, root: files.root } : failure(validation.issues.map(({ message }) => message).join("；"));
 }
 
-// Match an absolute POSIX token only at a real path boundary: the slash in a
-// relative token such as `packages/main/src/index.ts` must never be rebased.
-const ABSOLUTE_TOKEN = /(?<![\w.@+~\-\\:])\/(?:[A-Za-z0-9._@+~-]+\/)*[A-Za-z0-9._@+~-]+/g;
+// Match whole URLs first, so even a path-shaped query value stays prose.
+// The slash barrier also prevents a match starting on the second slash of //.
+const ABSOLUTE_TOKEN = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'<>`]+|(?<![\w.@+~\-/\\:])\/(?:[A-Za-z0-9._@+~-]+\/)*[A-Za-z0-9._@+~-]+/g;
 const TRAILING_PUNCTUATION = /^(.*?)([.,;:]+)$/;
 
 function replaceAbsoluteTokens(
@@ -189,6 +198,7 @@ function replaceAbsoluteTokens(
 ): { status: "ok"; text: string } | { status: "unsupported"; reason: string } {
   let unsafe: string | undefined;
   const normalized = text.replace(ABSOLUTE_TOKEN, (token) => {
+    if (!token.startsWith("/")) return token; // URL prose
     const punctuation = TRAILING_PUNCTUATION.exec(token);
     const candidate = punctuation === null ? token : punctuation[1]!;
     const trailing = punctuation === null ? "" : punctuation[2]!;
@@ -203,17 +213,15 @@ function replaceAbsoluteTokens(
     : { status: "unsupported", reason: `absolute path is not traceable to the captured case tree: ${unsafe}` };
 }
 
-/**
- * Rebase the official output to the root used by the restored input. Relative
- * diagnostic headers are resolved against the captured cwd; absolute siblings
- * and workspace paths are then made root-relative exactly like candidate
- * paths. Without an explicit wider root this is the historical cwd behavior.
- */
-export function normalizeCapturedReferencePaths(text: string, cwd: string, root = cwd.replace(/\/+$/, "")): { status: "ok"; text: string } | { status: "unsupported"; reason: string } {
-  const normalizedCwd = cwd.replace(/\/+$/, "");
-  const normalizedRoot = root.replace(/\/+$/, "");
-  if (normalizedCwd === "" || normalizedRoot === "") return { status: "unsupported", reason: "captured cwd or project root is empty" };
-  return replaceAbsoluteTokens(text, (token) => rebaseDiagnosticPathToken(token, normalizedCwd, normalizedRoot));
+/** Rebase only absolute prose tokens anchored in the restored project root. */
+export function normalizeCapturedReferencePaths(text: string, root: string): ReturnType<typeof replaceAbsoluteTokens> {
+  const base = root.replace(/\/+$/, "");
+  const within = (path: string) => path === base || path.startsWith(`${base}/`);
+  return replaceAbsoluteTokens(text, (token) => {
+    const normalized = posix.normalize(token);
+    if (base === "" || !within(token) || !within(normalized)) return undefined;
+    return normalized === base ? "." : normalized.slice(base.length + 1);
+  });
 }
 
 // Candidate diagnostics are emitted inside the harness's own materialization
@@ -238,87 +246,44 @@ function withoutRaw(diagnostic: Diagnostic): Diagnostic {
   };
 }
 
-function prettyReferenceFor(capture: CliCaptureCase): ReferenceEvidence {
-  const parsed = parseProjectPrettyDiagnostics(capture.cwd, capture.cwd, capture.output);
-  if (parsed.status !== "ok") return { status: "uncovered", reason: `captured pretty output is not faithfully parseable: ${parsed.reason}` };
-  return {
-    status: "ok",
-    outcome: {
-      diagnostics: parsed.diagnostics.map(withoutRaw),
-      fullText: parsed.rendered,
-      exitCode: capture.status,
-      rawOutput: { stdout: capture.output, stderr: "" },
-    },
-  };
-}
-
-function referenceFor(capture: CliCaptureCase): ReferenceEvidence {
-  if (capture.output.length === 0) {
-    return capture.status === 0 && capture.diagnostics === 0
-      ? { status: "ok", outcome: { diagnostics: [], fullText: "", exitCode: 0, rawOutput: { stdout: "", stderr: "" } } }
-      : { status: "uncovered", reason: "official runner did not supply direct zero-diagnostic evidence for this invocation" };
+function referenceFor(capture: CliCaptureCase, root: string): ReferenceEvidence {
+  const { output, status } = capture;
+  const rawOutput = { stdout: output, stderr: "" };
+  if (output.length === 0) {
+    return status === 0 && capture.diagnostics === 0
+      ? { status: "ok", outcome: { diagnostics: [], fullText: "", exitCode: 0, rawOutput } }
+      : failure("official runner did not supply direct zero-diagnostic evidence for this invocation");
   }
-  if (capture.output.includes("\x1b[")) return prettyReferenceFor(capture);
-  if (capture.output.includes("\r")) return { status: "uncovered", reason: "captured output contains carriage returns; exact line semantics are not established" };
-  // Rebase only paths anchored in the captured cwd. A token that merely shares
-  // a common suffix (for example `/index.ts`) is not evidence of the same file.
-  const normalized = normalizeCapturedReferencePaths(capture.output, capture.cwd);
-  if (normalized.status !== "ok") return { status: "uncovered", reason: normalized.reason };
-  const parsed = parsePlainDiagnostics(".", ".", normalized.text, { preserveProject: true });
-  if (parsed.outsideHeaders > 0) return { status: "uncovered", reason: "diagnostic header is outside the captured cwd" };
-  if (parsed.unknownLines.length > 0) return { status: "uncovered", reason: "captured output contains lines that are not diagnostics or known summaries" };
-  if (parsed.headerLines + parsed.unpositioned.length === 0) return { status: "uncovered", reason: "captured output has no positioned or unpositioned diagnostics" };
+  const cwd = capture.cwd.replace(/\/+$/, "");
+  if (output.includes("\x1b[")) {
+    const parsed = parseProjectPrettyDiagnostics(root, cwd, output);
+    if (parsed.status !== "ok") return failure(`captured pretty output is not faithfully parseable: ${parsed.reason}`);
+    return { status: "ok", outcome: { diagnostics: parsed.diagnostics.map(withoutRaw), fullText: parsed.rendered, exitCode: status, rawOutput } };
+  }
+  if (output.includes("\r")) return failure("captured output contains carriage returns; exact line semantics are not established");
+  // The same structural parser as the candidate owns all header recognition
+  // and resolves paths from the captured cwd, not the wider project root.
+  const parsed = parsePlainDiagnostics(root, cwd, output, { preserveProject: true });
+  if (parsed.outsideHeaders > 0) return failure("diagnostic header is outside the captured project root");
+  if (parsed.unknownLines.length > 0) return failure("captured output contains lines that are not diagnostics or known summaries");
+  const count = parsed.headerLines + parsed.unpositioned.length;
+  if (count === 0) return failure("captured output has no positioned or unpositioned diagnostics");
   const diagnostics = (parsed.projectDiagnostics ?? []).map(withoutRaw);
-  if (diagnostics.length !== parsed.headerLines + parsed.unpositioned.length) {
-    return { status: "uncovered", reason: "strict parser did not preserve every diagnostic" };
+  if (diagnostics.length !== count) return failure("strict parser did not preserve every diagnostic");
+  for (const diagnostic of diagnostics) {
+    // Never apply the prose tokenizer to a file field already normalized by
+    // the structural parser, including names with parentheses or spaces.
+    const file = diagnostic.file ?? "";
+    const rendered = normalizeCapturedReferencePaths(diagnostic.fullText!.slice(file.length), root);
+    if (rendered.status !== "ok") return failure(rendered.reason);
+    diagnostic.fullText = file + rendered.text;
+    if (diagnostic.message !== undefined) {
+      const message = normalizeCapturedReferencePaths(diagnostic.message, root);
+      if (message.status !== "ok") return failure(message.reason);
+      diagnostic.message = message.text;
+    }
   }
-  return {
-    status: "ok",
-    outcome: {
-      diagnostics,
-      fullText: parsed.rendered,
-      exitCode: capture.status,
-      rawOutput: { stdout: capture.output, stderr: "" },
-    },
-  };
-}
-
-/**
- * Reference evidence for a restored input must use the same project-relative
- * path spelling as the candidate. The shared root is consulted only after a
- * successful restore, so an ignored or widened tree cannot change diagnosis.
- */
-function referenceForInput(capture: CliCaptureCase, input: ProjectInput): ReferenceEvidence {
-  const root = sharedRootOf(capture.cwd, capture.files);
-  if (root === undefined) return { status: "uncovered", reason: "captured VFS has no shared project root" };
-  // The restored input is the authority for its own cwd. The shared root must
-  // reproduce that same cwd; otherwise the diagnostic spelling would diverge.
-  const capturedCwdRelative = posix.relative(root.root, root.cwd);
-  if ((capturedCwdRelative === "" ? "." : capturedCwdRelative) !== input.cwd) {
-    return { status: "uncovered", reason: "restored cwd does not match the captured shared root" };
-  }
-  if (capture.output.length === 0) return referenceFor(capture);
-  if (capture.output.includes("\x1b[")) {
-    const parsed = parseProjectPrettyDiagnostics(root.root, root.cwd, capture.output);
-    if (parsed.status !== "ok") return { status: "uncovered", reason: `captured pretty output is not faithfully parseable: ${parsed.reason}` };
-    return { status: "ok", outcome: { diagnostics: parsed.diagnostics.map(withoutRaw), fullText: parsed.rendered,
-      exitCode: capture.status, rawOutput: { stdout: capture.output, stderr: "" } } };
-  }
-  if (capture.output.includes("\r")) return { status: "uncovered", reason: "captured output contains carriage returns; exact line semantics are not established" };
-  const normalizedHeaders = rebaseCapturedDiagnosticHeaders(capture.output, root.cwd, root.root);
-  if (normalizedHeaders.status !== "ok") return { status: "uncovered", reason: normalizedHeaders.reason };
-  const normalized = normalizeCapturedReferencePaths(normalizedHeaders.text, root.cwd, root.root);
-  if (normalized.status !== "ok") return { status: "uncovered", reason: normalized.reason };
-  // Headers are root-relative already; parse them without a second cwd join.
-  const parsed = parsePlainDiagnostics(root.root, root.root, normalized.text, { preserveProject: true });
-  if (parsed.outsideHeaders > 0) return { status: "uncovered", reason: "diagnostic header is outside the captured project root" };
-  if (parsed.unknownLines.length > 0) return { status: "uncovered", reason: "captured output contains lines that are not diagnostics or known summaries" };
-  if (parsed.headerLines + parsed.unpositioned.length === 0) return { status: "uncovered", reason: "captured output has no positioned or unpositioned diagnostics" };
-  const diagnostics = (parsed.projectDiagnostics ?? []).map(withoutRaw);
-  if (diagnostics.length !== parsed.headerLines + parsed.unpositioned.length) {
-    return { status: "uncovered", reason: "strict parser did not preserve every diagnostic" };
-  }
-  return { status: "ok", outcome: { diagnostics, fullText: parsed.rendered, exitCode: capture.status, rawOutput: { stdout: capture.output, stderr: "" } } };
+  return { status: "ok", outcome: { diagnostics, fullText: diagnostics.map(({ fullText }) => fullText).join("\n"), exitCode: status, rawOutput } };
 }
 
 /**
@@ -374,12 +339,6 @@ function comparabilityGap(receipts: readonly CliProgramReceipt[], fixture?: Fixt
 }
 
 
-function planCapture(record: CliInventoryRecord, capture: CliCaptureCase): { restoration: ProjectRestoration; reference: ReferenceEvidence } {
-  const restoration = restoreCapture(record, capture);
-  if (restoration.status !== "ok") return { restoration, reference: { status: "uncovered", reason: restoration.reason } };
-  return { restoration, reference: referenceFor(capture) };
-}
-
 /**
  * Evidence for restored/executed cases whose official Program environment
  * cannot be compared with the current CLI. Kept in its own artifact so these
@@ -427,22 +386,21 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
   for (const receipt of inventory.programs ?? []) programs.set(receipt.id, [...(programs.get(receipt.id) ?? []), receipt]);
   return inventory.records.map((record) => {
     const capture = captures.get(record.id);
-    const plan = capture === undefined
-      ? { restore: () => failure(record.reason ?? "官方运行器未记录可核实的调用前文件树和结果"),
-          reference: () => ({ status: "uncovered" as const, reason: record.reason ?? "官方运行器未记录可核实的调用前文件树和结果" }) }
-      : (() => {
-          const value = planCapture(record, capture);
-          const gap = comparabilityGap(programs.get(record.id) ?? [], options.fixture, capture);
-          return {
-            restore: () => value.restoration,
-            reference: () => {
-              if (value.restoration.status !== "ok") return value.reference;
-              return gap === undefined ? referenceForInput(capture, value.restoration.input) : { status: "uncovered" as const, reason: gap };
-            },
-          };
-        })();
-    const planned = { id: record.id, restore: plan.restore, reference: plan.reference } as PlannedProjectCase;
-    return planned;
+    if (capture === undefined) {
+      const gap = failure(record.reason ?? "官方运行器未记录可核实的调用前文件树和结果");
+      return { id: record.id, restore: () => gap, reference: () => gap };
+    }
+    const restoration = restoreCapture(record, capture);
+    if (restoration.status !== "ok") {
+      return { id: record.id, restore: () => restoration, reference: () => restoration };
+    }
+    const { input, root } = restoration;
+    const gap = comparabilityGap(programs.get(record.id) ?? [], options.fixture, capture);
+    return {
+      id: record.id,
+      restore: () => ({ status: "ok", input }),
+      reference: () => gap === undefined ? referenceFor(capture, root) : failure(gap),
+    };
   });
 }
 

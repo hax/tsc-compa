@@ -123,7 +123,7 @@ describe.skipIf(!hasFixtureSource)("fixture default-lib delivery unlocks the pin
       const [entry] = plannedOfficialCliCases(inventory, { fixture: delivery });
       const restoration = await entry!.restore();
       expect(restoration.status).toBe("uncovered");
-      if (restoration.status === "uncovered") expect(restoration.reason).toContain("outside the captured cwd");
+      if (restoration.status === "uncovered") expect(restoration.reason).toContain("runner-provided library path");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

@@ -53,60 +53,6 @@ function commonDirectory(paths: readonly string[]): string {
  * /home/src prevents the runner's reserved library tree from being folded in.
  * Absolute symlink targets are rebased only when they remain inside that root.
  */
-export interface SharedRootPaths {
-  /** Absolute captured cwd. */
-  cwd: string;
-  /** Absolute captured common root. */
-  root: string;
-}
-
-/** Absolute diagnostics are normalized to the same root-relative spelling. */
-export function sharedRootOf(cwd: string, source: readonly CapturedVfsFile[]): SharedRootPaths | undefined {
-  const rebased = rebaseCapturedVfs(cwd, source);
-  return rebased.status === "ok" ? { cwd: cwd.replace(/\/+$/, ""), root: rebased.root } : undefined;
-}
-
-/** Root-relative spelling shared by both sides; non-case absolute paths stay unsupported. */
-export function sharedRootRelativePath(token: string, cwd: string, root: string): string | undefined {
-  const candidate = token.startsWith("/") ? posix.normalize(token) : posix.normalize(posix.join(cwd, token));
-  if (!candidate.startsWith("/")) return undefined;
-  const relative = posix.relative(root, candidate);
-  if (relative === ".." || relative.startsWith("../")) return undefined;
-  return relative === "" ? "." : relative;
-}
-
-/** Rebase one path field to the shared root; absolute siblings are not cwd-joined. */
-export function rebaseDiagnosticPathToken(token: string, cwd: string, root: string): string | undefined {
-  return sharedRootRelativePath(token, cwd, root);
-}
-
-/**
- * Rebase only structural diagnostic lines (headers and related-information
- * headers). A relative header is resolved against captured cwd; an absolute
- * sibling header is never prefixed with cwd again. Free-form message text is
- * still handled by the existing absolute-token pass.
- */
-export function rebaseCapturedDiagnosticHeaders(text: string, cwd: string, root: string): { status: "ok"; text: string } | { status: "unsupported"; reason: string } {
-  const header = /^([^\n()]+?)\((\d+),(\d+)\): (error|warning) TS(\d+): ?(.*)$/;
-  const related = /^ {2}([^\n:]+?):(\d+):(\d+) - (.*)$/;
-  let unsafe: string | undefined;
-  const rebase = (token: string): string => {
-    const result = sharedRootRelativePath(token, cwd, root);
-    if (result === undefined) { unsafe ??= token; return token; }
-    return result;
-  };
-  const body = text.split("\n").map((line) => {
-    const match = header.exec(line);
-    if (match !== null) {
-      return `${rebase(match[1]!)}(${match[2]},${match[3]}): ${match[4]} TS${match[5]}:${match[6]!.length === 0 ? "" : ` ${match[6]}`}`;
-    }
-    const relation = related.exec(line);
-    if (relation !== null) return `  ${rebase(relation[1]!)}:${relation[2]}:${relation[3]} - ${relation[4]}`;
-    return line;
-  }).join("\n");
-  return unsafe === undefined ? { status: "ok", text: body } : { status: "unsupported", reason: `path is outside the shared project root: ${unsafe}` };
-}
-
 export function rebaseCapturedVfs(cwdValue: string, source: readonly CapturedVfsFile[]): RebasedCapture {
   const cwd = cwdValue.replace(/\/+$/, "");
   if (cwd === "" || !canonicalDirectory(cwd)) return { status: "uncovered", reason: "captured cwd is not a canonical absolute POSIX directory" };
