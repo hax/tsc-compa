@@ -30,6 +30,7 @@ import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import ts71CliScope from "../config/evidence/ts71/cli-typecheck-scope.json" with { type: "json" };
 import ts71ProgramConfigGaps from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
+import { gzipFourSlashEvidence, readFourSlashPublication } from "./official-fourslash-public.ts";
 import { overlayPublication, readPublishedOverlayLedger } from "./official-ts71-overlay-public.ts";
 import { lockedTranspileProjectionSha256, OFFICIAL_TRANSPILE_REFERENCE, transpileProjectionSha256,
   verifyOfficialTranspileDenominator } from "./official-transpile-reference.ts";
@@ -1395,6 +1396,9 @@ const scopeFiles = {
   cli: "ts71-cli-typecheck-scope.json",
   program: "ts71-program-embedded-config-gaps.json",
   overlay: "ts71-program-embedded-config-overlay.json",
+  fourSlashRegistration: "js-fourslash-registration.json.gz",
+  fourSlashLocal: "js-fourslash-local-replay.json.gz",
+  fourSlashTs71: "ts71-fourslash-official-reference.json.gz",
 } as const;
 
 /** Scope annotations are maintained in the repository, not produced by a run. */
@@ -1411,7 +1415,18 @@ function scopeNotesHtml(overlay: ReturnType<typeof readPublishedOverlayLedger>["
 </ul></section>`;
 }
 
-export function renderOfficialCoveragePage(index: OfficialCoverageIndex, overlay = readPublishedOverlayLedger().summary): string {
+function fourSlashNotesHtml(language: ReturnType<typeof readFourSlashPublication>): string {
+  const { summary, ts71 } = language;
+  return `<section class="panel" aria-labelledby="fourslash-scope-heading">
+<h2 id="fourslash-scope-heading">FourSlash 语言服务：覆盖不完整</h2>
+<p>登记数不是类型诊断分母。旧版用例的发行包重放与官方登记分别记录；TS 7.1 目前只有官方参考。</p>
+<ul>${summary.map(({ version, ordinary, server, logs, matched, requests }) => `<li>TS ${escapeHtml(version)}：普通测试 ${ordinary} 条，Server 测试 ${server} 条，Server 日志 ${logs} 条；发布版实际核对 ${matched} 条普通用例的 ${requests} 次诊断请求。</li>`).join("\n")}
+<li>TS 7.1.0-beta：官方登记和运行期实例 ${ts71.registered + ts71.subtests} 条，其中 ${ts71.skipped} 条官方跳过。${ts71.diagnosticCases} 条观察到 ${ts71.diagnosticRequests} 次文档诊断请求；候选执行和比较均为 ${ts71.compared}。</li></ul>
+<p><a href="./${scopeFiles.fourSlashRegistration}" download>下载旧版官方登记（JSON gzip）</a> · <a href="./${scopeFiles.fourSlashLocal}" download>下载旧版发布版诊断重放（JSON gzip）</a> · <a href="./${scopeFiles.fourSlashTs71}" download>下载 TS 7.1 官方参考（JSON gzip）</a></p>
+</section>`;
+}
+
+export function renderOfficialCoveragePage(index: OfficialCoverageIndex, overlay = readPublishedOverlayLedger().summary, language = readFourSlashPublication()): string {
   const snapshots = [...index.snapshots].sort((a, b) =>
     SNAPSHOT_ORDER[a.kind] - SNAPSHOT_ORDER[b.kind] || a.version.localeCompare(b.version) || a.id.localeCompare(b.id));
   const cards = snapshots.map(snapshotHtml).join("\n");
@@ -1433,6 +1448,7 @@ export function renderOfficialCoveragePage(index: OfficialCoverageIndex, overlay
 <li>逐案证据已复制到 Pages；这里不依赖会过期的 Actions artifact 或运行 URL。</li>
 </ul></section>
 ${scopeNotesHtml(overlay)}
+${fourSlashNotesHtml(language)}
 ${(index.gaps ?? []).length ? `<section class="panel" aria-labelledby="gaps-heading"><h2 id="gaps-heading">本次缺失的可选输入</h2><ul>${(index.gaps ?? []).map((gap) => `<li><code>${escapeHtml(gap.artifact)}</code>（TypeScript ${escapeHtml(gap.version)}）：${escapeHtml(gap.reason)}。这不表示 0 条通过；已有旧快照若仍存在会另行保留。</li>`).join("")}</ul></section>` : ""}
 ${snapshots.length ? `<section aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2>${cards}</section>`
     : `<section class="panel" aria-labelledby="snapshots-heading"><h2 id="snapshots-heading">已发布快照</h2><p>尚未发布固定版本官方覆盖快照。发布工作流已接入 staging；数据分支出现有效的 <code>official-coverage/index.json</code> 后，本页会列出快照和逐案下载。</p></section>`}
@@ -1569,14 +1585,18 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
   }
   const index = normalizeIndex(verified.index);
   const overlay = readPublishedOverlayLedger();
+  const language = readFourSlashPublication();
   const destination = join(output, "official-coverage");
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(join(destination, "evidence"), { recursive: true });
   writeFileSync(join(destination, "index.json"), json(index));
-  writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index, overlay.summary));
+  writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index, overlay.summary, language));
   writeFileSync(join(destination, scopeFiles.cli), json(ts71CliScope));
   writeFileSync(join(destination, scopeFiles.program), json(ts71ProgramConfigGaps));
   writeFileSync(join(destination, scopeFiles.overlay), json({ ...overlay.report, publication: overlayPublication }));
+  writeFileSync(join(destination, scopeFiles.fourSlashRegistration), gzipFourSlashEvidence(language.registration));
+  writeFileSync(join(destination, scopeFiles.fourSlashLocal), gzipFourSlashEvidence(language.localReplay));
+  writeFileSync(join(destination, scopeFiles.fourSlashTs71), gzipFourSlashEvidence(language.ts71Reference));
   for (const item of verified.evidence) writeFileSync(join(destination, item.file), item.bytes);
   return {
     snapshots: index.snapshots.length,
