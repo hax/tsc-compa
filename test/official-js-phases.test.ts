@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import ts6 from "typescript-6-0";
+import ts5 from "typescript-5-9";
 import type { CreateProgramOptions } from "typescript-6-0";
 import { compareCase } from "../src/compare.ts";
 import { executeJsCandidate, jsPhaseDiagnostics, jsReferenceProjectionGap, jsReplayGap, type JsCompiler } from "../src/official-js-candidate.ts";
@@ -92,6 +93,23 @@ test("typeScriptVersion is passed to both Programs, not as a config option or a 
   expect(candidate).toMatchObject({ status: "executed", typeScriptVersion: "6.0" });
   expect(versions).toEqual(["6.0", "6.0"]);
   if (candidate.status === "executed" && "options" in candidate) expect(candidate.options).not.toHaveProperty("typeScriptVersion");
+});
+
+test("5.9 restores ordered explicit test-lib roots from the original directive and verified mount", () => {
+  const { raw, files } = fixture();
+  const input = buildOfficialJsProgramInput({ ...raw, corpus: "5.9.3", harnessSettings: { ...raw.harnessSettings, libFiles: "b.d.ts,a.d.ts" },
+    effectiveOptions: { ...raw.effectiveOptions, libFiles: "b.d.ts,a.d.ts" }, programRoots: ["a.ts", "/.lib/b.d.ts", "/.lib/a.d.ts"],
+    rootTransform: [{ path: "a.ts", kind: "verbatim" }, { path: "/.lib/b.d.ts", kind: "test-lib" }, { path: "/.lib/a.d.ts", kind: "test-lib" }],
+    hostMounts: [{ path: "/.lib", source: "tests/lib", files: ["a.d.ts", "b.d.ts"], treeSha256: sha256("fixture") }],
+  });
+  const old = ts5 as unknown as JsCompiler;
+  expect(jsReferenceProjectionGap(old, input)).toBeUndefined();
+  expect(executeJsCandidate(old, input, files)).toMatchObject({ status: "uncovered", stage: "input", reason: expect.stringContaining("not delivered") });
+  const result = executeJsCandidate(old, input, files, undefined, { paths: ["/.lib/a.d.ts", "/.lib/b.d.ts"], read: () => "export {};" });
+  expect(result).toMatchObject({ status: "executed", phases: { post: { roots: input.programRoots } } });
+  const reordered = { ...input, options: { ...input.options, harness: { ...input.options.harness, libFiles: "a.d.ts,b.d.ts" } } };
+  expect(jsReferenceProjectionGap(old, reordered)).toContain("changed");
+  expect(executeJsCandidate(compiler, { ...input, corpus: "6.0.3" }, files)).toMatchObject({ status: "uncovered", stage: "input" });
 });
 
 test("the published JS checker parses the original config and its dependencies, and chooses the roots", () => {

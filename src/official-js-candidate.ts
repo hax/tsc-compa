@@ -33,7 +33,24 @@ const harnessMetadata = new Set(["filename", "baselinefile", "noimplicitreferenc
 const portableVirtualPath = (path: string) => !path.includes("\0") && !/^[\\/]{2}|^[A-Za-z]:(?![\\/])/.test(path);
 const isCanonicalVirtualPath = (path: string) => /^(?:[A-Za-z]:)?\/(?!\/)/.test(path) && !path.includes("\\") && !path.includes("\0") &&
   normalizedAbsolutePath(path, undefined) === path;
-const specialSettings = new Set(["libfiles", "includebuiltfile", "project"]);
+const legacyMountedRoots = new Map([["libfiles", "libFiles"], ["includebuiltfile", "includeBuiltFile"]]);
+const legacyExtraDeclarations: JsHarnessOption[] = [...legacyMountedRoots.values()].map((name) => ({ name, type: "string" }));
+const specialSettings = new Set(["project"]);
+
+function mountedRootNames(input: OfficialJsProgramInput, options: Readonly<ts.CompilerOptions>): string[] {
+  if (input.corpus !== "5.9.3") return [];
+  const names = (path: "/.ts" | "/.lib", entries: readonly string[]) => entries.map((entry) => {
+    const mount = input.hostMounts.find((m) => m.path === path);
+    if (!entry || /[\\\0]/.test(entry) || entry.split("/").some((part) => !part || part === "." || part === "..") || !mount?.files.includes(entry)) {
+      throw new Error(`explicit root ${path}/${entry} is not in the verified official mount`);
+    }
+    return `${path}/${entry}`;
+  });
+  return [
+    ...names("/.ts", typeof options.includeBuiltFile === "string" && options.includeBuiltFile ? [options.includeBuiltFile] : []),
+    ...names("/.lib", typeof options.libFiles === "string" && options.libFiles ? options.libFiles.split(",") : []),
+  ];
+}
 
 // harnessIO.ts sets in-process options from @ directives. This is not the
 // command-line parser: for example `composite: true` is valid here, and the
@@ -43,6 +60,7 @@ const specialSettings = new Set(["libfiles", "includebuiltfile", "project"]);
 function parseHarnessSettings(ts: JsCompiler, input: OfficialJsProgramInput) {
   const harnessOptions: JsHarnessOption[] = ["allowNonTsExtensions", "suppressOutputPathCheck", "noErrorTruncation"]
     .map((name) => ({ name, type: "boolean" }));
+  if (input.corpus === "5.9.3") harnessOptions.push(...legacyExtraDeclarations);
   const declarations = new Map([...harnessOptions, ...ts.optionDeclarations].map((option) => [option.name.toLowerCase(), option]));
   const settings = Object.entries(input.options.harness).filter(([key]) => key !== "typeScriptVersion" && !harnessMetadata.has(key.toLowerCase()));
   const options: ts.CompilerOptions = input.options.configFile === null ? { noResolve: false } : {};
@@ -85,7 +103,8 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
     }
   }
   if (input.programRoots.length === 0) return "empty-roots: the runner may discover a project";
-  const unsupported = Object.keys(input.options.harness).filter((key) => specialSettings.has(key.toLowerCase()));
+  const unsupported = Object.keys(input.options.harness).filter((key) => specialSettings.has(key.toLowerCase()) ||
+    (input.corpus !== "5.9.3" && legacyMountedRoots.has(key.toLowerCase())));
   if (unsupported.length !== 0) return `unsupported-invocation: ${unsupported.join(", ")}`;
   const mounts = ["/.ts", "/.lib", "/.projects"];
   const mounted = (path: string) => {
@@ -108,9 +127,12 @@ export function jsCandidateInputGap(input: OfficialJsProgramInput): string | und
   })) {
     return "unrestored-path: unsupported virtual link or link overriding a host mount";
   }
+  const deliveredRootSteps = input.rootTransform.filter(({ kind }) => kind !== "json-filtered");
   if (!isCanonicalVirtualPath(input.vfsCwd) || mounted(input.vfsCwd) ||
       input.tree.some(({ unitName }) => !isCanonicalVirtualPath(unitName) || mounted(unitName)) ||
-      input.programRoots.some((path) => !validPath(path) || mounted(absolute(path)))) {
+      input.rootFiles.some((path) => !validPath(path) || mounted(absolute(path))) ||
+      input.programRoots.some((path, index) => !validPath(path) || mounted(absolute(path)) &&
+        !(input.corpus === "5.9.3" && ["built-file", "test-lib"].includes(deliveredRootSteps[index]?.kind ?? "")))) {
     return "unrestored-path: unsupported virtual path or explicit host-mount entry";
   }
 }
@@ -244,7 +266,7 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
   const cwd = input.vfsCwd;
   const absolute = (path: string) => normalizedAbsolutePath(path, cwd);
   let options: ConfigOptions = { newLine: ts.NewLineKind.CarriageReturnLineFeed, skipDefaultLibCheck: true, noErrorTruncation: true };
-  let roots = input.programRoots;
+  let roots = input.rootFiles.filter((name) => !/\.json$/i.test(name));
   let config: ConfigEvidence | undefined;
   const document = input.options.configDocument;
   if (document !== undefined) {
@@ -295,6 +317,7 @@ function candidateProgram(ts: JsCompiler, input: OfficialJsProgramInput, files: 
     Object.defineProperty(options, "configFile", { value: attached, enumerable: false });
   }
   Object.assign(options, ts.convertToOptionsWithAbsolutePaths({ ...options, ...parsed.options }, absolute));
+  roots = [...roots, ...mountedRootNames(input, options)];
   return { settings: parsed.settings, roots, options, config };
 }
 
@@ -323,7 +346,6 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
   try { vfs = officialJsVfs(input, files, mounts); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
   const originalFiles = new Map(files);
-  onCandidateStart?.();
   let prepared;
   try { prepared = candidateProgram(ts, input, files); }
   catch (error) { return { status: "uncovered", stage: "input", reason: String(error) }; }
@@ -332,6 +354,8 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
       parseErrors: prepared.parseErrors };
   }
   const { settings, roots, options, config } = prepared;
+  const mounted = mountedRootNames(input, options);
+  if (mounted.some((path) => !mounts?.paths.includes(path) || vfs.read(path) === undefined)) return { status: "uncovered", stage: "input", reason: "explicit official library root was not delivered" };
   if (roots.length === 0 || options.project !== undefined || options.build !== undefined) {
     return { status: "uncovered", stage: "invocation", reason: "candidate parser selected an empty-root or different invocation" };
   }
@@ -372,6 +396,7 @@ export function executeJsCandidate(ts: JsCompiler, input: OfficialJsProgramInput
     readFile: vfs.read,
     trace: () => {},
   };
+  onCandidateStart?.();
   const observe = phaseObserver(ts);
   const suggestions = input.options.harness.captureSuggestions === "true";
   observe.start(suggestions);
