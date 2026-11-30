@@ -9,6 +9,7 @@
 - [`reuse-official-ts71-reference.ts`](reuse-official-ts71-reference.ts) 校验并读取固定 TS 7.1 官方参考记录，不编译 Go。
 - [`official-project-suite.ts`](official-project-suite.ts) 按 TS 7.1 官方 Program 清单还原和执行。嵌入配置的用例先核对原始配置、依赖、链接和工作目录；若候选入口无法同时保留配置语法树与官方运行器的进程内条件，保留输入与参考诊断，逐案记「调用未执行」。
 - [`official-ts71-fourslash.ts`](official-ts71-fourslash.ts) 重验已有的 FourSlash 注册、结果及文档诊断请求，保留候选未执行的逐案原因。
+- [`official-ts71-config-overlay.ts`](official-ts71-config-overlay.ts) 用发布版 Async API 打开逐案生成的虚拟继承配置，核对已审阅用例的诊断、解析或生成文件；结果与原样执行分开。
 - [`official-js-project-replay.ts`](official-js-project-replay.ts) 用发布版 TS 5.9／6.0 重放官方 ProjectRunner 诊断边界，重新核实参考和实际加载的文件。
 - [`project-compatibility.ts`](project-compatibility.ts) 执行已还原的项目计划，按实例记录执行结果及参考证据。
 - [`detect-changes.ts`](detect-changes.ts) 和 [`merge-reports.ts`](merge-reports.ts) 分别负责门禁的变化检测、报告合并。
