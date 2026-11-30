@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
+import { sha256 } from "../src/provenance.ts";
 import { classifyEmit, parseBuildOutput, runOne } from "../scripts/official-build-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 
@@ -134,4 +135,63 @@ test("partial historical links neither hide regular file changes nor become veri
     unobservedPaths: ["link", "new-link"], scopedEqual: true, expectedDeletions: [], actualDeletions: [] });
   actual.set("a.d.ts", "different");
   expect(classifyEmit(expected, actual, pre, ["link"])).toMatchObject({ scope: "observed-files-only", changed: ["a.d.ts"], scopedEqual: false, exact: false });
+});
+
+
+test("Build preserves case-supplied libraries and output siblings without changing the shared fixture", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-official-build-libs-"));
+  try {
+    const checker = join(root, "tsc");
+    const content = "// override ﬁxture\n";
+    const defaultLibrary = "// synthetic\n";
+    const actualText = `#!/bin/sh
+set -eu
+lib=../../tslibs/TS/Lib
+test "$PWD" = "$(pwd)"
+test "$1" = "--b"
+test "$lib/tsc" -ef "$0"
+grep -qx '// override ﬁxture' "$lib/lib.d.ts"
+grep -qx '// synthetic' "$lib/lib.es5.d.ts"
+test ! -e ../out/a.js
+mkdir ../out
+printf 'built\\n' > ../out/a.js
+printf '// changed\\n' > "$lib/lib.d.ts"
+`;
+    writeFileSync(checker, actualText);
+    chmodSync(checker, 0o700);
+    const original = join(root, "lib.d.ts");
+    writeFileSync(original, defaultLibrary);
+    writeFileSync(join(root, "lib.es5.d.ts"), defaultLibrary);
+    const libPath = "/home/src/tslibs/TS/Lib/lib.d.ts";
+    const cwd = "/home/src/work/solution";
+    const files = [{ path: `${cwd}/a.ts`, content: "export {};" }, { path: libPath, content }];
+    const own = { ...capture, cwd, files, output: "", postFiles: [files[0]!, { path: libPath, content: "// changed\n" },
+      { path: "/home/src/work/out/a.js", content: "built\n" }] };
+    const fixture = { binarySha256: sha256(actualText), syntheticLibBytes: Buffer.byteLength(defaultLibrary),
+      libHashes: new Map(["lib.d.ts", "lib.es5.d.ts"].map((name) => [name, sha256(defaultLibrary)])) };
+    const receipt = { id: own.id, pass: "build" as const, sourceFileCount: 2, testLibs: [],
+      defaultLibs: [{ path: libPath, sha256: sha256(content), bytes: Buffer.byteLength(content) }] };
+    const proof = { fixture, receipts: [receipt] };
+    expect(runOne(own, checker, 5_000, proof)).toMatchObject({ status: "diagnostics-and-emit", restored: true, executed: true,
+      libraryInputs: receipt.defaultLibs, libraryBinarySha256: fixture.binarySha256, emit: { exact: true, scopedEqual: true } });
+    expect(readFileSync(original, "utf8")).toBe(defaultLibrary);
+    expect(runOne({ ...own, postFiles: [files[0]!, { path: libPath, content }, own.postFiles[2]!] }, checker, 5_000, proof))
+      .toMatchObject({ emit: { exact: false, changed: [libPath] } });
+    expect(runOne(own, checker, 5_000, { ...proof, receipts: [{ ...receipt,
+      defaultLibs: [{ ...receipt.defaultLibs[0]!, bytes: content.length }] }] }))
+      .toMatchObject({ status: "uncovered", reason: expect.stringContaining("交付与官方构建 Program 不符") });
+    expect(runOne(own, checker, 5_000, { ...proof, receipts: [{ ...receipt, id: "unrelated-case" }] }))
+      .toMatchObject({ status: "uncovered", reason: expect.stringContaining("未取得官方构建 Program") });
+    expect(runOne(own, checker, 5_000, { ...proof, fixture: { ...fixture, binarySha256: sha256("wrong") } }))
+      .toMatchObject({ status: "uncovered", reason: expect.stringContaining("二进制副本哈希不符") });
+    const disguised = { ...own, files: [files[0]!, { path: libPath, symlink: "../elsewhere" }] };
+    expect(runOne(disguised, checker, 5_000, proof)).toMatchObject({ status: "uncovered" });
+    const strayWriter = actualText + "touch ../../outside-reported-root\n";
+    writeFileSync(checker, strayWriter);
+    expect(runOne(own, checker, 5_000, { ...proof, fixture: { ...fixture, binarySha256: sha256(strayWriter) } }))
+      .toMatchObject({ status: "partial", emitGap: expect.stringContaining("outside-reported-root") });
+    writeFileSync(checker, actualText);
+    writeFileSync(join(root, "lib.es5.d.ts"), "wrong shared bytes");
+    expect(runOne(own, checker, 5_000, proof)).toMatchObject({ status: "uncovered", reason: expect.stringContaining("共享声明库已改变") });
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

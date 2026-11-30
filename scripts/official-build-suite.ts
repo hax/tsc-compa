@@ -15,9 +15,9 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, readlinkSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, readlinkSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix, resolve } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { looksLikePrettyDiagnostics, parsePlainDiagnostics, projectCliErrorSummary, projectCliSummaryGap } from "../src/adapters/plain-diagnostics.ts";
 import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { materializeProjectInput, type ProjectInput } from "../src/project-input.ts";
@@ -25,9 +25,9 @@ import { processFailure } from "../src/adapters/process-failure.ts";
 import referenceLock from "../config/official-ts71-reference.json" with { type: "json" };
 import { loadFixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { identifyTool } from "../src/provenance.ts";
-import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
+import { isRunnerLibraryPath, rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 import { recoverHistoricalBuildLinks } from "./official-build-link-baselines.ts";
-import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
+import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliProgramReceipt } from "./official-cli-inventory.ts";
 
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const defaultLibPrefix = "/home/src/tslibs/TS/Lib/";
@@ -58,16 +58,70 @@ export function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: st
   }
 }
 
-type BuildLibraries = { libHashes: ReadonlyMap<string, string>; syntheticLibBytes: number };
+type BuildLibraries = { libHashes: ReadonlyMap<string, string>; syntheticLibBytes: number; binarySha256?: string };
+type CaseLibraries = ReadonlyMap<string, string>;
 
-function environmentGap(receipts: readonly CliProgramReceipt[], fixture: BuildLibraries): string | undefined {
-  if (receipts.length === 0 || receipts.some(({ pass }) => pass !== "build")) {
+// Custom libraries occur in the initial TestSys VFS. Only known regular bundled
+// names can be delivered this way. Other runner paths still go through rebase's
+// rejection, and neither a link nor a second spelling is allowed as an override.
+function splitBuildLibraries(files: readonly CliCaptureFile[]): { files: CliCaptureFile[]; libraries: CaseLibraries } | string {
+  const project: CliCaptureFile[] = [], libraries = new Map<string, string>();
+  for (const file of files) {
+    if (!file.path.startsWith(defaultLibPrefix)) { project.push(file); continue; }
+    const name = file.path.slice(defaultLibPrefix.length);
+    if (!/^lib(?:\.[a-z0-9-]+)*\.d\.ts$/.test(name) || file.symlink !== undefined || file.content === undefined || libraries.has(name)) {
+      return `无法还原构建用例的声明库输入：${file.path}`;
+    }
+    libraries.set(name, file.content);
+  }
+  return { files: project, libraries };
+}
+
+function deliverBuildLibraries(root: string, executable: string, fixture: BuildLibraries, libraries: CaseLibraries): string {
+  const hashes = fixture.libHashes;
+  if (!fixture.binarySha256 || !lstatSync(executable).isFile()) throw new Error("缺少已核实的发布版原生二进制");
+  for (const name of libraries.keys()) if (!hashes.has(name)) throw new Error(`非官方内置声明库名：${name}`);
+  mkdirSync(root, { recursive: true });
+  const binary = join(root, basename(executable));
+  copyFileSync(executable, binary);
+  if (sha256(readFileSync(binary)) !== fixture.binarySha256) throw new Error("发布版二进制副本哈希不符");
+  for (const [name, hash] of hashes) {
+    const source = join(dirname(executable), name);
+    if (!lstatSync(source).isFile()) throw new Error(`共享声明库不是普通文件：${name}`);
+    const synthetic = readFileSync(source);
+    if (sha256(synthetic) !== hash || synthetic.byteLength !== fixture.syntheticLibBytes) throw new Error(`共享声明库已改变：${name}`);
+    const content = libraries.get(name);
+    const target = join(root, name);
+    const bytes = content === undefined ? synthetic : Buffer.from(content);
+    writeFileSync(target, bytes, { flag: "wx" });
+    if (sha256(readFileSync(target)) !== sha256(bytes)) throw new Error(`声明库交付哈希不符：${name}`);
+  }
+  return binary;
+}
+
+function readBuildLibraryEffects(root: string, binary: string, fixture: BuildLibraries, libraries: CaseLibraries, tape: Map<string, string>): void {
+  const actual = treeTape(root);
+  if (actual.get(basename(binary)) !== fixture.binarySha256) throw new Error("构建过程改写了原生二进制");
+  actual.delete(basename(binary));
+  for (const [name, hash] of fixture.libHashes) {
+    if (!libraries.has(name) && actual.get(name) !== hash) throw new Error(`候选改变了官方未完整捕捉的合成声明库：${name}`);
+    if (!libraries.has(name)) actual.delete(name);
+  }
+  for (const [name, hash] of actual) tape.set(`${defaultLibPrefix}${name}`, hash);
+}
+
+function environmentGap(id: string, receipts: readonly CliProgramReceipt[], fixture: BuildLibraries, libraries: CaseLibraries): string | undefined {
+  if (receipts.length === 0 || receipts.some((receipt) => receipt.id !== id || receipt.pass !== "build")) {
     return "未取得官方构建 Program 环境观察；不把未观察到 Program 当作没有 Program";
   }
   for (const receipt of receipts) {
     if (receipt.testLibs.length > 0) return "候选未交付官方构建 Program 读取的 runner-only /.lib";
     for (const lib of receipt.defaultLibs) {
-      if (!lib.path.startsWith(defaultLibPrefix) || fixture.libHashes.get(lib.path.slice(defaultLibPrefix.length)) !== lib.sha256 || lib.bytes !== fixture.syntheticLibBytes) {
+      const name = lib.path.slice(defaultLibPrefix.length);
+      const custom = libraries.get(name);
+      const hash = custom === undefined ? fixture.libHashes.get(name) : sha256(custom);
+      const size = custom === undefined ? fixture.syntheticLibBytes : Buffer.byteLength(custom);
+      if (!lib.path.startsWith(defaultLibPrefix) || hash !== lib.sha256 || size !== lib.bytes) {
         return `候选声明库交付与官方构建 Program 不符：${lib.path}`;
       }
     }
@@ -82,10 +136,15 @@ function isAbsolute(value: string): boolean {
 function filesForCapture(capture: CliCaptureCase, corpus?: string) {
   const recovery = recoverHistoricalBuildLinks(capture, corpus);
   if (recovery.status !== "ok") return recovery;
-  const rebased = rebaseCapturedVfs(capture.cwd, recovery.files);
+  const gap = (reason: string) => ({ status: "uncovered" as const, reason });
+  const split = splitBuildLibraries(recovery.files);
+  if (typeof split === "string") return gap(split);
+  const outputLocations = split.libraries.size === 0 ? [] : (capture.postFiles ?? [])
+    .map(({ path }) => path).filter((path) => !isRunnerLibraryPath(path));
+  const rebased = rebaseCapturedVfs(capture.cwd, split.files, outputLocations);
   if (rebased.status !== "ok") return rebased;
   const args = capture.args ?? [];
-  const gap = (reason: string) => ({ status: "uncovered" as const, reason });
+  if (split.libraries.size > 0 && !rebased.root.startsWith("/home/src/")) return gap("不能保留工作目录与用例声明库的相对位置");
   for (const arg of args) {
     if (isAbsolute(arg) || /^(?:--?[^=]+)=(?:[A-Za-z]:[\\/]|[\\/])/.test(arg)) {
       return gap(`argv contains an absolute path that cannot be preserved after rebasing: ${arg}`);
@@ -95,7 +154,7 @@ function filesForCapture(capture: CliCaptureCase, corpus?: string) {
   }
   if (!args.some((arg) => ["-b", "--b", "-build", "--build"].includes(arg.toLowerCase()))) return gap("argv is not a build invocation");
   const input: ProjectInput = { files: rebased.files, cwd: rebased.cwd, invocation: { kind: "cli", args: [...args] } };
-  return { status: "ok" as const, input, virtualRoot: rebased.root,
+  return { status: "ok" as const, input, virtualRoot: rebased.root, libraries: split.libraries,
     missingPostLinks: recovery.missingPostLinks.map((path) => posix.relative(rebased.root, path)),
     pre: input.files.map((file) => file.kind === "symlink" ? { path: file.path, target: file.target } : { path: file.path, sha256: sha256(file.text) }) };
 }
@@ -117,15 +176,21 @@ function treeTape(root: string): Map<string, string> {
   return result;
 }
 
-function postTape(capture: CliCaptureCase, virtualRoot: string, receipts: readonly CliProgramReceipt[]): Map<string, string> | undefined {
+function postTape(capture: CliCaptureCase, virtualRoot: string, receipts: readonly CliProgramReceipt[], libraries: CaseLibraries): Map<string, string> | undefined {
   if (capture.postFiles === undefined) return undefined;
   const prefix = `${virtualRoot}/`;
   const result = new Map<string, string>();
   const generatedLibs = new Map(receipts.flatMap(({ defaultLibs }) => defaultLibs.map((lib) => [lib.path, lib.sha256] as const)));
   for (const file of capture.postFiles) {
     if (!file.path.startsWith(prefix)) {
-      // These lazy TestSys library files are not project output. Omit only
-      // bytes corroborated by the independent Program observation.
+      const name = file.path.slice(defaultLibPrefix.length);
+      if (file.path.startsWith(defaultLibPrefix) && libraries.has(name)) {
+        if (file.content === undefined || result.has(file.path)) return undefined;
+        result.set(file.path, sha256(file.content));
+        continue;
+      }
+      // Generated declarations are not project output. Omit only bytes
+      // corroborated by the independent Program observation.
       if (file.content !== undefined && generatedLibs.get(file.path) === sha256(file.content)) continue;
       return undefined;
     }
@@ -269,6 +334,8 @@ export interface BuildCaseResult {
   /** Orchestrator status lines and trace prose: counted, never compared. */
   actor?: { expectedLines: number; actualLines: number; expectedTrace: number; actualTrace: number };
   pre?: readonly ({ path: string; sha256: string } | { path: string; target: string })[];
+  libraryInputs?: readonly { path: string; sha256: string; bytes: number }[];
+  libraryBinarySha256?: string;
   emitGap?: string;
   /** Original link locations missing from the historical post-build capture. */
   unobservedPostLinks?: readonly string[];
@@ -280,25 +347,38 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
   if (capture.build !== true) return { id, status: "uncovered", reason: "capture is not a build invocation" };
   const files = filesForCapture(capture, proof?.corpus);
   if (files.status !== "ok") return { id, status: "uncovered", reason: files.reason };
+  const libraryInputs = [...files.libraries].map(([name, content]) => ({ path: `${defaultLibPrefix}${name}`, sha256: sha256(content), bytes: Buffer.byteLength(content) }));
+  const gap = proof === undefined ? "缺少官方构建环境证明" : environmentGap(id, proof.receipts, proof.fixture, files.libraries);
+  const caseFixture = libraryInputs.length > 0 ? proof?.fixture : undefined;
+  if (libraryInputs.length > 0 && (gap !== undefined || caseFixture === undefined)) {
+    return { id, status: "uncovered", reason: gap ?? "缺少声明库交付证明", libraryInputs };
+  }
   const tmp = realpathSync.native(mkdtempSync(resolve(tmpdir(), "tsc-compa-build-")));
   try {
+    const hasLibraries = caseFixture !== undefined;
+    const projectRoot = hasLibraries ? join(tmp, posix.relative("/home/src", files.virtualRoot)) : tmp;
+    const libraryRoot = join(tmp, posix.relative("/home/src", defaultLibPrefix));
     let materialized;
+    let program = executable;
     try {
-      materialized = materializeProjectInput(tmp, files.input);
+      materialized = materializeProjectInput(projectRoot, files.input);
+      if (caseFixture) program = deliverBuildLibraries(libraryRoot, executable, caseFixture, files.libraries);
     } catch (error) {
-      return { id, status: "uncovered", reason: `项目无法物化：${error instanceof Error ? error.message : String(error)}` };
+      return { id, status: "uncovered", reason: `构建输入无法物化：${error instanceof Error ? error.message : String(error)}`, ...(hasLibraries ? { libraryInputs } : {}) };
     }
     let preTape: Map<string, string>;
-    try { preTape = treeTape(tmp); }
+    try { preTape = treeTape(projectRoot); }
     catch (error) { return { id, restored: false, executed: false, status: "uncovered", reason: `构建前文件树无法核实：${String(error)}`, pre: files.pre }; }
     const plannedTape = new Map(files.pre.map((entry) => [entry.path, "target" in entry ? `symlink:${entry.target}` : entry.sha256]));
     if (preTape.size !== plannedTape.size || [...plannedTape].some(([path, value]) => preTape.get(path) !== value)) {
       return { id, status: "uncovered", reason: "物化的初始文件或链接与已核实输入不一致", pre: files.pre };
     }
+    for (const lib of libraryInputs) preTape.set(lib.path, lib.sha256);
+    const libraryProof = caseFixture ? { libraryInputs, libraryBinarySha256: caseFixture.binarySha256 } : {};
     const argv = files.input.invocation.kind === "cli" ? files.input.invocation.args : [];
     // The inherited PWD would name the harness checkout, not the materialized
     // root; a real shell/CLI sees a consistent cwd. Set it explicitly.
-    const result = spawnSync(executable, [...argv], { cwd: materialized.cwd, encoding: "utf8", timeout: timeoutMs,
+    const result = spawnSync(program, [...argv], { cwd: materialized.cwd, encoding: "utf8", timeout: timeoutMs,
       killSignal: "SIGKILL", maxBuffer: 1 << 28,
       env: { ...process.env, PWD: materialized.cwd } });
     // The fake/real CLI must observe the materialized cwd. Assert it here so a
@@ -316,22 +396,30 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
       sameExit: result.status === null || result.error !== undefined ? null : capture.status === result.status };
     if (failure !== undefined) {
       return { id, restored: true, executed: true, status: failure.kind === "deadline" ? "timeout" : "crash", reason: `构建进程未正常结束：${JSON.stringify(failure)}`,
-        argv, process: outcome };
+        argv, process: outcome, ...libraryProof };
     }
     if (result.error !== undefined || result.status === null || result.status > lastOfficialExit || capture.status < 0 || capture.status > lastOfficialExit) {
-      return { id, restored: true, executed: result.error === undefined, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome };
+      return { id, restored: true, executed: result.error === undefined, status: "uncovered", reason: "无法核实候选或官方构建进程的正常完成状态", argv, process: outcome, ...libraryProof };
     }
     if ((capture.status >= 3 || result.status >= 3) && capture.status !== result.status) {
-      return { id, restored: true, executed: true, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome };
+      return { id, restored: true, executed: true, status: "partial", reason: "候选与官方构建以不同的 CLI 结果码结束", argv, process: outcome, ...libraryProof };
     }
     const stdout = result.stdout ?? "";
     const stderr = result.stderr ?? "";
     let actualTape: Map<string, string> | undefined;
     let actualEmitGap: string | undefined;
-    try { actualTape = treeTape(tmp); }
-    catch (error) { actualEmitGap = `候选构建后文件树无法核实：${String(error)}`; }
-    const gap = proof === undefined ? "缺少官方构建环境证明" : environmentGap(proof.receipts, proof.fixture);
-    const expectedTape = postTape(capture, files.virtualRoot, proof?.receipts ?? []);
+    try {
+      actualTape = treeTape(projectRoot);
+      if (caseFixture) {
+        const projectPrefix = relative(tmp, projectRoot).split(sep).join("/") + "/";
+        const libraryPrefix = relative(tmp, libraryRoot).split(sep).join("/") + "/";
+        for (const path of treeTape(tmp).keys()) {
+          if (!path.startsWith(projectPrefix) && !path.startsWith(libraryPrefix)) throw new Error(`构建写入了官方工件未覆盖的位置：${path}`);
+        }
+        readBuildLibraryEffects(libraryRoot, program, caseFixture, files.libraries, actualTape);
+      }
+    } catch (error) { actualEmitGap = `候选构建后文件树无法核实：${String(error)}`; }
+    const expectedTape = postTape(capture, files.virtualRoot, proof?.receipts ?? [], files.libraries);
     const unavailableEmit = gap ?? actualEmitGap ?? (expectedTape === undefined ? "缺少可核实的构建后文件记录" : undefined);
     const emitGap = unavailableEmit ?? (files.missingPostLinks.length > 0
       ? "官方历史捕捉缺少构建后符号链接；只比较可核实的文件效果" : undefined);
@@ -365,7 +453,7 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
           };
         })();
     const status = emit?.scope === "project-tree" && diagnostics.equal !== null ? "diagnostics-and-emit" : "partial";
-    return { id, restored: true, executed: true, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap,
+    return { id, restored: true, executed: true, status, ...(gap === undefined ? {} : { reason: gap }), argv, process: outcome, pre: files.pre, diagnostics, emit, emitGap, ...libraryProof,
       ...(files.missingPostLinks.length === 0 ? {} : { unobservedPostLinks: files.missingPostLinks }), text, actor };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -391,7 +479,7 @@ async function main(args: string[]): Promise<void> {
   const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record): BuildCaseResult => {
     const capture = captures.get(record.id);
     if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
-    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, receipts: programs.get(record.id) ?? [], corpus: resolve(corpus) });
+    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes, binarySha256: fixture.manifest.native.copiedSha256 }, receipts: programs.get(record.id) ?? [], corpus: resolve(corpus) });
   });
   const cases = results.map(({ restored = false, executed = false, ...row }) => ({ ...row, restored, executed }));
   const summary = {
