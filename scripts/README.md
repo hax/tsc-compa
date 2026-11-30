@@ -15,4 +15,6 @@
 
 - [`official-cli-link-baselines.ts`](official-cli-link-baselines.ts) 用锁定的官方 CLI 初始文件树基线补回五条历史捕捉遗漏的符号链接。先逐字节对照已有文件、工作目录和参数；未提供基线或证据不一致时，该案仍记为未还原。
 
+- [`official-ts71-watch-startup.ts`](official-ts71-watch-startup.ts) 在真实伪终端重放不进入持续监听的官方命令；报告与完整 Watch 生命周期分开。
+
 命令与产物见 [CI 使用说明](../docs/CI.md)。改参数、产物或退出条件时，同时核对[工作流](../.github/workflows/README.md)与[测试](../test/README.md)；生成的报告不提交到本分支。

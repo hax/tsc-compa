@@ -256,9 +256,20 @@ export function verifyHistoricalWatchEvidence(input: HistoricalInput, options: {
       report.referenceObserved !== pin.officialInstances || phases !== pin.phases) {
     return fail(`historical Watch evidence failed reconciliation: ${report.issues.join("; ") || "count mismatch"}`);
   }
-  return { ...report, phases, source: "historical-read-only" as const,
+  return { ...report, phases, contents: capture.contents, source: "historical-read-only" as const,
     authority: { inventorySha256: pin.inventorySha256, runnerSha256: pin.runnerSha256,
       testMainSha256: pin.testMainSha256, probeSha256: pin.probeSha256, filter: null } };
+}
+
+/** Read the checked-in observation, with no Go build or upstream writes. */
+export function readPinnedWatchEvidence() {
+  return verifyHistoricalWatchEvidence({
+    compressedBytes: readFileSync(new URL("../config/evidence/ts71/watch-exact-phases.json.gz", import.meta.url)),
+    manifestBytes: readFileSync(manifestFile),
+    probeBytes: readFileSync(probeFile),
+    runnerBytes: readFileSync(new URL("../config/evidence/ts71/watch-runner.go", import.meta.url)),
+    testMainBytes: readFileSync(new URL("../config/evidence/ts71/watch-testmain_test.go", import.meta.url)),
+  });
 }
 
 function exactAuthorityKeys(value: Record<string, unknown>): boolean {
