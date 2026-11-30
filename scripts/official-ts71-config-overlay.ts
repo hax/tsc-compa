@@ -13,7 +13,7 @@ import { executableEntries, OFFICIAL_REFERENCE_ROOT, verifyOfficialInventory, ty
 import { collectOfficialProgramDiagnostics, officialProgramSource, officialPostProgramSource, sortApiDiagnostics } from "../src/official-program.ts";
 import { virtualProgramPath } from "../src/program-receipt.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
-import type { ApiProgramLike } from "../src/adapters/ts7-api.ts";
+import type { ApiDiagnosticResponse, ApiProgramLike } from "../src/adapters/ts7-api.ts";
 import { sha256 } from "../src/provenance.ts";
 import { officialProjectCase } from "./official-project-suite.ts";
 
@@ -28,7 +28,31 @@ const variants = [false, true].flatMap((noImplicitAny) => [false, true].map((noU
   id: `${sideEffectCase}#noimplicitany=${noImplicitAny},nouncheckedsideeffectimports=${noUncheckedSideEffectImports}`,
   options: { ...target, module: "nodenext", noEmit: true, noImplicitAny, noUncheckedSideEffectImports },
 })));
-const reviewed = [...variants, { id: emitCase, options: target }];
+const diagnosticCases = {
+  "compiler/tsconfigExtendsPackageJsonExportsWildcard.ts#default": {
+    options: { ...target, noEmit: true }, baseline: "tsconfigExtendsPackageJsonExportsWildcard.errors.txt",
+    sha256: "bd96bc7bf19a94aab78890df64f81ca850fc79d5040b29ece428aae9d8a8d9e2",
+  },
+  "compiler/packageJsonImportsWildcardTsExtensionError.ts#default": {
+    options: { noEmit: true }, baseline: "packageJsonImportsWildcardTsExtensionError.errors.txt",
+    sha256: "4ad3be48752cc03526d854e355449f5fe1d940e4668324e802fb02e1b3db17dc",
+    resolution: { from: "/.src/src/index.ts", specifier: "#/foo.ts.omg", target: "/.src/src/foo.ts" },
+  },
+  "compiler/packageJsonImportsWildcardNoCrash.ts#default": {
+    options: { noEmit: true }, baseline: null, sha256: null,
+    resolution: { from: "/.src/src/a.ts", specifier: "#/b.", target: "/.src/src/b.ts" },
+  },
+} satisfies Record<string, { options: Readonly<Record<string, unknown>>; baseline: string | null; sha256: string | null;
+  resolution?: { from: string; specifier: string; target: string } }>;
+const reviewed = [...variants, { id: emitCase, options: target },
+  ...Object.entries(diagnosticCases).map(([id, { options }]) => ({ id, options }))];
+
+/** Compare observable fields, not transport-only formatting or unknown internals. */
+export function overlayDiagnostic(d: ApiDiagnosticResponse): unknown {
+  return { file: d.fileName ?? null, pos: d.pos, end: d.end, code: d.code, category: d.category,
+    source: d.source ?? null, text: d.text, chain: (d.messageChain ?? []).map(overlayDiagnostic),
+    related: (d.relatedInformation ?? []).map(overlayDiagnostic) };
+}
 
 export function virtualInheritedConfig(input: ProjectInput, options: Readonly<Record<string, unknown>>) {
   if (!validateProjectInput(input).ok) throw new Error("原项目文件树不合法");
@@ -93,9 +117,40 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
     } }, { emitDeclarations: receipt.compilerOptions.declaration === true || receipt.compilerOptions.composite === true,
       captureSuggestions: receipt.captureSuggestions, sortAndDeduplicate: sortApiDiagnostics });
     if (!postProgram || snapshots.length !== 2 || snapshots[0]!.id === snapshots[1]!.id) throw new Error("未获得两个独立的项目快照");
-    if (entry.reference.status !== "official-run-zero" || entry.reference.runnerDiagnosticCount !== 0 ||
-        diagnostics.countMismatch || diagnostics.selected.length !== 0) throw new Error(`诊断未对上：${diagnostics.selected.map(({ code }) => code).join(", ")}`);
+    const audited = diagnosticCases[entry.id as keyof typeof diagnosticCases];
+    const reference = entry.reference;
+    const expected = reference.runnerDiagnostics ?? [];
+    if (expected.length !== reference.runnerDiagnosticCount ||
+        (expected.length === 0 ? reference.status !== "official-run-zero" : reference.status !== "baseline-file") ||
+        diagnostics.countMismatch ||
+        !isDeepStrictEqual(diagnostics.selected.map(overlayDiagnostic), sortApiDiagnostics(expected).map(overlayDiagnostic))) {
+      throw new Error(`诊断未对上：${diagnostics.selected.map(({ code }) => code).join(", ")}`);
+    }
     const emitted = (diagnostics.post.emitResult as Awaited<ReturnType<typeof postProgram.emitToString>>).outputFiles;
+    if (audited) {
+      if (audited.baseline !== null) {
+        if (expected.length === 0 || reference.path !== `compiler/${audited.baseline}` || reference.sha256 !== audited.sha256) {
+          throw new Error("官方诊断基线与清单不符");
+        }
+        baseline(checkout, audited.baseline, audited.sha256!);
+      } else if (expected.length !== 0) throw new Error("无基线的用例未证实零诊断");
+      if (emitted.size !== 0) throw new Error("noEmit 仍生成了文件");
+      const resolution = "resolution" in audited ? audited.resolution : null;
+      if (resolution) {
+        const file = await postProgram.getSourceFile(resolution.from);
+        const declaration = file?.statements.find(isImportDeclaration);
+        const specifier = declaration?.moduleSpecifier;
+        if (!file || !specifier || !isStringLiteral(specifier) || specifier.text !== resolution.specifier ||
+            (await postProgram.getResolvedModuleFromModuleSpecifier(specifier, file.fileName))?.resolvedFileName !== resolution.target) {
+          throw new Error("包导入未解析到该用例要求的项目内文件");
+        }
+      }
+      return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
+        overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
+        checks: { assertion: "diagnostics-exact", baselineSha256: audited.sha256, resolution,
+          diagnostics: diagnostics.selected.map(overlayDiagnostic) } } as const;
+    }
+    if (expected.length !== 0) throw new Error("本用例应为零诊断");
     const checks = entry.id === emitCase ? (() => {
       const source = baseline(checkout, "declarationEmitJsReExportDefault.js", declarationBaseline).split("//// [index.d.mts]\r\n");
       const path = "/index.d.mts" as const;

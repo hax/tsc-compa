@@ -40,3 +40,30 @@ test("release API explicitly opens each config; overlay changes options without 
     expect([...await derived.program.getConfigFileNames()] as string[]).toContain(`/${original.path}`);
   } finally { await api.close(); }
 });
+
+const pinnedCheckout = process.env.TSC_TS71_OVERLAY_CHECKOUT;
+test.skipIf(!pinnedCheckout)("checks all eight fixed cases, including nonzero diagnostics and package resolution", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "tsc-overlay-tests-"));
+  const output = join(root, "report.json");
+  try {
+    execFileSync(process.execPath, ["scripts/official-ts71-config-overlay.ts", pinnedCheckout!, output]);
+    const report = JSON.parse(readFileSync(output, "utf8"));
+    expect(report).toMatchObject({ mode: "virtual-inherited-config", verified: 8, selected: 8 });
+    const byId = new Map<string, unknown>(report.rows.map((row: { id: string }) => [row.id, row]));
+    expect(byId.get("compiler/tsconfigExtendsPackageJsonExportsWildcard.ts#default")).toMatchObject({
+      status: "verified-with-overlay", roots: ["/index.ts"], diagnostics: 1,
+      checks: { diagnostics: [{ code: 2454, file: "/index.ts", pos: 15, end: 16 }] },
+    });
+    expect(byId.get("compiler/packageJsonImportsWildcardTsExtensionError.ts#default")).toMatchObject({
+      status: "verified-with-overlay", diagnostics: 1,
+      checks: { resolution: { target: "/.src/src/foo.ts" }, diagnostics: [{ code: 5097, file: "/.src/src/index.ts", pos: 22, end: 36 }] },
+    });
+    expect(byId.get("compiler/packageJsonImportsWildcardNoCrash.ts#default")).toMatchObject({
+      status: "verified-with-overlay", diagnostics: 0, checks: { baselineSha256: null, resolution: { target: "/.src/src/b.ts" } },
+    });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 20_000);
