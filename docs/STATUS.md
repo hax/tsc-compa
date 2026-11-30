@@ -18,7 +18,7 @@
 | 6.0.3 `compiler`／`conformance` | 14,973 | 官方参考诊断 14,973 条通过；发布版 `compiler/conformance 两来源自校准` 的 14,973 条见 [Pages][js-program-60]。外部候选未运行。 |
 | 6.0.3 ProjectRunner／TranspileRunner | 632／37 | ProjectRunner 的 632 条用发布版重放，诊断全部相符；转译的 37 条只核对了官方输出基线。 |
 | 7.1.0-beta `compiler`／`conformance` Program | 13,728 个可执行配置 | [macOS arm64 本地快照][go-local]：还原 13,728，执行并比较 13,603，13,600 相符、3 差异；125 条调用未执行。 |
-| 7.1.0-beta FourSlash（文档诊断） | 4,638 个测试实例，含官方跳过 413 条 | 历史官方记录中 688 条有文档诊断请求；测试器尚未重放候选会话。 |
+| 7.1.0-beta FourSlash（文档诊断） | 4,638 个测试实例，含官方跳过 413 条 | 历史官方记录中 688 条有文档诊断请求；发布版 LSP 已核对 2 条的局部请求与响应，官方原会话尚未还原，整案比较为 0。 |
 | 7.1.0-beta TranspileBaselineRunner | 41 个输出模式 | 官方输出基线 41 条通过；外部候选未运行。 |
 
 旧版 `compiler`／`conformance` 的官方参考见[官方 JS 参考 CI][js-run]；ProjectRunner 自校准见 [5.9.3][js59-project] 和 [6.0.3][js60-project]。TS 7.1 的 [Linux/x64 Program CI][go-run] 是独立历史快照，比较了 13,595 条；不与新的本地快照合并。转译证据见[转译 CI][transpile-run]。

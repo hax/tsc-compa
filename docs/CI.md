@@ -43,6 +43,14 @@ bun scripts/official-ts71-fourslash.ts .cache/official-ts71-fourslash.json
 
 此命令只读取锁定的官方运行记录，不编译 Go，也不运行候选。报告逐案保留官方注册、执行结果、跳过理由和实际 `textDocument/diagnostic` 请求及响应。官方主动跳过的 413 条单列，不算候选重放缺口。没有观察到该请求的用例不等于不涉及类型检查；候选会话及编辑序列尚未还原，不计为比较。
 
+### 局部重放 TS 7.1 发布版 LSP
+
+```sh
+bun scripts/official-ts71-fourslash-lsp.ts /path/to/pinned-TypeScript /tmp/ts71-lsp-observations.json
+```
+
+使用锁定的 npm 原生二进制和 Python 3，重放两条固定用例的请求顺序：先悬停后拉三次诊断，以及删除分号前后各拉两次诊断。只比较官方存档的诊断响应和官方源码断言的悬停文字；真实子进程的退出、超时及失败单列。测试文件放在隔离的临时目录，保留内容和文件关系，但尚未复现官方内存文件树、完整客户端能力及推断项目设置，因此只记局部请求核对，不计整案覆盖。这不是 Pages 上只读的历史参考下载。
+
 ### 公开官方覆盖证据
 
 从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program、真实 CLI 和缓存参考校验器。TranspileRunner 子任务只校验 0788bb0 锁定的既有官方记录，不构建 Go；CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
