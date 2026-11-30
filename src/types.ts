@@ -150,6 +150,23 @@ export interface FileExplanationComparison {
 
 export type OutcomeStatus = "ok" | "skip" | "crash" | "timeout";
 
+/** Exact argv the adapter handed to the child process, after all preparation. */
+export interface PreparedInvocationEvidence {
+  executable: string;
+  args: readonly string[];
+  cwd: string;
+}
+
+/** Independent per-case assertions: diagnostics and optional --explainFiles. */
+export interface CaseAssertions {
+  diagnostics: "pass" | "fail" | "unknown" | "not-compared";
+  fileExplanation: "equal" | "different" | "uncovered" | "not-requested";
+  /** Overall assertion verdict; an explanation difference is a real failure. */
+  verdict: "pass" | "fail" | "unknown";
+  /** True only when every requested assertion was actually compared. */
+  complete: boolean;
+}
+
 /** A native CLI rejection with no TypeScript diagnostic code. */
 export interface CliConfigurationRejection {
   kind: "cli-option-error";
@@ -163,6 +180,14 @@ export interface CaseOutcome {
   diagnostics: Diagnostic[];
   /** Whether the checker was invoked, if not implied by its result. */
   executed?: boolean;
+  /** Exact child argv, recorded by the executor after invocation preparation. */
+  preparedInvocation?: PreparedInvocationEvidence;
+  /**
+   * The selected invocation could not be bound to the prepared argv (for
+   * example --explainFiles was dropped). This is a harness/call gap, not a
+   * candidate assertion result.
+   */
+  invocationIssue?: string;
   /** Independent --explainFiles evidence, when the invocation requested it. */
   fileExplanation?: FileExplanationEvidence;
   /** The checker reported a configuration rejection; compare to the reference before treating it as incompatibility. */

@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import pins from "../config/official-ts71-cli-cold-incremental.json";
 import { prepareReference } from "../scripts/reuse-official-ts71-reference.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
-import { coldIncrementalBuildInfo, verifyColdIncrementalReceipt } from "../scripts/official-cli-cold-incremental.ts";
+import { coldIncrementalBuildInfo, verifyColdIncrementalInitiallyAbsent, verifyColdIncrementalReceipt } from "../scripts/official-cli-cold-incremental.ts";
 import { runProjectCli } from "../src/adapters/project-cli.ts";
 import { recoverHistoricalCliLinks } from "../scripts/official-cli-link-baselines.ts";
 import { rebaseCapturedVfs } from "../scripts/official-cli-sibling-inputs.ts";
@@ -61,6 +61,7 @@ test("empty output with a missing or unversioned state file is a gap, not a clea
   writeFileSync(join(root, "tsconfig.tsbuildinfo"), JSON.stringify({ version: "6.0.3" }));
   expect(() => verifyColdIncrementalReceipt(root, "tsconfig.tsbuildinfo", "7.1.0-beta")).toThrow("released compiler");
   expect(() => verifyColdIncrementalReceipt(root, "missing.tsbuildinfo", "7.1.0-beta")).toThrow();
+  rmSync(root, { recursive: true, force: true });
 });
 
 test("empty output with a newly written state file keeps the comparison eligible", async () => {
@@ -72,7 +73,8 @@ test("empty output with a newly written state file keeps the comparison eligible
     parse: () => ({ status: "ok", diagnostics: [], fullText: "" }),
     verifyCompletion: ({ root }) => { receipt = verifyColdIncrementalReceipt(root, "tsconfig.tsbuildinfo", "7.1.0-beta"); },
   });
-  expect(outcome).toMatchObject({ status: "ok", diagnostics: [], fullText: "" });
+  expect(outcome).toMatchObject({ status: "ok", diagnostics: [], fullText: "",
+    preparedInvocation: { executable: process.execPath } });
   expect(receipt).toMatchObject({ path: "tsconfig.tsbuildinfo", version: "7.1.0-beta" });
 });
 
@@ -85,4 +87,62 @@ test("a failed parse keeps its own reason and cannot become a cold-state pass", 
   });
   expect(outcome).toMatchObject({ status: "skip", executed: true, diagnostics: [{ code: 2322 }],
     skipReason: "unclassified trace output" });
+});
+
+test("atomic rename is valid compiler I/O and stays accepted", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-cold-rename-"));
+  try {
+    writeFileSync(join(root, "incoming"), JSON.stringify({ version: "7.1.0-beta" }));
+    renameSync(join(root, "incoming"), join(root, "tsconfig.tsbuildinfo"));
+    expect(verifyColdIncrementalReceipt(root, "tsconfig.tsbuildinfo", "7.1.0-beta"))
+      .toMatchObject({ path: "tsconfig.tsbuildinfo", version: "7.1.0-beta" });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a realized state file may not use a symlink, hard link, or escape the root", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-cold-realized-"));
+  const outside = mkdtempSync(join(tmpdir(), "tsc-cold-outside-"));
+  try {
+    writeFileSync(join(root, "state"), JSON.stringify({ version: "7.1.0-beta" }));
+    symlinkSync("state", join(root, "linked"));
+    expect(() => verifyColdIncrementalReceipt(root, "linked", "7.1.0-beta"))
+      .toThrow("symbolic link");
+
+    mkdirSync(join(root, "nested"));
+    symlinkSync("..", join(root, "nested/parent"));
+    expect(() => verifyColdIncrementalReceipt(root, "nested/parent/state", "7.1.0-beta"))
+      .toThrow("symbolic link");
+
+    writeFileSync(join(outside, "external"), JSON.stringify({ version: "7.1.0-beta" }));
+    linkSync(join(outside, "external"), join(root, "external"));
+    expect(() => verifyColdIncrementalReceipt(root, "external", "7.1.0-beta"))
+      .toThrow("hard links");
+
+    expect(() => verifyColdIncrementalReceipt(root, "../state", "7.1.0-beta"))
+      .toThrow("project-relative");
+    expect(() => verifyColdIncrementalReceipt(root, "/tmp/state", "7.1.0-beta"))
+      .toThrow("project-relative");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("the expected state path is absent before execution and rejects symlink parents", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-cold-absent-"));
+  try {
+    expect(verifyColdIncrementalInitiallyAbsent(root, "tsconfig.tsbuildinfo"))
+      .toEqual({ path: "tsconfig.tsbuildinfo" });
+    writeFileSync(join(root, "tsconfig.tsbuildinfo"), JSON.stringify({ version: "7.1.0-beta" }));
+    expect(() => verifyColdIncrementalInitiallyAbsent(root, "tsconfig.tsbuildinfo"))
+      .toThrow("already exists");
+
+    const other = mkdtempSync(join(tmpdir(), "tsc-cold-absent-link-"));
+    try {
+      mkdirSync(join(other, "real"));
+      symlinkSync("real", join(other, "linked"));
+      expect(() => verifyColdIncrementalInitiallyAbsent(other, "linked/tsconfig.tsbuildinfo"))
+        .toThrow("symbolic link");
+    } finally { rmSync(other, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

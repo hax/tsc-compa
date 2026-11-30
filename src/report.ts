@@ -134,6 +134,17 @@ export interface CaseDetail {
     candidate: readonly { file: string; reasons: readonly string[] }[] | null;
     reason?: string;
   };
+  /** Diagnostics and additional assertions remain separately observable. */
+  assertions?: {
+    diagnostics: "pass" | "fail" | "unknown" | "not-compared";
+    fileExplanation: "equal" | "different" | "uncovered" | "not-requested";
+    verdict: "pass" | "fail" | "unknown";
+    complete: boolean;
+  };
+  /** Exact child argv, when the execution layer recorded it. */
+  preparedInvocation?: { executable: string; args: readonly string[]; cwd: string };
+  /** The selected invocation was not present in the prepared argv. */
+  invocationIssue?: string;
   optionRejection?: Pick<OptionRejection, "kind" | "source" | "reason" | "option">;
   className: string[];
   /** 兼容旧 details 的计数；新 details 的 expected/actual 是完整诊断数组。 */
@@ -506,12 +517,18 @@ function normalizeDetails(v: unknown, source: string | null): CaseDetail[] {
     const actualDiagnostics = Array.isArray(item.actual) ? diagnosticsOf(item.actual) : null;
     const optionRejection = status === "skip" ? normalizeOptionRejection(item.optionRejection) : undefined;
     const fileExplanation = normalizeFileExplanation(item.fileExplanation);
+    const assertions = normalizeAssertions(item.assertions);
+    const preparedInvocation = normalizePreparedInvocation(item.preparedInvocation);
+    const invocationIssue = typeof item.invocationIssue === "string" && item.invocationIssue.length > 0 ? item.invocationIssue : undefined;
     details.push({
       id,
       status,
       skipReason: text(item.skipReason),
       coverage: normalizeCaseCoverage(item.coverage),
       ...(fileExplanation !== undefined && { fileExplanation }),
+      ...(assertions !== undefined && { assertions }),
+      ...(preparedInvocation !== undefined && { preparedInvocation }),
+      ...(invocationIssue !== undefined && { invocationIssue }),
       ...(optionRejection !== undefined && { optionRejection }),
       className: strList(item.classes),
       expected: expectedDiagnostics?.length ?? int(item.expected),
@@ -542,6 +559,24 @@ function normalizeFileExplanation(value: unknown): CaseDetail["fileExplanation"]
   const files = (v: unknown) => Array.isArray(v) ? v.filter(isObject).map((entry) => ({ file: String(entry.file), reasons: strList(entry.reasons) })) : null;
   return { status, official: files(value.official), candidate: files(value.candidate),
     ...(typeof value.reason === "string" ? { reason: value.reason } : {}) };
+}
+
+function normalizeAssertions(value: unknown): CaseDetail["assertions"] | undefined {
+  if (!isObject(value)) return undefined;
+  const diagnostics = value.diagnostics;
+  const fileExplanation = value.fileExplanation;
+  const verdict = value.verdict;
+  if (diagnostics !== "pass" && diagnostics !== "fail" && diagnostics !== "unknown" && diagnostics !== "not-compared") return undefined;
+  if (fileExplanation !== "equal" && fileExplanation !== "different" && fileExplanation !== "uncovered" && fileExplanation !== "not-requested") return undefined;
+  if (verdict !== "pass" && verdict !== "fail" && verdict !== "unknown") return undefined;
+  if (typeof value.complete !== "boolean") return undefined;
+  return { diagnostics, fileExplanation, verdict, complete: value.complete };
+}
+
+function normalizePreparedInvocation(value: unknown): CaseDetail["preparedInvocation"] | undefined {
+  if (!isObject(value) || typeof value.executable !== "string" || !Array.isArray(value.args) ||
+      !value.args.every((arg) => typeof arg === "string") || typeof value.cwd !== "string") return undefined;
+  return { executable: value.executable, args: value.args, cwd: value.cwd };
 }
 
 function normalizeOptionRejection(value: unknown): CaseDetail["optionRejection"] {
@@ -2073,6 +2108,13 @@ function renderComparisonMd(model: ReportModel): string[] {
     );
     lines.push("");
     lines.push(`- 退出码：${mdText(exitCodeText(detail.expectedExitCode, detail.actualExitCode))}`);
+    if (detail.assertions !== undefined) {
+      const fileExplanation = detail.assertions.fileExplanation === "equal" ? "与官方相同" :
+        detail.assertions.fileExplanation === "different" ? "与官方不同" :
+        detail.assertions.fileExplanation === "uncovered" ? "无法核实" : "未请求";
+      lines.push(`- 断言：诊断 ${detail.assertions.diagnostics}；文件解释 ${fileExplanation}；` +
+        `整案 ${detail.assertions.complete ? detail.assertions.verdict : "不能判定为已完整比较"}`);
+    }
     if (detail.fileExplanation !== undefined) {
       lines.push(`- 文件解释（--explainFiles）：${detail.fileExplanation.status === "equal" ? "与官方相同" :
         detail.fileExplanation.status === "different" ? "与官方不同" : "无法核实"}` +
@@ -2495,6 +2537,13 @@ function renderComparisonHtml(model: ReportModel): string {
         detail.actualArgs === null ? "未提供" : `<code>${escapeHtml(detail.actualArgs.join(" ") || "（无）")}</code>`
       }</p>`,
     );
+    if (detail.assertions !== undefined) {
+      const fileExplanation = detail.assertions.fileExplanation === "equal" ? "与官方相同" :
+        detail.assertions.fileExplanation === "different" ? "与官方不同" :
+        detail.assertions.fileExplanation === "uncovered" ? "无法核实" : "未请求";
+      body.push(`<p class="note">断言：诊断 ${escapeHtml(detail.assertions.diagnostics)}；文件解释 ${escapeHtml(fileExplanation)}；` +
+        `整案 ${detail.assertions.complete ? escapeHtml(detail.assertions.verdict) : "不能判定为已完整比较"}</p>`);
+    }
     if (detail.fileExplanation !== undefined) {
       body.push(`<p class="note">文件解释（--explainFiles）：${detail.fileExplanation.status === "equal" ? "与官方相同" :
         detail.fileExplanation.status === "different" ? "与官方不同" : "无法核实"}${

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializeProjectInput, type MaterializedProjectInput, type ProjectInput } from "../project-input.ts";
 import { isConfigurationRejection } from "../configuration-diagnostics.ts";
-import type { CaseOutcome, Diagnostic, FileExplanationEvidence } from "../types.ts";
+import type { CaseOutcome, Diagnostic, FileExplanationEvidence, PreparedInvocationEvidence } from "../types.ts";
 import { processFailure } from "./process-failure.ts";
 
 export interface ProjectCliInvocation {
@@ -22,14 +22,14 @@ export interface ProjectCliOptions {
   verifyCompletion?: (materialized: MaterializedProjectInput) => void;
   invocation: (materialized: MaterializedProjectInput, input: ProjectInput) => ProjectCliInvocation;
   /** `root` is the project root; `cwd` is the actual child process cwd. */
-  parse: (root: string, cwd: string, stdout: string, stderr: string, exitCode: number) => ProjectCliParse;
+  parse: (root: string, cwd: string, stdout: string, stderr: string, exitCode: number, prepared?: PreparedInvocationEvidence) => ProjectCliParse;
   /** Optional conservative parse of output captured before a deadline. */
-  parsePartial?: (root: string, cwd: string, stdout: string, stderr: string) => ProjectCliParse;
+  parsePartial?: (root: string, cwd: string, stdout: string, stderr: string, prepared?: PreparedInvocationEvidence) => ProjectCliParse;
 }
 
 export type ProjectCliParse =
   | { status: "ok"; diagnostics: Diagnostic[]; fullText?: string; checkMs?: number; disposition?: "configuration-rejected"; configurationRejection?: CaseOutcome["configurationRejection"]; fileExplanation?: FileExplanationEvidence }
-  | { status: "skip"; diagnostics?: Diagnostic[]; reason: string; message?: string; fileExplanation?: FileExplanationEvidence }
+  | { status: "skip"; diagnostics?: Diagnostic[]; reason: string; message?: string; fileExplanation?: FileExplanationEvidence; invocationIssue?: string }
   | { status: "crash"; diagnostics?: Diagnostic[]; reason: string; message?: string };
 
 export { isConfigurationRejection } from "../configuration-diagnostics.ts";
@@ -121,6 +121,11 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
       };
     }
 
+    const preparedInvocation = {
+      executable: plan.args[0]!,
+      args: plan.args.slice(1),
+      cwd: materialized.cwd,
+    };
     const r = spawnSync(plan.args[0]!, plan.args.slice(1), {
       cwd: materialized.cwd,
       encoding: "utf8",
@@ -146,6 +151,7 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
           message: String(r.error),
           exitCode: r.status,
           rawOutput,
+          preparedInvocation,
           ...(partial?.status === "ok" && partial.fullText !== undefined && { fullText: partial.fullText }),
           ...(partial?.status === "ok" && partial.checkMs !== undefined && { checkMs: partial.checkMs }),
         };
@@ -160,6 +166,7 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
         message: String(r.error),
         exitCode: null,
         rawOutput,
+        preparedInvocation,
       };
     }
 
@@ -172,6 +179,7 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
         ...(failure !== undefined && { processFailure: failure }),
         exitCode: r.status,
         rawOutput,
+        preparedInvocation,
       };
     }
     if (failure !== undefined) {
@@ -185,16 +193,18 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
         processFailure: failure,
         exitCode: r.status,
         rawOutput,
+        preparedInvocation,
       };
     }
 
     let parsed: ProjectCliParse;
     try {
-      parsed = options.parse(materialized.root, materialized.cwd, stdout, stderr, r.status);
+      parsed = options.parse(materialized.root, materialized.cwd, stdout, stderr, r.status, preparedInvocation);
       if (parsed.status === "ok" && options.verifyCompletion) {
         try { options.verifyCompletion(materialized); }
         catch (error) {
-          parsed = { status: "skip", diagnostics: parsed.diagnostics, reason: `候选执行证据不足：${String(error)}` };
+          parsed = { status: "skip", diagnostics: parsed.diagnostics, reason: `候选执行证据不足：${String(error)}`,
+            ...(parsed.fileExplanation === undefined ? {} : { fileExplanation: parsed.fileExplanation }) };
         }
       }
     } catch (error) {
@@ -207,6 +217,7 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
         diagnostics: [],
         exitCode: r.status,
         rawOutput,
+        preparedInvocation,
         skipReason: "实现输出解析失败（测试器采集缺陷）",
         message: error instanceof Error ? error.message : String(error),
       };
@@ -217,8 +228,10 @@ export function runProjectCli(id: string, input: ProjectInput, options: ProjectC
       diagnostics: parsed.diagnostics ?? [],
       exitCode: r.status,
       rawOutput,
+      preparedInvocation,
       ...(parsed.status !== "ok" && parsed.message !== undefined && { message: parsed.message }),
       ...("fileExplanation" in parsed && parsed.fileExplanation !== undefined && { fileExplanation: parsed.fileExplanation }),
+      ...(parsed.status === "skip" && parsed.invocationIssue !== undefined && { invocationIssue: parsed.invocationIssue }),
     };
     if (parsed.status === "ok") {
       return {

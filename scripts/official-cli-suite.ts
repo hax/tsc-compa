@@ -18,7 +18,7 @@
 // are never project files.
 // Absolute project paths, help/build/watch and content-mapper hosts are
 // recorded as uncovered instead of being rewritten into a different call.
-import { lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
 import { createAdapter } from "../src/adapters/index.ts";
 import { looksLikePrettyDiagnostics, parsePlainDiagnostics } from "../src/adapters/plain-diagnostics.ts";
@@ -35,7 +35,7 @@ import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-c
 import { verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 import { recoverHistoricalCliLinks } from "./official-cli-link-baselines.ts";
 import { separateExplainFiles, type ExplainFilesEvidence } from "./official-cli-explain-files.ts";
-import { coldIncrementalBuildInfo, verifyColdIncrementalReceipt } from "./official-cli-cold-incremental.ts";
+import { coldIncrementalBuildInfo, verifyColdIncrementalInitiallyAbsent, verifyColdIncrementalReceipt } from "./official-cli-cold-incremental.ts";
 import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 
 const HELP_OR_NON_CHECK = new Set([
@@ -501,6 +501,11 @@ export function normalizeCandidateOutcome(outcome: CaseOutcome, input: ProjectIn
   return { ...outcome, diagnostics, ...(fullText === undefined ? {} : { fullText }) };
 }
 
+/** The selected assertion is valid only if the exact prepared argv carries it. */
+export function preparedHasExplainFiles(prepared: { args: readonly string[] } | undefined): boolean {
+  return prepared !== undefined && prepared.args.some((arg) => arg.toLowerCase() === "--explainfiles");
+}
+
 /** Per-case assertion ledger for --explainFiles; diagnostics remain in details.json. */
 export function explainFilesReport(details: readonly Record<string, unknown>[]) {
   return {
@@ -584,16 +589,26 @@ async function main(args: string[]): Promise<void> {
       if (!(adapter instanceof TscCliAdapter) || (!path && !explain)) return check!(id, input);
       return adapter.checkProject(id, input, {
         prepare: path === undefined ? undefined : ({ root }) => {
-          if (lstatSync(resolve(root, path), { throwIfNoEntry: false }) !== undefined) throw new Error("build-info already exists before execution");
+          // Enforce the expected initially-absent path through the same
+          // resolved path rules used after execution (no symlink parents).
+          verifyColdIncrementalInitiallyAbsent(root, path);
         },
         verifyCompletion: path === undefined ? undefined : ({ root }) => {
           observedBuildInfo.set(id, verifyColdIncrementalReceipt(root, path, OFFICIAL_CLI_TS_VERSION));
         },
-        parse: explain === undefined ? undefined : (root, cwd, stdout, stderr, exitCode) => {
-          const gap = (reason: string): ReturnType<typeof tscProjectParse> => {
+        parse: explain === undefined ? undefined : (root, cwd, stdout, stderr, exitCode, prepared) => {
+          const gap = (reason: string, invocationIssue?: string): ReturnType<typeof tscProjectParse> => {
             const fallback = tscProjectParse(root, cwd, stdout, stderr, exitCode);
-            return { status: "skip", reason, diagnostics: fallback.diagnostics };
+            return { status: "skip", reason, diagnostics: fallback.diagnostics,
+              ...(invocationIssue === undefined ? {} : { invocationIssue }) };
           };
+          // The selected flag must survive adapter preparation into the exact
+          // argv handed to the child. Do not accept an explanation from a call
+          // that dropped or rewrote --explainFiles.
+          if (!preparedHasExplainFiles(prepared)) {
+            return gap("prepared candidate argv does not contain --explainFiles",
+              "实际执行的 argv 未保留官方 --explainFiles，不能核对文件解释");
+          }
           if (stderr.trim() !== "") return gap("explainFiles requires an independently classifiable stdout and no stderr");
           const observed = separateExplainFiles(stdout, {
             root, cwd, files: input.files.filter((file) => file.kind !== "symlink").map(({ path }) => path),

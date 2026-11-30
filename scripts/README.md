@@ -23,9 +23,9 @@
 - [`official-build-suite.ts`](official-build-suite.ts) 用发布版 TS 7.1 原生命令重放官方单次构建，分别报告诊断、文件效果、文件列表及模块解析结果。只从输出中分离能核实格式和文件身份的列表、解释和解析记录；无法分类的输出标为诊断未核实。用例自带的声明库与原生命令放在逐案隔离的目录中，保留它们与项目的相对位置，不修改共享的合成声明库。交付前核对声明库内容与官方 Program 记录；构建后对照被记录的自带声明库及项目文件。
 - [`official-build-sequence.ts`](official-build-sequence.ts) 从锁定的官方基线还原一组有序构建阶段：`TestBuildClean` 的首次构建、无改动重建、清理三步，以及 `TestBuildSolutionProject` 的首次构建与无改动重建两步。候选每一步沿用自己的产物和增量文件，不回填官方输出；内部缓存未核实，不并入单次构建的比较数。
 - [`official-build-link-baselines.ts`](official-build-link-baselines.ts) 为历史构建工件核对原始参数、前后文件摘要与锁定的初始基线，补回初始符号链接。历史工件未记录这些链接的构建后状态，因此只比较可核实文件的效果，不能判定构建后整棵树一致；独立报告可比较的诊断。
-- [`official-cli-cold-incremental.ts`](official-cli-cold-incremental.ts) 对照固定的官方 CLI 初始文件树、命令和输出证据，确认首次增量调用没有旧 `.tsbuildinfo`。只有原样运行后在对应路径看到新的状态文件，才比较诊断；不比较状态文件字节，也不把后续编辑纳入一次性检查。
+- [`official-cli-cold-incremental.ts`](official-cli-cold-incremental.ts) 对照固定的官方 CLI 初始文件树、命令和输出证据，确认首次增量调用没有旧 `.tsbuildinfo`。执行前核对目标路径不存在；执行后核对目标文件仍是临时项目根内的普通文件，没有符号链接或外部硬链接（原子重命名是合法写出方式），再比较诊断；不比较状态文件字节，也不把后续编辑纳入一次性检查。
 
-- [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。文件解释作为逐案独立断言：官方和候选的门禁文件、原因顺序不同时，即使诊断一致也记「诊断或附加断言未能比较」；原始输出和两侧证据都写入 `explain-files.json`，不会把未识别的 trace 当作零诊断。
+- [`official-cli-explain-files.ts`](official-cli-explain-files.ts) 分离已核实路径与格式的 `--explainFiles` 输出。文件解释与诊断分开记录：候选未保留 `--explainFiles` 是调用缺口；两侧都有证据但文件或原因顺序不同是断言失败，不记未覆盖；缺少候选证据时保留诊断结果，但不把整案算作已完整比较。原始输出和两侧证据都写入 `explain-files.json`。
 - [`official-ts71-watch-startup.ts`](official-ts71-watch-startup.ts) 在真实伪终端重放不进入持续监听的官方命令；报告与完整 Watch 生命周期分开。
 
 命令与产物见 [CI 使用说明](../docs/CI.md)。改参数、产物或退出条件时，同时核对[工作流](../.github/workflows/README.md)与[测试](../test/README.md)；生成的报告不提交到本分支。

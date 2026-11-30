@@ -1,18 +1,74 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
 import pins from "../config/official-ts71-cli-cold-incremental.json";
 import { sha256 } from "../src/provenance.ts";
 import type { CliCaptureCase, CliCaptureFile, CliInventoryRecord } from "./official-cli-inventory.ts";
 
-/** Verify the candidate actually wrote a new, plain state file at the pinned path. */
+/** True when `path` is lexically inside `root` and is not the root itself. */
+function insideRoot(root: string, path: string): boolean {
+  const normalizedRoot = root.endsWith("/") ? root : `${root}/`;
+  return path.startsWith(normalizedRoot) && path.length > normalizedRoot.length;
+}
+
+/** Validate the selected project-relative state path before touching the host. */
+function coldIncrementalPath(root: string, path: string): { physicalRoot: string; relative: string; file: string } {
+  if (path.startsWith("/") || path === ".." || path.startsWith("../") || path.length === 0) {
+    throw new Error("build-info path is not project-relative");
+  }
+  const relative = posix.normalize(path);
+  if (relative === "." || relative.startsWith("../") || relative.includes("\\")) {
+    throw new Error("build-info path is not a safe project-relative path");
+  }
+  const physicalRoot = realpathSync(root);
+  const file = join(physicalRoot, ...relative.split("/"));
+  if (!insideRoot(physicalRoot, file)) throw new Error("build-info path is outside the temporary project root");
+  return { physicalRoot, relative, file };
+}
+
+function symlinkAncestor(root: string, relative: string): boolean {
+  let current = root;
+  for (const part of relative.split("/")) {
+    current = join(current, part);
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (stat === undefined) return false;
+    if (stat.isSymbolicLink()) return true;
+  }
+  return false;
+}
+
+/** The selected build-info path must be absent before the candidate starts. */
+export function verifyColdIncrementalInitiallyAbsent(root: string, path: string): { path: string } {
+  const { physicalRoot, relative, file } = coldIncrementalPath(root, path);
+  if (symlinkAncestor(physicalRoot, relative)) throw new Error("build-info path has a symbolic link before execution");
+  if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) throw new Error("build-info already exists before execution");
+  return { path: relative };
+}
+
+/**
+ * Verify the candidate actually wrote a new, plain state file at the pinned
+ * path. Atomic rename is valid compiler I/O, so this does not require observing
+ * the intermediate file. It does require:
+ * - the selected path was absent before execution (caller's prepare hook);
+ * - the selected path is inside the temporary root and has no symlink ancestor
+ *   or final component, so the realized file cannot escape the root;
+ * - the realized file has no external hard links;
+ * - the bytes identify the released compiler.
+ */
 export function verifyColdIncrementalReceipt(root: string, path: string, expectedVersion: string):
-  { path: string; sha256: string; version: string } {
-  const file = posix.join(root, path);
-  if (!lstatSync(file).isFile()) throw new Error("build-info is not a new plain file at the expected path");
-  const bytes = readFileSync(file);
+  { path: string; sha256: string; version: string; resolvedPath: string } {
+  const { physicalRoot, relative, file } = coldIncrementalPath(root, path);
+  if (symlinkAncestor(physicalRoot, relative)) {
+    throw new Error("build-info path has a symbolic link in its realized path");
+  }
+  const stat = lstatSync(file);
+  if (!stat.isFile()) throw new Error("build-info is not a new plain file at the expected path");
+  if (stat.nlink !== 1) throw new Error("build-info has external hard links, so its realized identity is not confined to the temporary root");
+  const resolved = realpathSync(file);
+  if (!insideRoot(physicalRoot, resolved)) throw new Error("build-info resolves outside the temporary project root");
+  const bytes = readFileSync(resolved);
   const content = JSON.parse(bytes.toString("utf8"));
   if (content?.version !== expectedVersion) throw new Error("new build-info does not identify the released compiler");
-  return { path, sha256: sha256(bytes), version: content.version };
+  return { path: relative, sha256: sha256(bytes), version: content.version, resolvedPath: resolved };
 }
 
 /** A released CLI uses the incremental path itself when the original config calls

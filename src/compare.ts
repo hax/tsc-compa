@@ -8,7 +8,7 @@ import { coverageHeadline, type CaseCoverage, type CoverageSummary } from "./cov
 import { formatDiagnosticLocation } from "./diagnostic.ts";
 import type { GateProfile, GateReport } from "./gate.ts";
 import type { RatchetStateRegression } from "./ratchet.ts";
-import type { CaseOutcome, CompilerOptions, Diagnostic, FileExplanationComparison, OptionRejection, ToolIdentity } from "./types.ts";
+import type { CaseAssertions, CaseOutcome, CompilerOptions, Diagnostic, FileExplanationComparison, OptionRejection, PreparedInvocationEvidence, ToolIdentity } from "./types.ts";
 import { verdictBasisText, type OptionAssessment } from "./verdict.ts";
 export type { ToolIdentity } from "./types.ts";
 
@@ -20,6 +20,12 @@ export interface CaseRecord {
   coverage?: CaseCoverage;
   /** Independent file-inclusion assertion, when --explainFiles was part of the call. */
   fileExplanation?: FileExplanationComparison;
+  /** Diagnostics and additional assertions are recorded separately. */
+  assertions?: CaseAssertions;
+  /** Exact child argv after the adapter prepared the invocation. */
+  preparedInvocation?: PreparedInvocationEvidence;
+  /** Selected invocation could not be bound to the prepared argv. */
+  invocationIssue?: string;
   /** Structured evidence that the candidate declined this configuration. */
   optionRejection?: OptionRejection;
   /** 静态 + 运行期标签，见 src/classify.ts。 */
@@ -273,8 +279,10 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
       else {
         acc.ran++;
         if (r.comparison !== null) {
-          acc.compatibility[r.comparison.compatibility]++;
-          acc.strict[r.comparison.strict]++;
+          const verdict = r.assertions !== undefined && !r.assertions.complete ? "unknown"
+            : r.assertions?.verdict === "fail" ? "fail" : r.comparison.compatibility;
+          acc.compatibility[verdict]++;
+          acc.strict[r.assertions?.verdict === "fail" ? "fail" : r.comparison.strict]++;
         }
         acc.expectTotal += r.expected.length;
         acc.hitTotal += r.hits;
@@ -300,10 +308,15 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
       continue;
     }
     ran++;
+    // Diagnostics and additional assertions are counted independently. A
+    // missing --explainFiles comparison leaves the diagnostic result visible
+    // but prevents a fully compared case/pass.
     if (r.comparison !== null) {
       compared++;
-      comparison.compatibility[r.comparison.compatibility]++;
-      comparison.strict[r.comparison.strict]++;
+      const verdict = r.assertions !== undefined && !r.assertions.complete ? "unknown"
+        : r.assertions?.verdict === "fail" ? "fail" : r.comparison.compatibility;
+      comparison.compatibility[verdict]++;
+      comparison.strict[r.assertions?.verdict === "fail" ? "fail" : r.comparison.strict]++;
       for (const field of comparisonFields) comparison.fields[field][r.comparison.fields[field]]++;
     }
     expectTotal += r.expected.length;
@@ -321,7 +334,7 @@ export function summarize(records: CaseRecord[], meta: RunMeta): Metrics {
     }
     if (r.misanchor > 0) misanchorCases++;
     if (r.fp.length === 0) fpFreeCases++;
-    if (r.comparison?.compatibility === "pass") passCases++;
+    if ((r.assertions?.verdict ?? r.comparison?.compatibility) === "pass") passCases++;
     if (r.fp.length > 0) {
       fpCases++;
       fpTotal += r.fp.length;

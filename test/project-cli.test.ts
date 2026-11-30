@@ -201,6 +201,7 @@ describe("runProjectCli evidence and lifecycle", () => {
       verifyCompletion: () => { throw new Error("state not written"); },
     });
     expect(outcome).toMatchObject({ status: "skip", executed: true, diagnostics: [{ code: 2209 }],
+      preparedInvocation: { executable: process.execPath },
       skipReason: expect.stringContaining("state not written") });
   });
 
@@ -358,13 +359,29 @@ test("CLI summaries cannot report errors while the project is recorded as clean"
   }
 });
 
-test("project tsc CLI receives the supplied invocation without legacy noEmit or timing flags", async () => {
+test("executor records the exact prepared argv and passes it to the parser", async () => {
   const bin = fakeBin(`test "$#" -eq 3 && test "$1" = --strict && test "$2" = false && test "$3" = a.ts || exit 72`);
   try {
     const result = await new TscCliAdapter({ bin, extraArgs: ["--strict", "true"] }).checkProject("argv", input(
       [{ path: "a.ts", text: "export {};" }], { kind: "cli", args: ["--strict", "false", "a.ts"] },
     ));
-    expect(result).toMatchObject({ status: "ok", rawOutput: { stdout: "", stderr: "" } });
+    expect(result).toMatchObject({ status: "ok", rawOutput: { stdout: "", stderr: "" },
+      preparedInvocation: { executable: bin, args: ["--strict", "false", "a.ts"] } });
+  } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
+});
+
+test("a prepared argv that drops a selected explainFiles flag is an invocation gap", async () => {
+  const bin = fakeBin(`echo clean`);
+  try {
+    const restored = input([{ path: "a.ts", text: "export {};" }], { kind: "cli", args: ["--explainFiles", "a.ts"] });
+    const result = await runProjectCase("dropped", { status: "ok", input: restored },
+      { status: "ok", outcome: { diagnostics: [], fullText: "" } },
+      async () => {
+        const outcome = await new TscCliAdapter({ bin }).checkProject("dropped", restored);
+        return { ...outcome, invocationIssue: "prepared argv lost --explainFiles" };
+      });
+    expect(result.coverage).toMatchObject({ result: "uncovered", stage: "invocation" });
+    expect(result.invocationIssue).toContain("--explainFiles");
   } finally { rmSync(join(bin, ".."), { recursive: true, force: true }); }
 });
 
