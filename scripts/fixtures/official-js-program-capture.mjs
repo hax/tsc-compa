@@ -1,7 +1,7 @@
 // Capture the exact input the pinned official JavaScript compiler runner hands
 // to its in-process Program, one record per executed configuration.
 //
-// Usage: node official-js-program-capture.mjs <runner-root> <config-path> <output-path> [grep] [--phases]
+// Usage: node official-js-program-capture.mjs <runner-root> <config-path> <output-path> [grep] [--phases] [selection-json]
 //
 // `Compiler.compileFiles` is wrapped to
 // record arguments and the resulting Program identity; the original function
@@ -22,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { loadPhaseRunner } from "./official-js-phase-instrument.mjs";
 
-const [runnerRootArg, configPathArg, outputPathArg, grepArg, phaseArg] = process.argv.slice(2);
+const [runnerRootArg, configPathArg, outputPathArg, grepArg, phaseArg, selectionArg] = process.argv.slice(2);
 if (!runnerRootArg || !configPathArg || !outputPathArg) {
   throw new Error("usage: node official-js-program-capture.mjs <runner-root> <config-path> <output-path> [grep]");
 }
@@ -30,13 +30,22 @@ const runnerRoot = resolve(runnerRootArg);
 const configPath = resolve(configPathArg);
 const outputPath = resolve(outputPathArg);
 const entry = join(runnerRoot, "built", "local", "run.js");
-const grep = grepArg ? new RegExp(grepArg) : /Correct errors for /;
+let grep = grepArg ? new RegExp(grepArg) : /Correct errors for /;
+if (selectionArg !== undefined) {
+  const selection = JSON.parse(readFileSync(selectionArg, "utf8"));
+  if (!Array.isArray(selection) || selection.length === 0 || selection.length > 50 || new Set(selection).size !== selection.length ||
+      selection.some((title) => typeof title !== "string" || !/^(compiler|conformance) tests for tests\/cases\//.test(title))) {
+    throw new Error("phase shard requires 1–50 distinct official suite titles");
+  }
+  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  grep = new RegExp(`^(?:compiler|conformance) tests (?:${selection.map(escape).join("|")}) Correct errors for [^\n]+$`);
+}
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 const { default: Mocha } = await import(pathToFileURL(join(runnerRoot, "node_modules", "mocha", "index.js")).href);
 const mochaDir = mkdtempSync(join(tmpdir(), "tsc-js-program-capture-"));
 const mochaOutput = join(mochaDir, "mocha.json");
-if (phaseArg === "--phases" && !grepArg) throw new Error("phase capture needs an explicit grep");
+if (phaseArg === "--phases" && !grepArg && selectionArg === undefined) throw new Error("phase capture needs an explicit grep");
 const mocha = new Mocha({ reporter: "json", reporterOptions: { output: mochaOutput }, timeout: 120_000 });
 mocha.grep(grep);
 mocha.suite.emit("pre-require", globalThis, entry, mocha);

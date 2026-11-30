@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { reconcileOfficialJsProgram } from "../scripts/reconcile-official-js-program.ts";
 import { buildOfficialJsProgramInput, type OfficialJsProgramInput } from "../src/official-js-program.ts";
 import { sha256 } from "../src/provenance.ts";
+import { aggregateOfficialJsProgramShards } from "../scripts/aggregate-official-js-program.ts";
+import { officialJsProgramShard } from "../src/official-js-program-shard.ts";
 import { OFFICIAL_JS_CORPORA, generateOfficialJsInventory } from "../src/official-js-inventory.ts";
 
 const pin = OFFICIAL_JS_CORPORA["5.9.3"];
@@ -147,4 +149,42 @@ test("reconciliation binds the independently parsed config by canonical name and
   // Existing identity-only captures remain valid evidence for actual Program
   // writes; they simply cannot provide source text for candidate config parsing.
   expect(reconcile({ ...input, options: { ...input.options, configDocument: undefined } })).toMatchObject({ inputCaptures: 1, issues: [] });
+});
+
+
+test("official Program shards partition fixed IDs independent of capture performance", () => {
+  const ids = Array.from({ length: 101 }, (_, index) => `${index}`);
+  const shards = ["1/3", "2/3", "3/3"].map((shard) => officialJsProgramShard(ids, shard));
+  expect(shards.map((shard) => shard.length)).toEqual([34, 34, 33]);
+  expect(shards[1]!.slice(0, 3)).toEqual(["1", "4", "7"]);
+  expect(new Set(shards.flat()).size).toBe(ids.length);
+  for (const bad of ["1/2", "0/3", "4/3", "1/1025", "1/-2", "01/3"]) {
+    expect(() => officialJsProgramShard(ids, bad)).toThrow();
+  }
+});
+
+function scope(shard: string, coverage: Record<string, unknown>) {
+  const ids = officialJsProgramShard(inventory.entries, shard).map(({ id }) => id);
+  return { shard, officialInventoryInstances: inventory.entries.length, inventorySha256: hash, referenceRunnerSha256: inventory.authority.runnerSha256,
+    candidate: { version: "5.9.3", sha256: "b".repeat(64) }, planned: ids.length, plannedIdsSha256: sha256(JSON.stringify(ids)),
+    issues: [], records: ids.map((id) => ({ id, coverage })) };
+}
+
+test("aggregating partial coverage inserts each missing official ID, not a smaller denominator", () => {
+  const first = scope("1/2", { result: "compared", restored: true, executed: true });
+  const outcome = aggregateOfficialJsProgramShards(inventory, hash, 2, [first]);
+  expect(outcome.coverage).toMatchObject({ official: 2, compared: 1, restored: 1, executed: 1, uncovered: 1 });
+  expect(outcome.missingShards).toEqual(["2/2"]);
+  expect(outcome.records[1]!.coverage).toMatchObject({ result: "uncovered", stage: "invocation" });
+  expect(outcome.headline).toStartWith("覆盖不完整");
+  const second = scope("2/2", { result: "timeout", restored: true, executed: true });
+  expect(aggregateOfficialJsProgramShards(inventory, hash, 2, [second, first]).coverage).toMatchObject({
+    official: 2, compared: 1, timedOut: 1, uncovered: 0,
+  });
+  for (const bad of [
+    { ...second, records: first.records }, { ...second, plannedIdsSha256: hash },
+    { ...second, records: [] }, { ...second, candidate: { ...second.candidate, sha256: hash } },
+    { ...second, issues: ["duplicate"] }, scope("2/2", { result: "compared", restored: true, executed: false }),
+  ]) expect(() => aggregateOfficialJsProgramShards(inventory, hash, 2, [first, bad])).toThrow();
+  expect(() => aggregateOfficialJsProgramShards(inventory, hash, 2, [first, first])).toThrow("Duplicate");
 });

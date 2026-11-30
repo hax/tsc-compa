@@ -46,10 +46,14 @@ export function verifyDocumentsAgainstExecution(record: OfficialJsProgramInput, 
   }
 }
 
-export function reconcileOfficialJsProgram(inventory: OfficialJsInventory, input: unknown, gaps: unknown, errors: unknown) {
+export function reconcileOfficialJsProgram(inventory: OfficialJsInventory, input: unknown, gaps: unknown, errors: unknown, selected?: ReadonlySet<string>) {
   const { corpus, execution, runnerSha256 } = inventory.authority;
   if (execution !== "complete" || runnerSha256 === null) throw new Error("Expected an independently executed official inventory");
-  const planned = new Map(inventory.entries.map((entry) => [entry.id, entry]));
+  if (selected !== undefined && (selected.size === 0 || inventory.entries.filter(({ id }) => selected.has(id)).length !== selected.size)) {
+    throw new Error("Program capture selection does not match official inventory IDs");
+  }
+  const entries = selected === undefined ? inventory.entries : inventory.entries.filter(({ id }) => selected.has(id));
+  const planned = new Map(entries.map((entry) => [entry.id, entry]));
   const incoming = new Map<string, { input?: unknown; reason?: string }>();
   const issues = array(errors).map((error) => {
     if (typeof error !== "string" || !error.trim()) throw new Error("Expected a nonempty capture error");
@@ -74,7 +78,7 @@ export function reconcileOfficialJsProgram(inventory: OfficialJsInventory, input
       claim(row, { reason: "Invalid gap evidence" });
     } else claim(row, { reason });
   }
-  const records = inventory.entries.map((entry) => {
+  const records = entries.map((entry) => {
     const { id } = entry;
     const observed = incoming.get(id);
     const uncovered = (reason: string) => ({ id, inputCapture: "uncovered", reason } as const);
@@ -101,7 +105,7 @@ export function reconcileOfficialJsProgram(inventory: OfficialJsInventory, input
     }
   });
   const captured = records.filter(({ inputCapture }) => inputCapture === "recorded").length;
-  return { corpus, runnerSha256, scope: ["compiler", "conformance"], officialInstances: records.length,
+  return { corpus, runnerSha256, scope: ["compiler", "conformance"], officialInstances: inventory.entries.length,
     inputCaptures: captured, inputGaps: records.length - captured,
     candidateExecuted: 0, compared: 0, coverageComplete: false, issues, records };
 }
