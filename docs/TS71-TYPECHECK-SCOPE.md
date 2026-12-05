@@ -4,7 +4,7 @@
 
 ## 97 个嵌入 `tsconfig.json` 的 Program 实例
 
-**这 97 个实例仍是覆盖缺口，不是 97 个设置冲突测试。** 它们来自 94 个源用例。本地对账从固定官方清单取出这 97 个 ID，用 TS 7.1.0-beta 发布版 `openProjects` 读取未改写的配置和文件树，再把读取结果与官方运行器实际使用的设置、入口和参考结果对照。这一步用于了解缺口，不计作候选执行或比较。另见[改写配置的对照实验](RESULTS.md#2026-11-30把-ts-71-program-指令写入项目配置的对照)。
+**这 97 个实例是本次路线验证前的原调用缺口，不是 97 个设置冲突测试。** 它们来自 94 个源用例。本地对账从固定官方清单取出这 97 个 ID，用 TS 7.1.0-beta 发布版 `openProjects` 读取未改写的配置和文件树，再把读取结果与官方运行器实际使用的设置、入口和参考结果对照。这一步用于了解缺口，不计作候选执行或比较。`tsconfigSimpleTest` 现已取得下述独立回放证据，但正式比较数、97 条记录及其余缺口均未改变。另见[改写配置的对照实验](RESULTS.md#2026-11-30把-ts-71-program-指令写入项目配置的对照)。
 
 | 官方测试指令对已解析配置的影响 | 实例数 |
 | --- | ---: |
@@ -29,7 +29,19 @@
 
 [逐案记录](../config/evidence/ts71/embedded-config-gaps.json)列出完整 ID、选项替换、入口差异、诊断码和现有官方基线类型；另有 28 个需要官方进程内内容映射的实例，不属于这 97 个。`no-additional-case-options` 不代表没有额外运行条件。
 
-这两层输入还缺一个发布版调用入口。[`openProjects`][snapshot] 只接收配置路径；[`createPrograms`][create-program] 接收入口和选项，创建的却是没有原配置语法树的另一个 Program。本地用发布版在同一个快照里同时调用两者：配置打开的 Program 保留 `strictNullChecks: true` 和配置文件，并报 TS2322；显式设为 `false` 的 Program 不报错，但没有配置文件。两个 Program 并未合并。真实 `tsc -p` 的旗标则[在配置解析时传入][cli-parse]，与这批官方测试解析后再施加条件的顺序不同。
+旧有两个入口不能直接合并这次调用。[`openProjects`][snapshot] 只接收配置路径；[`createPrograms`][create-program] 接收入口和选项，创建的却是没有原配置语法树的另一个 Program。本地用发布版在同一个快照里同时调用两者：配置打开的 Program 保留 `strictNullChecks: true` 和配置文件，并报 TS2322；显式设为 `false` 的 Program 不报错，但没有配置文件。两个 Program 并未合并。真实 `tsc -p` 的旗标则[在配置解析时传入][cli-parse]，与这批官方测试解析后再施加条件的顺序不同。
+
+### 原配置诊断回放的单实例 pilot
+
+固定发布版还提供 `createPrograms.options.configFileParsingDiagnostics`。新的回放层先在原文件树中打开原配置，核对原配置路径和字节，取得原解析诊断与项目引用并释放该解析快照；随后按官方入口集合及顺序、运行器实际选项和原 `configFilePath` 创建独立的 pre／post Program。pre 强制 `traceResolution: false`，post 先 emit 再取诊断，诊断阶段仍按官方两 Program 边界执行。两遍都核对实际选项、入口和原配置诊断，不用虚拟 `extends` 文件。
+
+这条路线有两个已实测的限制。synthetic Program 不携带原配置 AST，Program 阶段依赖 AST 定位的诊断会失去文件和位置；例如 `bundlerOptionsCompat` 的 TS5095／TS5109 在回放后没有原配置位置。非空原解析诊断经 API 往返也会丢失文件名和起止位置，回放层因此直接拒绝这类实例，而不是补字段冒充相符。只有原配置解析诊断为空、且最终官方诊断及适用断言逐案相符的实例才能使用此路径。
+
+[`official-ts71-program-replay.ts`](../scripts/official-ts71-program-replay.ts) 目前只接纳 `compiler/tsconfigSimpleTest.ts#default`。[逐案证据](../config/evidence/ts71/original-config-program-replay-darwin-arm64.json)保留原配置摘要、空的原配置诊断、实际选项、入口顺序、独立快照和一条 TS2322；类型、符号及生成的 `foo.js` 也与官方基线相符。报告明确标记配置 AST 未传输、非空配置诊断未支持、`virtualInheritedConfig: false`，并保持 `officialInstances: 97`、`officialSuiteComparisonsAdded: 0`。这是原配置回放路线证据，尚未增加正式比较数，也不关闭其余实例。
+
+```sh
+bun scripts/official-ts71-program-replay.ts /path/to/pinned-TypeScript /tmp/ts71-program-replay.json
+```
 
 对不依赖原配置身份的实例，可以在原文件旁生成虚拟 `tsconfig-cli.json`，用 `extends` 保留原文件，再让检查器显式打开新配置。逐案核对官方入口和真正的断言，报告须列出虚拟文件内容与原配置摘要。通过这条路径的结果标为「通过虚拟继承配置验证」，与原样执行分开。
 

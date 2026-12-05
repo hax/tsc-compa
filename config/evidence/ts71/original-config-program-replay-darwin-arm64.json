@@ -1,0 +1,153 @@
+{
+  "mode": "original-config-program-replay",
+  "release": {
+    "version": "7.1.0-beta",
+    "adapter": "typescript-7-1/async"
+  },
+  "runnerCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+  "inventorySha256": "a5a92aba69211b78f12ed61257d75e7635132a5cfabd0b67f7a1e9f88413ddc3",
+  "platform": "darwin/arm64",
+  "originalConfigBytes": true,
+  "virtualInheritedConfig": false,
+  "configurationSyntaxTreeReplay": false,
+  "nonEmptyConfigDiagnosticsReplay": false,
+  "officialInstances": 97,
+  "uncoveredRecordsRetained": 97,
+  "officialSuiteDenominatorChanged": false,
+  "officialSuiteComparisonsAdded": 0,
+  "selected": 1,
+  "verified": 1,
+  "coverageComplete": false,
+  "rows": [
+    {
+      "id": "compiler/tsconfigSimpleTest.ts#default",
+      "status": "verified-original-config-replay",
+      "original": {
+        "configPath": "/.src/tsconfig.json",
+        "configSha256": "7b5a816e0d37c58ea856a4e79d346c9b7a266552c77a8219073ca0852c5bd2b7",
+        "roots": [
+          "/.src/foo.ts"
+        ],
+        "options": {
+          "strictNullChecks": true,
+          "target": 7,
+          "configFilePath": "/.src/tsconfig.json"
+        },
+        "diagnostics": []
+      },
+      "parserSnapshotDisposedBeforePrograms": true,
+      "configurationSyntaxTree": "not-transported",
+      "configDiagnosticsMatched": {
+        "pre": true,
+        "post": true
+      },
+      "roots": {
+        "expected": [
+          "/.src/foo.ts"
+        ],
+        "actual": [
+          "/.src/foo.ts"
+        ]
+      },
+      "options": {
+        "expected": {
+          "newLine": 1,
+          "noErrorTruncation": true,
+          "strictNullChecks": true,
+          "skipDefaultLibCheck": true,
+          "target": 7,
+          "configFilePath": "/.src/tsconfig.json"
+        },
+        "actual": {
+          "newLine": 1,
+          "noErrorTruncation": true,
+          "strictNullChecks": true,
+          "skipDefaultLibCheck": true,
+          "target": 7,
+          "configFilePath": "/.src/tsconfig.json"
+        }
+      },
+      "pre": {
+        "snapshotId": 2,
+        "roots": [
+          "/.src/foo.ts"
+        ],
+        "options": {
+          "newLine": 1,
+          "noErrorTruncation": true,
+          "strictNullChecks": true,
+          "skipDefaultLibCheck": true,
+          "target": 7,
+          "traceResolution": false,
+          "configFilePath": "/.src/tsconfig.json"
+        },
+        "configDiagnosticsMatched": true
+      },
+      "post": {
+        "snapshotId": 3,
+        "roots": [
+          "/.src/foo.ts"
+        ],
+        "options": {
+          "newLine": 1,
+          "noErrorTruncation": true,
+          "strictNullChecks": true,
+          "skipDefaultLibCheck": true,
+          "target": 7,
+          "configFilePath": "/.src/tsconfig.json"
+        },
+        "configDiagnosticsMatched": true
+      },
+      "selectedPass": "post-emit",
+      "preDistinct": 1,
+      "postDistinct": 1,
+      "expectedDiagnostics": [
+        {
+          "file": "/.src/foo.ts",
+          "pos": 17,
+          "end": 18,
+          "code": 2322,
+          "category": 1,
+          "source": null,
+          "text": "Type 'undefined' is not assignable to type 'string'.",
+          "chain": [],
+          "related": []
+        }
+      ],
+      "actualDiagnostics": [
+        {
+          "file": "/.src/foo.ts",
+          "pos": 17,
+          "end": 18,
+          "code": 2322,
+          "category": 1,
+          "source": null,
+          "text": "Type 'undefined' is not assignable to type 'string'.",
+          "chain": [],
+          "related": []
+        }
+      ],
+      "checks": {
+        "assertion": "types-symbols-js-exact",
+        "baselines": {
+          "errors": "f0573b9819a85901e22e2ac166e4adcbb1f57d6e1d145b72ec50b576c7a0854a",
+          "types": "71e1b5ac1495153b098641ed26d4915f6e5aef5c3a3d97019b5549c6709f1a75",
+          "symbols": "e1c4876eb1a2d865fea5310fef967424f6a2ce4b0911d72d2a1cdcd6c71ef0b3",
+          "js": "ba7e473361ad946786750fc0c3c562ecdb97a8114e6c5c931e446900698eea98"
+        },
+        "types": [
+          ">x : string",
+          ">undefined : undefined"
+        ],
+        "symbols": [
+          ">x : Symbol(x, Decl(foo.ts, 1, 5))",
+          ">undefined : Symbol(undefined)"
+        ],
+        "emit": {
+          "path": "/.src/foo.js",
+          "sha256": "6dc285dea9a1fa338a33c68a4bc8f707abfc0f7e87d6ab49e00db6d07dc9300e"
+        }
+      }
+    }
+  ]
+}
