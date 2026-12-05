@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -148,6 +149,51 @@ describe("config/implementations.json", () => {
       rmSync(source);
       expect(ensureReleaseBinary("test-checker", release, join(dir, "installed"))).toBe(installed);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("中断下载不会留下可复用残件，重试会重新请求完整二进制", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tsc-compa-release-retry-"));
+    const bytes = "#!/bin/sh\nexit 0\n";
+    let requests = 0;
+    const server = createServer((_request, response) => {
+      requests++;
+      response.writeHead(200, { "Content-Length": requests === 1 ? 100 : bytes.length, "Connection": "close" });
+      response.end(requests === 1 ? "#!/bin/" : bytes);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("missing test server address");
+      const dest = join(dir, "installed");
+      const release = {
+        repo: "example/checker",
+        version: "abc1234",
+        tag: "binary-checker-abc1234-linux-x64",
+        format: "binary" as const,
+        url: `http://127.0.0.1:${address.port}/checker`,
+        bin: "checker",
+      };
+      const installer = pathToFileURL(join(REPO_ROOT, "scripts/install-impl.ts")).href;
+      const source = `import { ensureReleaseBinary } from ${JSON.stringify(installer)}; ensureReleaseBinary("test-checker", ${JSON.stringify(release)}, ${JSON.stringify(dest)});`;
+      const runInstall = () => Bun.spawn([process.execPath, "-e", source], { stdout: "ignore", stderr: "ignore" }).exited;
+      const binPath = join(dest, "bun", release.version, release.bin);
+
+      const firstExit = await runInstall();
+      const finalExistsAfterFailure = existsSync(binPath);
+      const secondExit = await runInstall();
+      expect(firstExit).not.toBe(0);
+      expect(finalExistsAfterFailure).toBe(false);
+      expect(secondExit).toBe(0);
+      expect(requests).toBe(2);
+      expect(readFileSync(binPath, "utf8")).toBe(bytes);
+      expect(statSync(binPath).mode & 0o111).toBeGreaterThan(0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
       rmSync(dir, { recursive: true, force: true });
     }
   });

@@ -10,7 +10,7 @@
 // 最后一行向 stdout 打印可执行文件路径（相对当前目录；不在当前目录下则绝对路径）。
 // 失败以非零退出并打印原因；不改变 reference/ 下的任何仓库。
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -134,9 +134,11 @@ export function ensureReleaseBinary(name: string, release: ReleaseAcquisition, d
   const url = release.url.replaceAll("{platform}", platform);
   console.error(`下载 ${name} ${release.tag}（${url}）`);
   if ((release.format ?? "zip") === "binary") {
-    run("curl", ["--fail", "--location", "--silent", "--show-error", "--output", binPath, url], installDir);
-    run("chmod", ["755", binPath], installDir);
-    if (!existsSync(binPath)) die(`release 下载后找不到可执行文件：${binPath}`);
+    const downloadPath = `${binPath}.download-${process.pid}`;
+    run("curl", ["--fail", "--location", "--silent", "--show-error", "--output", downloadPath, url], installDir);
+    run("chmod", ["755", downloadPath], installDir);
+    // 只有完整下载并赋予执行位后才发布最终路径，避免中断残件被当成缓存。
+    renameSync(downloadPath, binPath);
     return binPath;
   }
   const archive = join(installDir, `bun-${platform}.zip`);
