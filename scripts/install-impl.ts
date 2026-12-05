@@ -34,9 +34,11 @@ interface ReleaseAcquisition {
   repo: string;
   version: string;
   tag: string;
+  /** 缺省为 zip；binary 表示直接下载原始可执行文件，并用 bin 作为本地文件名。 */
+  format?: "zip" | "binary";
   /** 可用 {platform} 占位；默认按 install.sh 的目标名映射。 */
   url: string;
-  /** release zip 内的可执行文件路径，可用 {platform} 占位。 */
+  /** 可执行文件路径（zip 内路径或 binary 的本地文件名），可用 {platform} 占位。 */
   bin: string;
   /** 解压后顶层目录未必叫 bun-{platform} 时的候选。 */
   fallbackBin?: string;
@@ -117,10 +119,10 @@ function platformTarget(): string {
 }
 
 /**
- * 下载官方 Bun release zip 并解压到 destAbs/bun/<version>/，返回二进制路径。
- * 不做 npm 包回退：npm 的 bun 包会执行 postinstall，且版本探测不保证内置检查器。
+ * 下载 release 到 destAbs/bun/<version>/，按 format 直接安装或解压，返回二进制路径。
+ * Bun 条目不做 npm 包回退：npm 的 bun 包会执行 postinstall，且版本探测不保证内置检查器。
  */
-function ensureReleaseBinary(name: string, release: ReleaseAcquisition, destAbs: string): string {
+export function ensureReleaseBinary(name: string, release: ReleaseAcquisition, destAbs: string): string {
   const platform = platformTarget();
   const installDir = join(destAbs, "bun", release.version);
   const binPath = join(installDir, release.bin.replaceAll("{platform}", platform));
@@ -129,14 +131,20 @@ function ensureReleaseBinary(name: string, release: ReleaseAcquisition, destAbs:
   if (fallback !== undefined && existsSync(fallback)) return fallback;
 
   mkdirSync(installDir, { recursive: true });
-  const archive = join(installDir, `bun-${platform}.zip`);
   const url = release.url.replaceAll("{platform}", platform);
   console.error(`下载 ${name} ${release.tag}（${url}）`);
+  if ((release.format ?? "zip") === "binary") {
+    run("curl", ["--fail", "--location", "--silent", "--show-error", "--output", binPath, url], installDir);
+    run("chmod", ["755", binPath], installDir);
+    if (!existsSync(binPath)) die(`release 下载后找不到可执行文件：${binPath}`);
+    return binPath;
+  }
+  const archive = join(installDir, `bun-${platform}.zip`);
   run("curl", ["--fail", "--location", "--silent", "--show-error", "--output", archive, url], installDir);
   run("unzip", ["-o", "-q", archive, "-d", installDir], installDir);
   if (existsSync(binPath)) return binPath;
   if (fallback !== undefined && existsSync(fallback)) return fallback;
-  die(`Bun release 解压后找不到可执行文件：${binPath}`);
+  die(`release 解压后找不到可执行文件：${binPath}`);
 }
 
 function usage(): never {
@@ -255,4 +263,4 @@ function main(): void {
   process.exit(2);
 }
 
-main();
+if (import.meta.main) main();

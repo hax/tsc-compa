@@ -1,6 +1,9 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "bun:test";
+import { ensureReleaseBinary } from "../scripts/install-impl.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 
@@ -16,12 +19,13 @@ interface Registry {
       acquisition: {
         npm?: { package: string; version: string; bin: string };
         cargo?: { repo: string; command: string; bin: string };
-        release?: { repo: string; version: string; tag: string; url: string; bin: string; fallbackBin?: string };
+        release?: { repo: string; version: string; tag: string; format?: "zip" | "binary"; url: string; bin: string; fallbackBin?: string };
         localEnv?: string;
       };
       cliArgs?: string[];
       baselines: string[];
       phaseMetrics?: { flag: string; checkField: string };
+      notes?: string;
     }
   >;
 }
@@ -46,9 +50,9 @@ describe("config/implementations.json", () => {
     expect(names.length).toBeGreaterThan(0);
     for (const [name, impl] of Object.entries(registry.implementations)) {
       expect(name.length).toBeGreaterThan(0);
-      // TSC 兼容实现通过公开 CLI 驱动；Bun 内置检查器使用专用 bun-check adapter。
-      expect(["tsc-cli", "bun-check"]).toContain(impl.adapter);
-      if (impl.adapter === "bun-check") expect(impl.kind).toBe("native");
+      // TSC 兼容实现通过公开 CLI 驱动；Bun 内置检查器与批量协议实现使用专用 adapter。
+      expect(["tsc-cli", "bun-check", "checker-batch"]).toContain(impl.adapter);
+      if (impl.adapter === "bun-check" || impl.adapter === "checker-batch") expect(impl.kind).toBe("native");
       else expect(impl.kind ?? "tsc-compatible").toBe("tsc-compatible");
       const { npm, cargo, release, localEnv } = impl.acquisition;
       expect(npm !== undefined || cargo !== undefined || release !== undefined || localEnv !== undefined).toBe(true);
@@ -63,11 +67,14 @@ describe("config/implementations.json", () => {
         expect(cargo.bin.length).toBeGreaterThan(0);
       }
       if (release !== undefined) {
-        expect(release.repo).toBe("oven-sh/bun");
+        expect(release.repo.length).toBeGreaterThan(0);
         expect(release.version.length).toBeGreaterThan(0);
         expect(release.tag).toContain(release.version);
         expect(release.url).toContain("{platform}");
         expect(release.bin).toContain("{platform}");
+        expect(["zip", "binary", undefined]).toContain(release.format);
+        if (release.repo === "oven-sh/bun") expect(release.format ?? "zip").toBe("zip");
+        else expect(release.format).toBe("binary");
       }
       expect(impl.baselines.length).toBeGreaterThan(0);
       for (const id of impl.baselines) expect(ids.has(id)).toBe(true);
@@ -95,6 +102,54 @@ describe("config/implementations.json", () => {
     expect(impl!.acquisition.release?.tag).toBe("bun-v1.4.5");
     expect(impl!.acquisition.localEnv).toBe("BUN_CHECK_BIN");
     expect(impl!.phaseMetrics?.flag).toBe("--timing");
+  });
+
+  test("ts-checker 登记为 checker-batch 原生实现，release 指向本仓中性资产", () => {
+    const impl = loadRegistry().implementations["ts-checker"];
+    expect(impl).toBeDefined();
+    expect(impl!.displayName).toBe("ts-checker");
+    expect(impl!.adapter).toBe("checker-batch");
+    expect(impl!.kind).toBe("native");
+    expect(impl!.tsVersion).toBe("7.1.0-beta");
+    expect(impl!.acquisition.release).toMatchObject({
+      repo: "hax/tsc-compa",
+      version: "d2ab431",
+      tag: "binary-zig-checker-d2ab431-linux-x64",
+      format: "binary",
+    });
+    const release = impl!.acquisition.release!;
+    expect(release.url.replaceAll("{platform}", "linux-x64")).toBe(
+      "https://github.com/hax/tsc-compa/releases/download/binary-zig-checker-d2ab431-linux-x64/zig-checker-d2ab431-linux-x64",
+    );
+    expect(release.bin.replaceAll("{platform}", "linux-x64")).toBe("zig-checker-d2ab431-linux-x64");
+    expect(impl!.acquisition.localEnv).toBe("TS_CHECKER_BIN");
+    expect(impl!.baselines).toEqual(["7.1.0-beta-official", "7.1.0-beta"]);
+    expect(impl!.notes).toContain("supportsOptions");
+    expect(impl!.notes).toContain("837ae33c6c4563196b9f1ae835bda0d29aebae6d5679183af90c48e07fb51fc8");
+  });
+
+  test("原始 Release 二进制按字节安装、赋予执行位并复用本地副本", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tsc-compa-release-install-"));
+    try {
+      const source = join(dir, "source-checker");
+      const bytes = "#!/bin/sh\nexit 0\n";
+      writeFileSync(source, bytes);
+      const release = {
+        repo: "example/checker",
+        version: "abc1234",
+        tag: "binary-checker-abc1234-linux-x64",
+        format: "binary" as const,
+        url: pathToFileURL(source).href,
+        bin: "checker",
+      };
+      const installed = ensureReleaseBinary("test-checker", release, join(dir, "installed"));
+      expect(readFileSync(installed, "utf8")).toBe(bytes);
+      expect(statSync(installed).mode & 0o111).toBeGreaterThan(0);
+      rmSync(source);
+      expect(ensureReleaseBinary("test-checker", release, join(dir, "installed"))).toBe(installed);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("tsrs 登记了 npm 获取方式与相位字段", () => {
