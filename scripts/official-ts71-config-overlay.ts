@@ -224,7 +224,7 @@ export function overlayOptionsFromSettings(settings: Readonly<Record<string, str
 }
 
 /** Compare observable fields, not transport-only formatting or unknown internals. */
-function diagnosticProjection(d: ApiDiagnosticResponse, libraryAliases: ReadonlyMap<string, string>): unknown {
+export function diagnosticProjection(d: ApiDiagnosticResponse, libraryAliases: ReadonlyMap<string, string>): unknown {
   return { file: d.fileName === undefined ? null : libraryAliases.get(d.fileName) ?? d.fileName,
     pos: d.pos, end: d.end, code: d.code, category: d.category, source: d.source ?? null, text: d.text,
     chain: (d.messageChain ?? []).map((child) => diagnosticProjection(child, libraryAliases)),
@@ -314,7 +314,7 @@ export function checkCompositeEmit(baselineText: string, paths: readonly [string
   });
 }
 
-async function checkTypedBaseline(checkout: string, project: Project, emitted: Awaited<ReturnType<Project["program"]["emitToString"]>>["outputFiles"]) {
+export async function checkTypedBaseline(checkout: string, project: Project, emitted: Awaited<ReturnType<Project["program"]["emitToString"]>>["outputFiles"]) {
   const types = baseline(checkout, "tsconfigSimpleTest.types", typedBaselines.types);
   const symbols = baseline(checkout, "tsconfigSimpleTest.symbols", typedBaselines.symbols);
   const js = baseline(checkout, "tsconfigSimpleTest.js", typedBaselines.js).split("//// [foo.js]\r\n");

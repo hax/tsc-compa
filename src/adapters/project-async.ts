@@ -34,6 +34,12 @@ export interface ProjectApiSnapshotLike {
   dispose(): Promise<void> | void;
 }
 
+export interface ProjectApiProjectReference {
+  readonly path: string;
+  readonly originalPath?: string;
+  readonly circular?: boolean;
+}
+
 export interface ProjectApiProjectLike {
   readonly configFileName?: string;
   readonly currentDirectory: string;
@@ -41,6 +47,7 @@ export interface ProjectApiProjectLike {
     readonly fileNames: readonly string[];
     readonly errors: readonly ApiDiagnosticResponse[];
     readonly options?: Record<string, unknown>;
+    readonly projectReferences?: readonly ProjectApiProjectReference[];
   };
   readonly program: ApiProgramLike;
 }
@@ -55,7 +62,14 @@ export interface ProjectApiClientLike extends ApiClientLike {
   createSnapshot(params: {
     fileSystem?: RequestFileSystemLike;
     openProjects?: readonly string[];
-    createPrograms?: readonly { rootFiles: readonly string[] | null; compilerOptions: Record<string, unknown> }[];
+    createPrograms?: readonly {
+      rootFiles: readonly string[] | null;
+      compilerOptions: Record<string, unknown>;
+      options?: {
+        projectReferences?: readonly ProjectApiProjectReference[];
+        configFileParsingDiagnostics?: readonly ApiDiagnosticResponse[];
+      };
+    }[];
     openFiles?: readonly string[];
     ensurePrograms?: boolean;
   }): Promise<ProjectApiSnapshotLike>;
