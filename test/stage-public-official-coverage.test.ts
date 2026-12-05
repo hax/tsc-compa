@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { join } from "node:path";
-import { mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage, writeMergedOfficialCoverage } from "../scripts/stage-public-reports-official.ts";
+import { buildOfficialCoverageStatus, mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage,
+  thirdPartyCandidateStatus, writeMergedOfficialCoverage, type ThirdPartyCandidateReport } from "../scripts/stage-public-reports-official.ts";
 import { readFourSlashPublication } from "../scripts/official-fourslash-public.ts";
 import { overlayPublication, verifyOverlayLedger } from "../scripts/official-ts71-overlay-public.ts";
 import { OFFICIAL_TRANSPILE_IDS, projectTranspileRows, transpileProjectionSha256 } from "../scripts/official-transpile-reference.ts";
@@ -17,7 +18,7 @@ const pin = {
   "7.1.0-beta": { commit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", tag: null },
 } as const;
 
-type Kind = "js-reference" | "js-projects-reference" | "transpile-reference" | "ts7-program" | "ts7-cli" | "ts7-cli-fixture";
+type Kind = "js-reference" | "js-projects-reference" | "js-projects-calibration" | "js-program-calibration" | "transpile-reference" | "ts7-program" | "ts7-program-local" | "ts7-cli" | "ts7-cli-fixture";
 type Row = Record<string, unknown>;
 
 function withData(check: (root: string) => void) {
@@ -71,7 +72,8 @@ test("empty or absent official-coverage data stages a real, explainable empty pa
   expect(readdirSync(join(root, "site", "official-coverage", "evidence"))).toEqual([]);
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("尚未发布固定版本官方覆盖快照");
-  expect(html).toContain("不包含外部候选");
+  expect(html).toContain("第三方候选尚未在任何类别形成完整结论");
+  expect(html).toContain("整体：部分完成");
   expect(JSON.parse(readFileSync(join(root, "site", "official-coverage", "index.json"), "utf8"))).toEqual({ schemaVersion: 1, snapshots: [], gaps: [] });
 }));
 
@@ -87,6 +89,8 @@ test("Pages publishes scope annotations separately from official coverage snapsh
   };
   expect(html).toContain("本项目暂缓 48 条非类型检查用例");
   expect(html).toContain("97 个嵌入原始配置的 Program 实例未按官方原调用执行");
+  expect(html).toContain("28 个内容映射实例受发布版公开 API 限制");
+  expect(html).toContain("仅完成本仓剩余开发也不足以宣布 Program 完成");
   expect(html).toContain("29/97 条官方断言已核对");
   expect(html).toContain("46 条仅诊断相符、9 条诊断不同、13 条在诊断前发现输入不等价");
   expect(html).toContain('href="./ts71-program-embedded-config-overlay.json"');
@@ -176,6 +180,86 @@ test("TS7 self-calibration verdicts are separate from candidate compatibility an
   expect(html).toContain("覆盖不完整");
   expect(html).toContain("配置拒绝 0");
   expect(html).not.toContain("兼容通过");
+}));
+
+const comparedCounts = (compared: number, total = 3) => ({
+  enumeratedInstances: total, executionGatedInstances: 0, plannedInstances: total,
+  restoredInstances: compared, executedInstances: compared, comparedInstances: compared,
+  configurationRejectedInstances: 0, crashedInstances: 0, timedOutInstances: 0,
+  uncoveredInstances: total - compared,
+  uncoveredByStage: { input: 0, invocation: total - compared, reference: 0, diagnostics: 0 },
+});
+
+const publicCandidateReport = (id: string, ran: number, skipped: number, generatedAt: string,
+  candidateId = "tsrs", failures = 0) => ({
+  id, candidate: { id: candidateId, name: candidateId, version: "1.0.0" },
+  reference: { id: "7.1.0-beta-official", label: "TypeScript 7.1.0-beta 官方基线" },
+  suite: { id: "full", label: "大范围评测" }, generatedAt,
+  reportPath: `reports/${id}.html`, runUrl: "https://github.com/hax/tsc-compa/actions/runs/1234",
+  summary: { complete: true, records: ran + skipped + failures, ran, skipped,
+    executionFailures: { crash: failures, timeout: 0 } },
+}) as unknown as ThirdPartyCandidateReport;
+
+test("category status separates evidence tracks, accepts differences after full comparison, and never merges platforms", () => {
+  const reference = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts);
+  const calibration = snapshot("js-program-calibration-5.9.3", "js-program-calibration", "5.9.3", comparedCounts(3), {
+    selfCalibration: { status: "verified", pass: 2, fail: 1, otherFailures: [], differences: [{ id: "compiler/B.ts#default" }] },
+  });
+  const ci = snapshot("ts7-program", "ts7-program", "7.1.0-beta", comparedCounts(1), {
+    categories: [{ name: "compiler", instances: 3 }],
+    selfCalibration: { status: "verified", pass: 1, fail: 0, otherFailures: [], differences: [] },
+  });
+  const local = snapshot("ts7-program-local", "ts7-program-local", "7.1.0-beta", comparedCounts(2), {
+    categories: [{ name: "compiler", instances: 3 }],
+    selfCalibration: { status: "verified", pass: 2, fail: 0, otherFailures: [], differences: [] },
+  });
+  const model = buildOfficialCoverageStatus({ schemaVersion: 1,
+    snapshots: [reference, calibration, ci, local] as never, gaps: [] }, readFourSlashPublication());
+  expect(model.overall).toBe("partial");
+  expect(model.categories).toHaveLength(12);
+  expect(model.categories.find((entry) => entry.id === "program-5.9.3")).toMatchObject({
+    reference: { status: "complete", completed: 3, total: 3 },
+    calibration: { status: "complete", completed: 3, total: 3 },
+    candidate: { status: "not-started" },
+  });
+  expect(model.categories.find((entry) => entry.id === "program-7.1.0-beta")?.calibration)
+    .toMatchObject({ status: "partial", completed: 2, total: 3 });
+  expect(model.categories.find((entry) => entry.id === "fourslash-7.1.0-beta")?.reference.total).toBeNull();
+});
+
+test("registered TS7 Program gaps prevent completion even when snapshot counts look closed", () => {
+  const closed = snapshot("ts7-program-local", "ts7-program-local", "7.1.0-beta", comparedCounts(3), {
+    categories: [{ name: "compiler", instances: 3 }],
+    selfCalibration: { status: "verified", pass: 3, fail: 0, otherFailures: [], differences: [] },
+  });
+  const model = buildOfficialCoverageStatus({ schemaVersion: 1, snapshots: [closed] as never, gaps: [] }, readFourSlashPublication());
+  expect(model.categories.find((entry) => entry.id === "program-7.1.0-beta")?.calibration.status).toBe("partial");
+});
+
+test("third-party shard completion is not category completion, and reports are never added together", () => {
+  const status = thirdPartyCandidateStatus([
+    publicCandidateReport("old", 40, 10, "2026-11-27T09:00:00Z"),
+    publicCandidateReport("new", 60, 0, "2026-11-27T09:00:00.500Z"),
+    publicCandidateReport("other", 20, 0, "2026-11-27T11:00:00Z", "tsz"),
+  ]);
+  expect(status).toMatchObject({ status: "partial", completed: 60, total: null });
+  expect(status.note).toContain("单份最多比较 60 条计划记录");
+  expect(status.note).toContain("计划分母未与官方 Program 清单对齐");
+  const malformed = publicCandidateReport("bad", 1, 1, "2026-11-27T12:00:00Z");
+  malformed.summary.records++;
+  expect(() => thirdPartyCandidateStatus([malformed])).toThrow("compared + skipped + execution failures");
+  expect(() => thirdPartyCandidateStatus([publicCandidateReport("self", 1, 0, "2026-11-27T12:00:00Z", "typescript")]))
+    .toThrow("identified third-party candidate");
+});
+
+test("staging derives the candidate track from the public index without trusting summary.complete", () => withData((root) => {
+  mkdirSync(join(root, "reports"), { recursive: true });
+  writeFileSync(join(root, "reports", "index.json"), JSON.stringify({ schemaVersion: 1,
+    reports: [publicCandidateReport("candidate", 9212, 5134, "2026-11-27T12:00:00Z")] }));
+  stagePublicOfficialCoverage(root, join(root, "site"));
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("单份最多比较 9,212 条计划记录");
+  expect(html).toContain("第三方候选尚未在任何类别形成完整结论");
 }));
 
 test("old TS7 evidence without verdicts stays valid and does not claim self-calibration", () => withData((root) => {
@@ -303,8 +387,9 @@ test("rejects missing, duplicate, orphaned or symlinked evidence before staging"
 test("the public homepage links the durable official coverage page instead of a workflow run", () => {
   const html = readFileSync(join(import.meta.dir, "..", "site", "index.html"), "utf8");
   expect(html).toContain("./official-coverage/index.html");
-  expect(html).toContain("候选转译未执行");
-  expect(html).toContain("不是诊断兼容率");
+  expect(html).toContain("没有任何类别的第三方完整结论");
+  expect(html).toContain("13,603／13,728");
+  expect(html.indexOf('id="official-coverage"')).toBeLessThan(html.indexOf('aria-labelledby="filters-heading"'));
   expect(html).not.toContain("actions/workflows/official-project-coverage.yml");
 });
 

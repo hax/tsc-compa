@@ -9,6 +9,9 @@
   --border: #c5cfdb;
   --accent: #184d8d;
   --focus: #864200;
+  --complete: #17643a;
+  --partial: #835000;
+  --not-started: #48566c;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -20,6 +23,9 @@
     --border: #435167;
     --accent: #9acaff;
     --focus: #ffc27a;
+    --complete: #8ce0ac;
+    --partial: #ffd184;
+    --not-started: #b4c0d0;
   }
 }
 
@@ -66,3 +72,14 @@ summary { cursor: pointer; width: fit-content; }
 .candidate-dates dd { margin: 0 0 0.25rem; }
 .candidate-result { margin-bottom: 0; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
 .candidate-result a { font-weight: 700; }
+
+.status { display: inline-block; font-weight: 750; }
+.status-complete { color: var(--complete); }
+.status-partial { color: var(--partial); }
+.status-not-started { color: var(--not-started); }
+.status-detail { display: block; margin-top: 0.25rem; color: var(--subtle); font-size: 0.9rem; font-weight: 400; }
+.table-scroll { overflow-x: auto; margin-block: 1rem; }
+.coverage-status { width: 100%; min-width: 62rem; border-collapse: collapse; }
+.coverage-status th, .coverage-status td { padding: 0.75rem; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+.coverage-status thead th { color: var(--subtle); }
+.coverage-status tbody th { width: 20rem; }

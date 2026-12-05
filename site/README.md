@@ -1,7 +1,7 @@
 # 公开报告站点
 
 [`index.html`](index.html)、[`styles.css`](styles.css) 和 [`app.js`](app.js) 提供静态浏览界面；
-[`catalog.js`](catalog.js) 负责校验目录与报告索引、筛选结果及解析分享链接。站点只展示已发布的结果，不启动评测。
+[`catalog.js`](catalog.js) 负责校验目录与报告索引、筛选结果及解析分享链接。站点先链接总体与类别完成状态，再展示第三方候选的实际比较子集，不启动评测。官方覆盖页由 `scripts/stage-public-reports-official.ts` 从已发布证据生成，统一使用「未开始／部分完成／已完成」；手工修改首页摘要时，同步核对 `README.md` 和 `docs/STATUS.md`，不把候选计划数或同版本校准写成官方类别通过率。
 
 公开数据不存放在本目录，部署时由[发布工作流](../.github/workflows/publish-public-reports.yml)从
 `public-report-data` 取回。改页面资源时核对发布清单；改目录结构或链接时同步检查

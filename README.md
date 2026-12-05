@@ -15,10 +15,15 @@
 
 ## 当前状态
 
-**官方测试尚未全覆盖。** TS7.1.0-beta 的 `compiler/` 和 `conformance/` 评测计划有
-14,346 条记录，实际比较 **9,212 条（64.2%）**，**5,134 条未比较**；其中 2,363 条是测试器未能还原输入。
-计划数也不等于官方实际运行的配置总数。见 [CI 分片记录](https://github.com/hax/tsc-compa/actions/runs/45969353606)
-和 [P0：完整覆盖官方测试](https://github.com/hax/tsc-compa/issues/37)。
+[公开项目完成状态](https://johnhax.net/tsc-compa/official-coverage/)是唯一易读的状态入口，按固定版本和官方类别区分「未开始／部分完成／已完成」；[状态文档](docs/STATUS.md)给出同一模型的仓库内摘要。Issue 只用于跟踪任务，不承担项目状态首页的作用。
+
+**整体：部分完成。** 完成状态始终属于一个官方类别和一种证据口径，不合并成总百分比：
+
+- TS 5.9.3／6.0.3 的 compiler/conformance Program 和 ProjectRunner 已完成官方参考与同版本诊断校准；三版 TranspileRunner 已完成官方输出基线核对。这些都不是第三方候选通过率。
+- TS 7.1.0-beta Program 的最佳单份同版本校准完成 13,603／13,728 条，仍有 125 条原调用缺口；其中 28 条受发布版公开 API 能力限制，不能承诺仅靠本仓剩余开发关闭。CLI／Build／Watch 和 FourSlash 也尚未完成。
+- TS 7.1 compiler/conformance 已有第三方大范围评测报告，但只覆盖实际比较子集，评测计划尚未与官方 Program 清单对齐；目前没有任何类别的第三方完整结论。
+
+「已完成」表示该类别、该口径的登记实例全部完成核对，不表示零差异。未执行、跳过、超时、崩溃和明确缺口都不算完成；同版本校准不能解释为第三方通过率。历史快照和逐案证据均保留在公开状态页。
 
 新版运行器把「是否找到了同一个问题」和「诊断是否完全一致」分开判断：
 
@@ -26,15 +31,13 @@
 - **严格一致**：范围、文字、消息链、相关信息、顺序与完整输出也必须相同。CLI 未提供必要字段时显示「无法确认」。
 - 同一批用例可以对照现场生成的 tsc 诊断、官方 `.errors.txt`，或通过 TS7 async API 为每个用例建立 program 取结构化诊断；报告保留诊断、退出码、选项与版本出处。
 - `--report-out` 同时生成 Markdown 和 HTML；`--gate` 默认保护兼容档，也可选择 `--gate-profile strict`。
-- 2026-11-27 用 Bun 1.4.4 复跑的[本地 TS7 API 自比](docs/STATUS.md#41-内置适配器)严格通过 28/28。纯文本 CLI 缺少必要字段时仍是「无法确认」。
 
 设计思路与报告解读见 [docs/DESIGN.md](docs/DESIGN.md)；
 用例还原、检查器调用与全量验收见 [测试器设计](docs/HARNESS.md)；
 当前参数、字段和适配器协议见 [docs/REFERENCE.md](docs/REFERENCE.md)；
-能力、已知限制与待办见 [docs/STATUS.md](docs/STATUS.md)；
+类别状态、已知限制与第三方结论的剩余条件见 [docs/STATUS.md](docs/STATUS.md)；
 历史演进与认识修正见 [docs/HISTORY.md](docs/HISTORY.md)；
-自比与跨版本结果（包括不同 tsc 版本的默认选项漂移）见 [docs/RESULTS.md](docs/RESULTS.md)；
-任务通过本仓库的 [Issue 列表](https://github.com/hax/tsc-compa/issues) 跟踪。
+自比与跨版本结果（包括不同 tsc 版本的默认选项漂移）见 [docs/RESULTS.md](docs/RESULTS.md)。
 
 ## 查阅公开报告
 
@@ -304,10 +307,9 @@ bun src/run.ts --baseline 7.1.0-beta-official \
 `--limit` 或只跑部分用例时不能把这一次写成完整回归通过。
 
 `.github/workflows/third-party.yml` 在 CI 中执行相同流程（手动触发，
-按「检查器 × 参考配置」运行）。本地记录中，`tsrs` 在 TS7 官方结果文件和 strada 7.1
-参考配置上均为 28/28 通过、0 多报错误、100% 覆盖率；完整固定版本样本见
-[docs/RESULTS.md](docs/RESULTS.md)。这些是本地实测，不代表 GitHub Actions 的
-`third-party.yml` 已成功运行。
+按「检查器 × 参考配置」运行）。28 例、120 例和大范围评测是不同范围；任何一档的通过数或
+诊断命中率都不是整个官方类别的通过率。已发布候选结果以[公开报告目录](https://johnhax.net/tsc-compa/)为准，
+类别完成程度和第三方完整结论的剩余条件以[公开项目完成状态](https://johnhax.net/tsc-compa/official-coverage/)为准。
 
 要在同一份 120 例样本上分别对照现场 tsc 与官方 `.errors.txt`，见
 [本地固定版本双来源对照](docs/CI.md#本地固定版本双来源对照)。公开评测只用官方参考结果，

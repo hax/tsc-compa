@@ -101,9 +101,9 @@ function reportLine(report, candidateName, version, root, indexAvailable) {
     line.textContent = indexAvailable ? '尚无此组合的公开全量报告。' : '报告索引暂不可用。';
     return line;
   }
-  const fullLink = link('全量报告', reportHref(report.reportPath, root));
-  fullLink.setAttribute('aria-label', `查看 ${candidateName} ${version} 全量报告`);
-  line.append('覆盖不完整（官方实例总数尚未核实） · ', fullLink, ` · ${formatCompatibilityCounts(compatibilityCounts(report))}`);
+  const fullLink = link('大范围评测报告（覆盖不完整）', reportHref(report.reportPath, root));
+  fullLink.setAttribute('aria-label', `查看 ${candidateName} ${version} 大范围评测报告`);
+  line.append('只计实际比较子集，不是官方类别通过率 · ', fullLink, ` · ${formatCompatibilityCounts(compatibilityCounts(report))}`);
   return line;
 }
 

@@ -22,7 +22,7 @@
 
 版本号各有用途：候选的发布包或构建提交用于复现；登记的 TypeScript 对齐目标和 CLI 自报版本需要分开读。比如 `ts-rust` 的 npm 包名与 kazhiramatsu 的项目名相同，但不是同一个实现；其自报版本与登记的对齐目标分别保留，不把自报值当作源码提交的证据。`tsrs` 自报的 TypeScript 提交不是 `tsrs` 自身的源码提交。核对实际产物时，请看报告的版本和 SHA-256；启动器的摘要也不能替代原生二进制的摘要。对某个参考配置跑通测试，不等于候选覆盖该 TypeScript 版本的全部语言行为或编译选项。
 
-自有二进制可按接口选 `tsc-cli:<bin>` 或 `checker-batch` 在本地或自有 CI 运行，也可按[受控原生检查器流程](NATIVE-CHECKERS.md)提供受信任的 Linux x64 Release asset。后者使用 `checker-batch`，不支持按用例切换编译选项，不给兼容性结论，也不自动发布到 Pages。自有二进制是接入方式，不是登记的第三方实现家族。
+自有二进制可按接口选 `tsc-cli:<bin>` 或 `checker-batch` 在本地或自有 CI 运行，也可按[受控原生检查器流程](NATIVE-CHECKERS.md)提供受信任的 Linux x64 Release asset。后者使用 `checker-batch`：自动任务固定 `mode=fixed`，不产生兼容性结论；手动 `mode=official` 可按实现声明的选项支持范围逐案比较，未协商成功的旧实现仍不产生结论。具备资格的 official 报告也只覆盖实际比较的配置，选项拒绝另计；任务不启用兼容性门禁，也不自动发布到 Pages。自有二进制是接入方式，不是登记的第三方实现家族。
 
 ## Linux 适配器冒烟：28 例
 
