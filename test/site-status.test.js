@@ -13,6 +13,9 @@ test('the public homepage leads with category status instead of an issue or cand
   expect(html.indexOf('id="official-coverage"')).toBeLessThan(html.indexOf('aria-labelledby="filters-heading"'));
   expect(html).not.toContain('issues/37');
   expect(read('site/candidate-overview.js')).toContain('不是官方类别通过率');
+  const app = read('site/app.js');
+  expect(app).toContain('formatFullCoverageNotice(report.summary)');
+  expect(app).not.toContain('官方实例总数尚未核实');
 });
 
 test('README and STATUS share the current model without reviving superseded coverage claims', () => {
@@ -37,5 +40,10 @@ test('checker guidance preserves manual official option negotiation without over
   expect(checkers).toContain('手动 `mode=official` 可按实现声明的选项支持范围逐案比较');
   expect(checkers).toContain('未协商成功的旧实现仍不产生结论');
   expect(checkers).toContain('任务不启用兼容性门禁');
+  expect(checkers).toContain('7 个第三方条目、6 个第三方实现家族');
+  expect(checkers).toContain('共 **7 个家族**');
+  expect(checkers).toContain('公开评测仍有 **6 个候选配置、5 个家族**');
+  expect(checkers).toContain('| `ts-checker` |');
+  expect(checkers).toContain('binary-zig-checker-d2ab431-linux-x64');
   expect(checkers).not.toContain('不支持按用例切换编译选项');
 });
