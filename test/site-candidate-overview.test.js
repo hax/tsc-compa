@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readReports } from '../site/catalog.js';
-import { compatibilityCounts, displayDate, formatCompatibilityCounts, latestFullReport } from '../site/candidate-overview.js';
+import { compatibilityCounts, displayDate, formatCompatibilityCounts, formatFullCoverageNotice, latestFullReport } from '../site/candidate-overview.js';
 import snapshot from '../site/candidate-overview.json';
 import implementations from '../config/implementations.json';
 import { publicCatalog } from '../scripts/public-evaluation.ts';
@@ -67,6 +67,15 @@ test('the newest exact full tuple wins, and counts come from that report', () =>
     .toEqual({ pass: 0, fail: 0, skipped: 0, unknown: 0 });
 });
 
+
+test('renderLatest full summary uses the verified official inventory and counts every uncompared outcome', () => {
+  expect(formatFullCoverageNotice({ records: 14346, ran: 9212, skipped: 5134 }))
+    .toBe('官方 Program 可执行清单已核实为 13,728 个配置；该评测的 14,346 条计划记录尚未与官方清单逐案对齐。已比较 9,212 条；跳过 5,134 条、崩溃 0 条、超时 0 条，合计未比较 5,134 条。');
+  expect(formatFullCoverageNotice({ records: 5, ran: 2, skipped: 1, executionFailures: { crash: 1, timeout: 1 } }))
+    .toBe('官方 Program 可执行清单已核实为 13,728 个配置；该评测的 5 条计划记录尚未与官方清单逐案对齐。已比较 2 条；跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条。');
+  expect(formatFullCoverageNotice({ records: 5, ran: 2, skipped: 1, executionFailures: { crash: 1, timeout: 0 } }))
+    .toContain('摘要计数暂不可用');
+});
 
 test('overview shows crash and timeout as a subset of failures and preserves historical counts', () => {
   const summary = { compatibility: { pass: 8, fail: 4, unknown: 1 }, skipped: 2 };

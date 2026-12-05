@@ -39,6 +39,7 @@ import { JS_PROGRAM_CALIBRATION_KIND, JS_PROGRAM_CALIBRATION_PINS, JS_PROGRAM_CA
   jsProgramCalibrationRowsSha256, type JsProgramCalibrationEvidence } from "./official-js-program-calibration-pins.ts";
 import { verifyJsProgramCalibrationRows } from "./official-js-program-calibration.ts";
 import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
+import { readIndex } from "./public-evaluation.ts";
 
 export const OFFICIAL_COVERAGE_SCHEMA_VERSION = 1 as const;
 export const OFFICIAL_COVERAGE_FORMAT = "jsonl+gzip" as const;
@@ -1411,6 +1412,7 @@ function scopeNotesHtml(overlay: ReturnType<typeof readPublishedOverlayLedger>["
 <ul>
 <li><strong>本项目暂缓 ${deferred.length} 条非类型检查用例。</strong> 单次 CLI ${byKind("check")}、构建 ${byKind("build")}、监听启动 ${byKind("watch")}。未标注的调用不自动暂缓。<a href="./${scopeFiles.cli}" download>下载 CLI／构建／监听逐案标注</a>。</li>
 <li><strong>${ts71ProgramConfigGaps.cases.length} 个嵌入原始配置的 Program 实例未按官方原调用执行。</strong> 不是官方排除，也不是非类型检查。<a href="./${scopeFiles.program}" download>下载缺口 ID 与官方断言证据</a>。</li>
+<li><strong>另有 28 个内容映射实例受发布版公开 API 限制。</strong> 发布版目前没有安全、精确还原官方映射宿主所需的注入入口。不能开启通用外部命令、换用源码构建参考或用虚拟配置抵扣；仅完成本仓剩余开发也不足以宣布 Program 完成。</li>
 <li><strong>虚拟继承配置（macOS arm64 本地校准）：${overlay.verified}/${overlay.total} 条官方断言已核对。</strong> 另有 ${overlay.diagnosticsOnly} 条仅诊断相符、${overlay.diagnosticsDifferent} 条诊断不同、${overlay.beforeDiagnostics} 条在诊断前发现输入不等价。<a href="./${scopeFiles.overlay}" download>下载全部 ${overlay.total} 条虚拟配置结果</a>。本次没有按原调用执行，不冲抵原样执行缺口。</li>
 </ul></section>`;
 }
@@ -1426,20 +1428,242 @@ function fourSlashNotesHtml(language: ReturnType<typeof readFourSlashPublication
 </section>`;
 }
 
-export function renderOfficialCoveragePage(index: OfficialCoverageIndex, overlay = readPublishedOverlayLedger().summary, language = readFourSlashPublication()): string {
+export type CoverageCompletion = "not-started" | "partial" | "complete";
+
+export interface CoverageTrackStatus {
+  status: CoverageCompletion;
+  completed: number | null;
+  total: number | null;
+  note: string;
+}
+
+export interface CoverageCategoryStatus {
+  id: string;
+  version: OfficialCoverageVersion;
+  label: string;
+  reference: CoverageTrackStatus;
+  calibration: CoverageTrackStatus;
+  candidate: CoverageTrackStatus;
+}
+
+export interface ThirdPartyCandidateReport {
+  id: string;
+  candidate: { id: string; name: string; version: string };
+  generatedAt: string;
+  summary: {
+    records: number;
+    ran: number;
+    skipped: number;
+    executionFailures?: { crash: number; timeout: number };
+  };
+}
+
+export interface OfficialCoverageStatusModel {
+  overall: CoverageCompletion;
+  categories: CoverageCategoryStatus[];
+}
+
+const notStarted = (note = "尚无已核实的类别结果"): CoverageTrackStatus =>
+  ({ status: "not-started", completed: 0, total: null, note });
+
+function trackStatus(completed: number, total: number | null, note: string, forcePartial = false): CoverageTrackStatus {
+  const status = total !== null && total > 0 && completed === total && !forcePartial ? "complete"
+    : completed > 0 ? "partial" : "not-started";
+  return { status, completed, total, note };
+}
+
+function bestComparisonSnapshot(index: OfficialCoverageIndex, kinds: readonly OfficialCoverageKind[], version: OfficialCoverageVersion) {
+  return index.snapshots.filter((snapshot) => kinds.includes(snapshot.kind) && snapshot.version === version)
+    .sort((a, b) => numericCount(b, "comparedInstances") - numericCount(a, "comparedInstances") ||
+      Date.parse(b.generatedAt) - Date.parse(a.generatedAt) || a.id.localeCompare(b.id))[0];
+}
+
+function comparisonTrack(snapshot: OfficialCoverageSnapshot | undefined, requireVerdicts = false, forcePartial = false): CoverageTrackStatus {
+  if (snapshot === undefined) return notStarted("尚未发布同版本校准快照");
+  const completed = numericCount(snapshot, "comparedInstances");
+  const total = numericCount(snapshot, "plannedInstances");
+  const verdictsVerified = snapshot.selfCalibration?.status === "verified";
+  const status = trackStatus(completed, total, "", forcePartial || (requireVerdicts && !verdictsVerified));
+  const remaining = Math.max(0, total - completed);
+  return { ...status,
+    note: `${completed.toLocaleString("zh-CN")} / ${total.toLocaleString("zh-CN")} 条完成比较${remaining ? `，剩余 ${remaining.toLocaleString("zh-CN")} 条` : ""}${requireVerdicts && !verdictsVerified && completed > 0 ? "；逐案自校准 verdict 不可核验" : ""}` };
+}
+
+function referenceTrack(snapshot: OfficialCoverageSnapshot | undefined): CoverageTrackStatus {
+  if (snapshot === undefined) return notStarted("尚未发布官方参考快照");
+  if (snapshot.kind === "js-reference") {
+    const completed = numericCount(snapshot, "executedInstances");
+    const total = numericCount(snapshot, "enumeratedInstances");
+    return trackStatus(completed, total, `官方参考执行 ${completed.toLocaleString("zh-CN")} / ${total.toLocaleString("zh-CN")} 条`);
+  }
+  if (snapshot.kind === "js-projects-reference") {
+    const checks = snapshot.referenceChecks!;
+    const total = numericCount(snapshot, "enumeratedInstances");
+    return trackStatus(checks.executed, total, `官方参考检查 ${checks.executed.toLocaleString("zh-CN")} / ${total.toLocaleString("zh-CN")} 条`);
+  }
+  if (snapshot.kind === "transpile-reference") {
+    const outcomes = snapshot.referenceOutcomes!;
+    const completed = outcomes.passed + outcomes.failed;
+    const total = numericCount(snapshot, "enumeratedInstances");
+    return trackStatus(completed, total, `官方输出基线核对 ${completed.toLocaleString("zh-CN")} / ${total.toLocaleString("zh-CN")} 条；不是候选转译结果`);
+  }
+  return notStarted("此快照不是独立官方参考证据");
+}
+
+export function thirdPartyCandidateStatus(reports: readonly ThirdPartyCandidateReport[]): CoverageTrackStatus {
+  const latest = new Map<string, { compared: number; generatedAt: string }>();
+  for (const report of reports) {
+    const candidate = object(report.candidate, "candidate report.candidate");
+    const id = text(candidate.id, "candidate report.candidate.id");
+    const name = text(candidate.name, "candidate report.candidate.name");
+    const version = text(candidate.version, "candidate report.candidate.version");
+    if (!id || !name || !version || id === "typescript") fail("candidate report is not an identified third-party candidate");
+    text(report.id, "candidate report.id");
+    timestamp(report.generatedAt, "candidate report.generatedAt");
+    const summary = object(report.summary, "candidate report.summary");
+    const records = count(summary.records, "candidate report.summary.records");
+    const compared = count(summary.ran, "candidate report.summary.ran");
+    const skipped = count(summary.skipped, "candidate report.summary.skipped");
+    const failures = summary.executionFailures === undefined ? { crash: 0, timeout: 0 }
+      : object(summary.executionFailures, "candidate report.summary.executionFailures");
+    const failed = count(failures.crash, "candidate report.summary.executionFailures.crash") +
+      count(failures.timeout, "candidate report.summary.executionFailures.timeout");
+    if (records === 0 || compared + skipped + failed !== records) {
+      fail("candidate report records must equal compared + skipped + execution failures");
+    }
+    const key = `${id}\0${version}`;
+    const previous = latest.get(key);
+    if (previous === undefined || Date.parse(report.generatedAt) > Date.parse(previous.generatedAt)) {
+      latest.set(key, { compared, generatedAt: report.generatedAt });
+    }
+  }
+  if (latest.size === 0) return notStarted("尚无第三方候选的类别证据");
+  const compared = Math.max(...[...latest.values()].map((report) => report.compared));
+  return trackStatus(compared, null,
+    `${latest.size} 个候选版本有公开报告；单份最多比较 ${compared.toLocaleString("zh-CN")} 条计划记录。计划分母未与官方 Program 清单对齐，不能形成类别通过率`);
+}
+
+function category(id: string, version: OfficialCoverageVersion, label: string,
+  reference: CoverageTrackStatus, calibration: CoverageTrackStatus, candidate = notStarted()): CoverageCategoryStatus {
+  return { id, version, label, reference, calibration, candidate };
+}
+
+export function buildOfficialCoverageStatus(index: OfficialCoverageIndex,
+  language: ReturnType<typeof readFourSlashPublication>,
+  candidateReports: readonly ThirdPartyCandidateReport[] = []): OfficialCoverageStatusModel {
+  const categories: CoverageCategoryStatus[] = [];
+  for (const version of ["5.9.3", "6.0.3"] as const) {
+    const programReference = index.snapshots.find((snapshot) => snapshot.kind === "js-reference" && snapshot.version === version);
+    const programCalibration = bestComparisonSnapshot(index, [JS_PROGRAM_CALIBRATION_KIND], version);
+    const program = comparisonTrack(programCalibration, true);
+    categories.push(category(`program-${version}`, version, "compiler / conformance Program（诊断）",
+      referenceTrack(programReference), { ...program,
+        note: programCalibration ? `${program.note}；两来源自校准，不合并成第三方结果` : program.note }));
+
+    const projectReference = index.snapshots.find((snapshot) => snapshot.kind === "js-projects-reference" && snapshot.version === version);
+    const projectCalibration = bestComparisonSnapshot(index, ["js-projects-calibration"], version);
+    const project = comparisonTrack(projectCalibration, true);
+    categories.push(category(`project-${version}`, version, "ProjectRunner（诊断口径）",
+      referenceTrack(projectReference), { ...project,
+        note: projectCalibration ? `${project.note}；不含模块解析、产物或声明断言` : project.note }));
+
+    const transpile = index.snapshots.find((snapshot) => snapshot.kind === "transpile-reference" && snapshot.version === version);
+    categories.push(category(`transpile-${version}`, version, "TranspileRunner（输出基线）",
+      referenceTrack(transpile), transpile === undefined ? notStarted("尚无同版本转译比较")
+        : trackStatus(numericCount(transpile, "comparedInstances"), numericCount(transpile, "enumeratedInstances"),
+          `同版本转译比较 ${numericCount(transpile, "comparedInstances")} 条`)));
+
+    const fourSlash = language.summary.find((entry) => entry.version === version)!;
+    categories.push(category(`fourslash-${version}`, version, "FourSlash / Server（文档诊断）",
+      { status: "partial", completed: null, total: null,
+        note: `已登记普通 ${fourSlash.ordinary.toLocaleString("zh-CN")}、Server ${fourSlash.server.toLocaleString("zh-CN")} 条；日志另计，诊断分母未知` },
+      trackStatus(fourSlash.matched, null,
+        `发布版重放 ${fourSlash.matched} 条普通用例、${fourSlash.requests} 次请求；不代表整类完成`)));
+  }
+
+  const programCalibration = bestComparisonSnapshot(index, ["ts7-program", TS71_LOCAL_PROGRAM_KIND], "7.1.0-beta");
+  const explicitProgramGaps = ts71ProgramConfigGaps.cases.some((entry) => entry.status === "uncovered");
+  const ts7Program = comparisonTrack(programCalibration, true, explicitProgramGaps);
+  categories.push(category("program-7.1.0-beta", "7.1.0-beta", "compiler / conformance Program（诊断）",
+    comparisonTrack(programCalibration, false, explicitProgramGaps), { ...ts7Program,
+      note: programCalibration ? `${ts7Program.note}；取最佳单个快照，不合并平台；虚拟继承配置不抵扣原调用缺口` : ts7Program.note },
+    thirdPartyCandidateStatus(candidateReports)));
+
+  const cliCalibration = bestComparisonSnapshot(index, ["ts7-cli", "ts7-cli-fixture"], "7.1.0-beta");
+  const cli = comparisonTrack(cliCalibration, true);
+  const cliNote = cliCalibration?.kind === "ts7-cli-fixture" ? `${cli.note}；使用官方测试宿主的默认声明库` : cli.note;
+  categories.push(category("cli-7.1.0-beta", "7.1.0-beta", "CLI / Build / Watch（诊断）",
+    comparisonTrack(cliCalibration), { ...cli, note: cliNote }));
+
+  const transpile = index.snapshots.find((snapshot) => snapshot.kind === "transpile-reference" && snapshot.version === "7.1.0-beta");
+  categories.push(category("transpile-7.1.0-beta", "7.1.0-beta", "TranspileBaselineRunner（输出基线）",
+    referenceTrack(transpile), transpile === undefined ? notStarted("尚无同版本转译比较")
+      : trackStatus(numericCount(transpile, "comparedInstances"), numericCount(transpile, "enumeratedInstances"),
+        `同版本转译比较 ${numericCount(transpile, "comparedInstances")} 条`)));
+
+  const fourSlash = language.ts71;
+  categories.push(category("fourslash-7.1.0-beta", "7.1.0-beta", "FourSlash / Server（文档诊断）",
+    { status: "partial", completed: null, total: null,
+      note: `登记 ${(fourSlash.registered + fourSlash.subtests).toLocaleString("zh-CN")} 条（含官方跳过 ${fourSlash.skipped}）；${fourSlash.diagnosticCases} 条观察到诊断请求，完整诊断分母未知` },
+    trackStatus(fourSlash.compared, null, `整案比较 ${fourSlash.compared} 条；局部请求观察不计入整案完成`)));
+
+  const tracks = categories.flatMap((entry) => [entry.reference, entry.calibration, entry.candidate]);
+  const overall = tracks.every((track) => track.status === "complete") ? "complete"
+    : tracks.some((track) => track.status !== "not-started") ? "partial" : "not-started";
+  return { overall, categories };
+}
+
+function publicCandidateReports(data: string): ThirdPartyCandidateReport[] {
+  return readIndex(data).reports.filter((report) => report.candidate.id !== "typescript" &&
+    report.reference.id === "7.1.0-beta-official" && report.suite.id === "full");
+}
+
+const COMPLETION_LABEL: Record<CoverageCompletion, string> = {
+  "not-started": "未开始",
+  partial: "部分完成",
+  complete: "已完成",
+};
+
+function trackStatusHtml(track: CoverageTrackStatus): string {
+  return `<span class="status status-${track.status}">${COMPLETION_LABEL[track.status]}</span><span class="status-detail">${escapeHtml(track.note)}</span>`;
+}
+
+function categoryStatusHtml(model: OfficialCoverageStatusModel): string {
+  const program = model.categories.find((entry) => entry.id === "program-7.1.0-beta")!;
+  const thirdPartyComplete = model.categories.some((entry) => entry.candidate.status === "complete");
+  return `<section class="panel" aria-labelledby="category-status-heading">
+<h2 id="category-status-heading">总体与类别完成状态</h2>
+<p><strong>整体：${COMPLETION_LABEL[model.overall]}。</strong> 完成只适用于表内某个类别和证据口径，不合并成跨类别总百分比。TS 7.1 Program 同版本校准为「${COMPLETION_LABEL[program.calibration.status]}」：${escapeHtml(program.calibration.note)}。</p>
+<p>${thirdPartyComplete ? "第三方候选已在部分类别形成完整证据，具体范围见下表。" : "第三方候选尚未在任何类别形成完整结论；已有报告只说明实际完成的比较子集。"}</p>
+<div class="table-scroll"><table class="coverage-status"><thead><tr><th scope="col">固定版本与官方类别</th><th scope="col">官方参考</th><th scope="col">同版本校准</th><th scope="col">第三方候选</th></tr></thead>
+<tbody>${model.categories.map((entry) => `<tr><th scope="row">TypeScript ${escapeHtml(entry.version)}<span class="status-detail">${escapeHtml(entry.label)}</span></th><td>${trackStatusHtml(entry.reference)}</td><td>${trackStatusHtml(entry.calibration)}</td><td>${trackStatusHtml(entry.candidate)}</td></tr>`).join("\n")}</tbody></table></div>
+<ul>
+<li><strong>未开始</strong>：没有已核实的比较结果；<strong>部分完成</strong>：已有结果，但类别未闭合或分母未对齐；<strong>已完成</strong>：该类别、该口径的登记实例全部完成核对。</li>
+<li>完成覆盖不等于零差异。诊断不同是比较结果；未执行、跳过、超时、崩溃、配置拒绝和明确缺口都不能算作完成。</li>
+<li>官方参考只核对上游结果；同版本校准检查测试器和官方发布版，不是第三方通过率。第三方报告按候选和版本独立解读。</li>
+<li>状态表不把不同日期或平台的快照相加。下方保留全部历史快照、来源和逐案证据。</li>
+</ul>
+<p><a href="../#candidate-overview">查看第三方候选公开报告</a> · <a href="./index.json">下载官方快照索引</a></p>
+</section>`;
+}
+
+export function renderOfficialCoveragePage(index: OfficialCoverageIndex, overlay = readPublishedOverlayLedger().summary,
+  language = readFourSlashPublication(), candidateReports: readonly ThirdPartyCandidateReport[] = []): string {
+  const status = buildOfficialCoverageStatus(index, language, candidateReports);
   const snapshots = [...index.snapshots].sort((a, b) =>
     SNAPSHOT_ORDER[a.kind] - SNAPSHOT_ORDER[b.kind] || a.version.localeCompare(b.version) || a.id.localeCompare(b.id));
   const cards = snapshots.map(snapshotHtml).join("\n");
   return `<!doctype html>
 <html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="固定版本 TypeScript 官方覆盖证据、缺口和逐案下载；不是候选评测。">
+<meta name="description" content="TypeScript 官方测试的总体与类别完成状态，区分官方参考、同版本校准和第三方候选证据。">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<title>固定版本官方覆盖证据 · tsc-compa</title><link rel="stylesheet" href="../styles.css"></head>
-<body><header class="shell masthead"><a class="brand" href="../">tsc-compa</a><a href="https://github.com/hax/tsc-compa/issues/37">覆盖缺口 #37</a></header>
+<title>项目完成状态与官方覆盖证据 · tsc-compa</title><link rel="stylesheet" href="../styles.css"></head>
+<body><header class="shell masthead"><a class="brand" href="../">tsc-compa</a><a href="#category-status-heading">查看类别状态</a></header>
 <main class="shell">
-<header class="intro"><h1>固定版本官方覆盖证据</h1>
-<p><strong>覆盖不完整。</strong> 本页只发布官方参考执行、测试器覆盖和官方自校准证据；不包含外部候选的兼容性结果、成功率或排名。</p></header>
-<section class="panel" aria-labelledby="scope-heading"><h2 id="scope-heading">发布口径</h2>
+<header class="intro"><h1>项目完成状态与官方覆盖证据</h1>
+<p>这里是从已发布、可逐案核验证据生成的项目状态首页。先按官方类别查看完成程度，再进入历史快照和下载记录；Issue 用于跟踪任务，不承担状态汇总。</p></header>
+${categoryStatusHtml(status)}
+<section class="panel" aria-labelledby="scope-heading"><h2 id="scope-heading">证据与快照规则</h2>
 <ul>
 <li>TS 5.9.3／6.0.3 的 compiler/conformance 参考快照不运行候选；ProjectRunner 的官方参考和发布版诊断自校准分开列出。缺少快照表示尚未发布，不能按 0 计。</li>
 <li>TS 7.1.0-beta 的 Program 和真实 CLI 分开记录。它们是官方自校准和测试器覆盖，不是第三方候选兼容性结论。</li>
@@ -1590,7 +1814,7 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(join(destination, "evidence"), { recursive: true });
   writeFileSync(join(destination, "index.json"), json(index));
-  writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index, overlay.summary, language));
+  writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index, overlay.summary, language, publicCandidateReports(data)));
   writeFileSync(join(destination, scopeFiles.cli), json(ts71CliScope));
   writeFileSync(join(destination, scopeFiles.program), json(ts71ProgramConfigGaps));
   writeFileSync(join(destination, scopeFiles.overlay), json({ ...overlay.report, publication: overlayPublication }));

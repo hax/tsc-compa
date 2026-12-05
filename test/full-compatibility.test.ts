@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { aggregate, buildPlan } from "../scripts/full-compatibility.ts";
 import { sha256 } from "../src/provenance.ts";
+import { formatFullCoverageNotice } from "../site/candidate-overview.js";
 
 const corpusRef = "microsoft/TypeScript@fixed";
 function fixture(run: (root: string) => void): void {
@@ -22,25 +24,30 @@ function fixture(run: (root: string) => void): void {
   }
 }
 
-function writeShard(root: string, plan: ReturnType<typeof buildPlan>, index: number, tweak?: "duplicate" | "crash" | "mixed") {
+function writeShard(root: string, plan: ReturnType<typeof buildPlan>, index: number, tweak?: "duplicate" | "crash" | "mixed" | "failures" | "unclassified") {
   const shard = plan.shards[index]!;
   const dir = join(root, `full-typescript-${shard.id}`);
   mkdirSync(dir, { recursive: true });
   const ids = shard.units.map(({ id }) => id);
   const records = shard.units.flatMap(({ records }) => records.map((id) => ({ id, status: id.endsWith(".tsx") ? "skip" : "ran" })));
   if (tweak === "duplicate") records[0]!.id = "compiler/a.ts";
+  if (tweak === "failures") for (const [index, record] of records.entries()) record.status = index < 2 ? "ran" : "skip";
   const ran = records.filter(({ status }) => status === "ran").length;
   const skipped = records.length - ran;
   const expectTotal = index === 0 ? 10 : 1;
   const hitTotal = index === 0 ? 5 : 1;
   const tool = { path: "/tool", version: "7.1.0-beta", sha256: "unchanged" };
   const write = (name: string, data: unknown) => writeFileSync(join(dir, name), JSON.stringify(data));
+  const executionFailures = tweak === "crash" ? [{ id: "sample" }] : tweak === "failures" ? [
+    { id: records[2]!.id, side: "candidate", status: "crash", reason: "crash" },
+    { id: records[3]!.id, side: "candidate", status: "timeout", reason: "timeout" },
+  ] : tweak === "unclassified" ? [{ id: records[0]!.id, side: "candidate", status: "other", reason: "other" }] : [];
   write("cases.json", ids);
   write("details.json", records);
   write("metrics.json", {
     meta: { manifest: { selectedIdsSha256: sha256(JSON.stringify(ids)) }, selectedCases: ids.length,
       baseline: "7.1.0-beta-official", corpusRef, expectationSource: "official-baseline", options: { strategy: "aligned" },
-      adapter: "tsc-cli:/tool", verdictEligible: true, executionFailures: tweak === "crash" ? [{ id: "sample" }] : [],
+      adapter: "tsc-cli:/tool", verdictEligible: true, executionFailures,
       tools: { runner: "Bun", platform: "linux/x64", reference: tool, candidate: tweak === "mixed" ? { ...tool, sha256: "different" } : tool },
     },
     totals: { cases: records.length, ran, skipped, hitTotal, expectTotal, fpTotal: 0, missTotal: expectTotal - hitTotal, misanchorTotal: 0 },
@@ -84,5 +91,64 @@ test("merge rejects missing or duplicate records, crashed executions and mixed c
     expect(aggregate(plan, root).issues.join()).toContain("execution failures");
     writeShard(root, plan, 1, "mixed");
     expect(aggregate(plan, root).issues.join()).toContain("Inconsistent executable identity");
+  });
+});
+
+
+function mergeSummary(root: string, plan: ReturnType<typeof buildPlan>, name: string) {
+  const planPath = join(root, "plan.json");
+  writeFileSync(planPath, JSON.stringify(plan));
+  const stepPath = join(root, `${name}-step.md`);
+  const result = spawnSync(process.execPath, [join(import.meta.dir, "../scripts/full-compatibility.ts"),
+    "merge", planPath, root, join(root, name)], { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: stepPath } });
+  return { ...result, markdown: readFileSync(join(root, name, "summary.md"), "utf8"), step: readFileSync(stepPath, "utf8") };
+}
+
+test("Actions Markdown and Step Summary keep the legacy no-failure coverage contract", () => {
+  fixture((root) => {
+    const plan = buildPlan(root, corpusRef, 1, "official-baseline", ["typescript"]);
+    writeShard(root, plan, 0);
+    const result = mergeSummary(root, plan, "legacy");
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.step).toBe(result.markdown);
+    expect(result.markdown).toContain(`覆盖不完整｜${formatFullCoverageNotice({ records: 5, ran: 4, skipped: 1,
+      executionFailures: { crash: 0, timeout: 0 } })}`);
+    expect(result.markdown).toContain("| typescript | 1/1 | 4 / 1 / 0 / 0 |");
+    expect(result.markdown).not.toContain("官方实例总数");
+  });
+});
+
+test("Actions Markdown and Step Summary count skipped, crash and timeout through the shared helper", () => {
+  fixture((root) => {
+    const plan = buildPlan(root, corpusRef, 1, "official-baseline", ["typescript"]);
+    writeShard(root, plan, 0, "failures");
+    const result = mergeSummary(root, plan, "mixed");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe("");
+    expect(result.step).toBe(result.markdown);
+    expect(result.markdown).toContain(`覆盖不完整｜${formatFullCoverageNotice({ records: 5, ran: 2, skipped: 1,
+      executionFailures: { crash: 1, timeout: 1 } })}`);
+    expect(result.markdown).toContain("跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条");
+    expect(result.markdown).toContain("| typescript | 1/1 | 2 / 1 / 1 / 1 |");
+    expect(result.markdown).not.toContain("官方实例总数");
+    expect(result.markdown).not.toContain("本次计划内未覆盖");
+    const summary = JSON.parse(readFileSync(join(root, "mixed", "summary.json"), "utf8"));
+    expect(summary.candidates[0]).toMatchObject({ records: 5, ran: 2, skipped: 3, executionFailures: 2,
+      executionFailureCounts: { crash: 1, timeout: 1 } });
+  });
+});
+
+
+test("Actions Markdown keeps unclosed failure counts unavailable instead of inventing a total", () => {
+  fixture((root) => {
+    const plan = buildPlan(root, corpusRef, 1, "official-baseline", ["typescript"]);
+    writeShard(root, plan, 0, "unclassified");
+    const result = mergeSummary(root, plan, "unclassified");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe("");
+    expect(result.step).toBe(result.markdown);
+    expect(result.markdown).toContain("摘要计数暂不可用");
+    expect(result.markdown).not.toContain("官方实例总数");
   });
 });

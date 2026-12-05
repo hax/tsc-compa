@@ -6,7 +6,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Plan } from "../scripts/full-compatibility.ts";
-import { cached, makeReport, planExecution, publicCatalog, reportHtml, resultPolicy, saveReport, semanticFingerprint, shardReceipt, verifyPublic, verifyReport, type Request } from "../scripts/public-evaluation.ts";
+import { cached, makeReport, planExecution, publicCatalog, publicCoverageNotice, reportHtml, resultPolicy, saveReport, semanticFingerprint, shardReceipt, verifyPublic, verifyReport, type Request } from "../scripts/public-evaluation.ts";
 import { activePolicies } from "../scripts/public-evaluation-policy.ts";
 import { sha256 } from "../src/provenance.ts";
 import { createHash } from "node:crypto";
@@ -14,6 +14,7 @@ import { distributionSha256, shardInputEvidence, verifyCorpus } from "../scripts
 
 import { stagePublicReports } from "../scripts/stage-public-reports.ts";
 import { distributionContents, inspectDistribution, verifyNpmArchive } from "../scripts/public-evaluation-tools.ts";
+import { formatFullCoverageNotice } from "../site/candidate-overview.js";
 
 const hash = (value: unknown) => sha256(JSON.stringify(value));
 const write = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data));
@@ -495,7 +496,7 @@ test("validates prepared compiler provenance and exact shard options without pro
   // Run a fresh copy of the actual Pages staging CLI with a new active pin
   // and arguments appended. Do not mutate the running validator or registry.
   const checkout = join(root, "next-generation");
-  for (const path of ["scripts", "config", "src"]) cpSync(path, join(checkout, path), { recursive: true });
+  for (const path of ["scripts", "config", "src", "site"]) cpSync(path, join(checkout, path), { recursive: true });
   const policyPath = join(checkout, "scripts/public-evaluation-policy.ts");
   const policy = readFileSync(policyPath, "utf8");
   const next = { ...policyAtRun, candidate: { ...policyAtRun.candidate, version: "v0.1.76" }, cliArgs: ["--example"],
@@ -578,6 +579,18 @@ function failureFixture({ details, detailsFile, metrics, metricsFile, plan, requ
   return { records, failed };
 }
 
+test("Pages and browser coverage notices share one helper and one uncompared-count contract", () => {
+  const legacy = { records: 14346, ran: 9212, skipped: 5134 };
+  const current = { records: 5, ran: 2, skipped: 1, executionFailures: { crash: 1, timeout: 1 } };
+  for (const summary of [legacy, current]) {
+    expect(publicCoverageNotice(summary)).toBe(`覆盖不完整｜${formatFullCoverageNotice(summary)}`);
+  }
+  expect(publicCoverageNotice(legacy)).toContain("14,346 条计划记录尚未与官方清单逐案对齐");
+  expect(publicCoverageNotice(legacy)).toContain("崩溃 0 条、超时 0 条，合计未比较 5,134 条");
+  expect(publicCoverageNotice(current)).toContain("跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条");
+  expect(publicCoverageNotice({ ...current, records: 4 })).toContain("摘要计数暂不可用");
+});
+
 test("publishes a complete mixed shard, counts executions once, and preserves and stages legacy cache entries", () => fixture((f) => {
   const { data, bundle, root, request, plan } = f;
   const { summary: { executionFailures: _counts, ...oldSummary }, candidateFailures: _failures, ...fields } = makeReport(request, plan, root, run);
@@ -612,7 +625,8 @@ test("publishes a complete mixed shard, counts executions once, and preserves an
   expect(readFileSync(join(staged, `${old.id}.html`), "utf8")).toBe(reportHtml(old, { showCoverage: true }));
   const stagedReport = readFileSync(join(staged, `${report.id}.html`), "utf8");
   expect(stagedReport).toBe(reportHtml(report, { showCoverage: true }));
-  expect(stagedReport).toContain("覆盖不完整｜官方实例总数、已还原数和实际执行数尚未核实｜已比较 2｜本次计划内未覆盖 1");
+  expect(stagedReport).toContain("覆盖不完整｜官方 Program 可执行清单已核实为 13,728 个配置；该评测的 5 条计划记录尚未与官方清单逐案对齐。已比较 2 条；跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条。");
+  expect(stagedReport).not.toContain("官方实例总数");
   for (const malformed of [
     { ...report, candidateFailures: [failed[0], failed[0]] },
     { ...report, candidateFailures: [failed[0], { ...failed[1], process: { ...failed[1].process, stderr: "hidden" } }] },

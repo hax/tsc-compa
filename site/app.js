@@ -2,7 +2,7 @@ import {
   combineChoices, readCatalog, readReports, reportHref, requestedSelection,
   resolveSelection, runHref, sameSelection, selectionOf, shareUrl, versionKey,
 } from './catalog.js';
-import { renderCandidateOverview } from './candidate-overview.js';
+import { formatFullCoverageNotice, renderCandidateOverview } from './candidate-overview.js';
 
 const root = new URL('./', import.meta.url);
 const byId = (id) => document.getElementById(id);
@@ -92,7 +92,7 @@ function renderLatest(report) {
   }
   if (report.suite.id === 'full') {
     const notice = element('p');
-    notice.append(element('strong', '覆盖不完整'), '：官方实例总数尚未核实。');
+    notice.append(element('strong', '覆盖不完整'), `：${formatFullCoverageNotice(report.summary)}`);
     latest.replaceChildren(notice, reportLink, provenance);
   } else latest.replaceChildren(reportLink, provenance);
 }

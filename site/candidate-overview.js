@@ -29,6 +29,18 @@ export function formatCompatibilityCounts(counts) {
   return `兼容通过 ${count('pass')} / 不兼容 ${count('fail')}${execution} / 跳过 ${count('skipped')}${unknown}`;
 }
 
+export function formatFullCoverageNotice(summary) {
+  const { records, ran, skipped } = summary ?? {};
+  const { crash = 0, timeout = 0 } = summary?.executionFailures ?? {};
+  const valid = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (![records, ran, skipped, crash, timeout].every(valid) || records === 0 || records !== ran + skipped + crash + timeout) {
+    return '官方 Program 可执行清单已核实为 13,728 个配置；该评测的计划记录尚未与官方清单逐案对齐，摘要计数暂不可用。';
+  }
+  const count = (value) => numberFormat.format(value);
+  const uncompared = skipped + crash + timeout;
+  return `官方 Program 可执行清单已核实为 13,728 个配置；该评测的 ${count(records)} 条计划记录尚未与官方清单逐案对齐。已比较 ${count(ran)} 条；跳过 ${count(skipped)} 条、崩溃 ${count(crash)} 条、超时 ${count(timeout)} 条，合计未比较 ${count(uncompared)} 条。`;
+}
+
 function element(tag, text) {
   const node = document.createElement(tag);
   if (text != null) node.textContent = text;
@@ -101,9 +113,9 @@ function reportLine(report, candidateName, version, root, indexAvailable) {
     line.textContent = indexAvailable ? '尚无此组合的公开全量报告。' : '报告索引暂不可用。';
     return line;
   }
-  const fullLink = link('全量报告', reportHref(report.reportPath, root));
-  fullLink.setAttribute('aria-label', `查看 ${candidateName} ${version} 全量报告`);
-  line.append('覆盖不完整（官方实例总数尚未核实） · ', fullLink, ` · ${formatCompatibilityCounts(compatibilityCounts(report))}`);
+  const fullLink = link('大范围评测报告（覆盖不完整）', reportHref(report.reportPath, root));
+  fullLink.setAttribute('aria-label', `查看 ${candidateName} ${version} 大范围评测报告`);
+  line.append('只计实际比较子集，不是官方类别通过率 · ', fullLink, ` · ${formatCompatibilityCounts(compatibilityCounts(report))}`);
   return line;
 }
 

@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="浏览 tsc-compa 已发布的 TypeScript 检查器兼容性报告。">
+  <meta name="description" content="查看 tsc-compa 项目完成状态，并浏览已发布的 TypeScript 第三方检查器兼容性报告。">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>兼容性报告 · tsc-compa</title>
+  <title>项目状态与兼容性报告 · tsc-compa</title>
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -16,10 +16,20 @@
   </header>
   <main class="shell">
     <header class="intro">
-      <h1>检查器兼容性报告</h1>
-      <p>浏览各候选版本的公开结果。参考固定为 TypeScript 7.1.0-beta 官方结果文件；可选择候选版本和测试集。页面不会启动 CI。</p>
-      <p><a href="#candidate-overview">查看候选版本与全量结果</a></p>
+      <h1>项目状态与检查器兼容性报告</h1>
+      <p>先按官方类别查看项目完成程度，再按候选版本浏览实际比较结果。参考固定为 TypeScript 7.1.0-beta 官方结果文件；页面不会启动 CI。</p>
+      <p><a href="./official-coverage/index.html">查看总体与类别完成状态</a> · <a href="#candidate-overview">查看第三方候选报告</a></p>
     </header>
+    <section id="official-coverage" class="panel" aria-labelledby="official-coverage-heading">
+      <h2 id="official-coverage-heading">项目完成状态：部分完成</h2>
+      <p>完成状态属于一个官方类别和一种证据口径，不合并成总百分比。官方参考、同版本校准和第三方候选分开判断；Issue 只跟踪任务，不作状态首页。</p>
+      <ul>
+        <li><span class="status status-complete">已完成</span> TS 5.9.3／6.0.3 的 Program 与 ProjectRunner 已完成官方参考和同版本诊断校准；三版 TranspileRunner 只完成官方输出基线核对。</li>
+        <li><span class="status status-partial">部分完成</span> TS 7.1 Program 的最佳单份校准为 13,603／13,728，仍有 125 条原调用缺口；其中 28 条受发布版公开 API 限制，不能仅靠本仓开发承诺关闭。CLI／Build／Watch 和 FourSlash 也未完成。</li>
+        <li><span class="status status-partial">第三方候选：部分完成</span> TS 7.1 compiler/conformance 已有大范围报告，但只覆盖实际比较子集，计划分母未与官方清单对齐；没有任何类别的第三方完整结论。</li>
+      </ul>
+      <p><a class="report-main" href="./official-coverage/index.html">进入项目完成状态与逐案证据</a></p>
+    </section>
     <section class="panel" aria-labelledby="filters-heading">
       <h2 id="filters-heading">选择比较条件</h2>
       <div id="filters" class="filters" hidden>
@@ -28,7 +38,7 @@
         <label for="reference">参考 TypeScript<select id="reference"></select></label>
         <label for="suite">测试集<select id="suite" aria-describedby="suite-note"></select></label>
       </div>
-      <p id="suite-note" class="note">120 例是固定的诊断样本，不是全量覆盖率。全量报告另列，并说明实际完成和跳过的范围。</p>
+      <p id="suite-note" class="note">120 例是固定的诊断样本，不是全量覆盖率。名为「全量」的评测计划也可能有大量跳过；报告只说明实际比较子集，不代表官方类别已完成或形成整体通过率。</p>
       <p id="load-status" class="note" role="status">正在读取公开目录和报告索引…</p>
       <noscript><p>需要 JavaScript 来读取和筛选公开目录。</p></noscript>
       <a id="share" class="share" hidden>当前选择链接</a>
@@ -46,16 +56,6 @@
       <h2 id="candidate-overview-heading">候选检查器一览</h2>
       <p id="candidate-overview-status" class="note" role="status">正在读取候选版本资料…</p>
       <div id="candidate-overview-content"></div>
-    </section>
-    <section id="official-coverage" class="panel" aria-labelledby="official-coverage-heading">
-      <h2 id="official-coverage-heading">官方测试覆盖进度</h2>
-      <p><strong>覆盖不完整。</strong> 官方运行器的校准与清单对账不是候选兼容性排名，不与上面的公开报告混算。</p>
-      <ul>
-        <li>TS 5.9.3／6.0.3：分别记录官方 <code>compiler</code> 和 <code>conformance</code> 清单及参考基线核对；这不是候选已运行的用例数。</li>
-        <li>TranspileRunner：只发布官方输出基线（5.9.3／6.0.3 各 37 条、TS 7.1 41 条）；候选转译未执行，输出基线结果不是诊断兼容率。</li>
-        <li>TS 7.1.0-beta：分开记录 Program 检查和真实 CLI 调用；尚未覆盖所有项目、构建和 watch 用例。</li>
-      </ul>
-      <p><a href="./official-coverage/index.html">查看固定版本官方覆盖证据与逐案下载</a> · <a href="https://github.com/hax/tsc-compa/issues/37">查看覆盖缺口</a></p>
     </section>
     <p class="note"><a href="./reports/curated-difference-v1/index.html">查看兼容性差异样本 v1（草案）</a>：用于复现差异，不代表整体兼容性。</p>
     <aside class="panel" aria-labelledby="maintainer-heading">
