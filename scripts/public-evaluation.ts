@@ -14,6 +14,7 @@ import { curatedCorpus, curatedSuite, curatedTargetCount, curatedTargetHash, cur
 import { count, exactKeys, validFailureCounts, validPublicExecutionFailure, verifyPublicShardCases,
   type FailureCounts, type PublicExecutionFailure } from "./public-evaluation-failures.ts";
 import { distributionSha256, shardInputEvidence, verifyCorpus, type ShardInputEvidence } from "./public-evaluation-inputs.ts";
+import { formatFullCoverageNotice, type FullCoverageSummary } from "../site/candidate-overview.js";
 
 const legacyCandidates = {
   typescript: { id: "typescript", name: "TypeScript", version: "7.1.0-beta" },
@@ -270,8 +271,8 @@ function preparedHtml(tool: PreparedEvidence, request: Extract<Request, { versio
 <li>发行目录 SHA-256：<code>${request.distributions.candidate}</code></li><li>动态库 SHA-256 清单摘要：<code>${tool.runtimeLibrariesSha256}</code></li>`;
 }
 
-export function publicCoverageNotice(summary: Pick<Report["summary"], "ran" | "skipped">): string {
-  return `覆盖不完整｜官方实例总数、已还原数和实际执行数尚未核实｜已比较 ${summary.ran}｜本次计划内未覆盖 ${summary.skipped}`;
+export function publicCoverageNotice(summary: FullCoverageSummary): string {
+  return `覆盖不完整｜${formatFullCoverageNotice(summary)}`;
 }
 
 export function reportHtml(r: Report, options: { showCoverage?: boolean } = {}): string {
