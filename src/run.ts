@@ -618,6 +618,8 @@ async function main(): Promise<void> {
     const inherited = baseline?.baseArgs ?? DEFAULT_BASE_ARGS;
     const referenceDefaults = baseline?.id === "7.1.0-beta-official" ? ts7CaseBaseArgs(inherited, options) : inherited;
     const expectationArgs = toTscArgs(options, [...referenceDefaults, ...args.baseArgsExtra]);
+    // 用例选项始终最后追加：CaseInput.args 的 last-wins 结果要与 CaseInput.options
+    // 一致（见 docs/REFERENCE.md 的「选项来源与优先级」「批量选项协商」）。
     const adapterArgs = toTscArgs(options, [...(args.optionStrategy === "aligned" ? referenceDefaults : []), ...args.baseArgsExtra, ...args.adapterArgsExtra]);
     let expectation: ExpectationResult;
     if (args.expectationSource === "official-baseline") {
