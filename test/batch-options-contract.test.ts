@@ -227,6 +227,33 @@ test("first deceptively clean result and later unsafe requests are rejected with
   } finally { await adapter.close(); }
 });
 
+test("aligned-style request: appended case options override earlier args without rejection", async () => {
+  const adapter = negotiatedWorker("hello");
+  try {
+    const input = makeInput("aligned-override", "export {};\n", [{ name: "target", value: "es2015" }], ["--target", "es2026"]);
+    expect(input.args).toEqual(["--target", "es2026", "--target", "es2015"]);
+    const outcome = await adapter.check(input);
+    expect(outcome.optionRejection).toBeUndefined();
+    expect(outcome.status).toBe("ok");
+  } finally { await adapter.close(); }
+});
+
+test("same-layer duplicate structured option values are rejected", async () => {
+  const adapter = negotiatedWorker("hello");
+  try {
+    // 先完成协商，让重复值在 preflight 阶段被拒绝（首案可能仍处于 pending）。
+    await adapter.check(makeInput("warmup", "export {};\n", [{ name: "strict", value: true }]));
+    expect(adapter.optionNegotiation).toBe("negotiated");
+    const input = makeInput("duplicate-structured", "export {};\n", [
+      { name: "target", value: "es2015" },
+      { name: "target", value: "es2020" },
+    ]);
+    const outcome = await adapter.check(input);
+    expect(outcome.status).toBe("skip");
+    expect(outcome.optionRejection).toMatchObject({ kind: "unrecognized-argument", source: "preflight" });
+  } finally { await adapter.close(); }
+});
+
 test("accepts documented camelCase skip and explicit error alias; does not read option names from text", async () => {
   const camel = negotiatedWorker("camel-rejection");
   const alias = negotiatedWorker("error-alias");
