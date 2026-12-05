@@ -70,6 +70,18 @@ for await (const line of createInterface({ input: process.stdin })) {
 `;
 const cleanResult = `send({ status: "ok", diagnostics: [], fullText: "" });`;
 
+test("aligned adapter args append case options after base args", () => {
+  const f = fixture(worker("", cleanResult));
+  writeFileSync(join(f.corpus, "compiler/clean.ts"), "// @target: es2015\nconst clean = true;\n");
+  const run = f.run("--option-strategy", "aligned", "--base-arg", "target=es2026");
+  expect(run.status).toBe(0);
+  const [detail] = run.details;
+  expect(detail?.options).toContainEqual({ name: "target", value: "es2015" });
+  const actualArgs = detail?.actualArgs as string[];
+  expect(actualArgs.slice(-2)).toEqual(["--target", "es2015"]);
+  expect(actualArgs.join(" ")).toContain("--target es2026 --target es2015");
+});
+
 test("legacy checker-batch keeps results, remains ineligible and cannot initialize a ratchet", () => {
   const f = fixture(worker(`emit({ type: "hello", implementation: { name: "legacy fixture" } });`, cleanResult));
   const run = f.run("--ratchet", f.ratchet, "--ratchet-init");
