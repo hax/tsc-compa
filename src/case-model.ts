@@ -34,6 +34,14 @@ export interface OfficialOverlayOption {
   value: string;
 }
 
+export type OfficialCheckOrder = "default" | "reverse" | "isolated" | "typesfirst" | "editorfirst";
+
+export interface OfficialCheckOrderCondition {
+  rawValue: string | null;
+  order: OfficialCheckOrder;
+  requiresNonDefaultExecution: boolean;
+}
+
 export interface OfficialHarnessCondition {
   /**
    * 官方 runner 的 `@noImplicitReferences` 配置值。官方代码只判断
@@ -47,6 +55,8 @@ export interface OfficialHarnessCondition {
    */
   source: "noImplicitReferences" | "last-file-require" | "last-file-reference-path" | null;
   compileLastFileOnly: boolean;
+  /** 查询与 emit 顺序属于 runner；非默认顺序不能按普通 Program 执行。 */
+  checkOrder: OfficialCheckOrderCondition;
   /** 官方 CompileFiles 固定设置的基线条件，不是编译器默认值。 */
   fixed: {
     newLine: "crlf";

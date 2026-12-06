@@ -9,19 +9,22 @@
     "test": "bun test ./test",
     "typecheck": "node_modules/typescript-7-1/bin/tsc -p tsconfig.json",
     "probes:versions": "bun scripts/version-probes.ts",
-    "smoke": "bun src/run.ts",
+    "smoke": "bun src/run.ts --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc",
     "smoke:5.9": "bun src/run.ts --baseline 5.9.3 --adapter tsc-cli:node_modules/typescript-5-9/bin/tsc",
     "smoke:6.0": "bun src/run.ts --baseline 6.0.3 --adapter tsc-cli:node_modules/typescript-6-0/bin/tsc",
-    "smoke:7.1": "bun src/run.ts --baseline 7.1.0-beta --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc",
+    "smoke:7.1": "bun src/run.ts --baseline 7.1.1-rc --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc",
+    "smoke:7.1-beta": "bun src/run.ts --baseline 7.1.0-beta --adapter tsc-cli:node_modules/typescript-7-1-beta/bin/tsc",
     "select-smoke": "bun scripts/select-smoke.ts",
     "smoke:baseline": "bun src/run.ts --baseline 6.0.3 --expectation-source official-baseline --cases config/official-baseline-cases.json --adapter tsc-cli:node_modules/typescript-6-0/bin/tsc",
-    "smoke:7.1-official": "bun src/run.ts --baseline 7.1.0-beta-official --expectation-source official-baseline --cases config/smoke-cases-ts71-official.json --ratchet config/ratchet-ts71-official.tsv --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc"
+    "smoke:7.1-official": "bun src/run.ts --baseline 7.1.1-rc-official --expectation-source official-baseline --cases config/smoke-cases-ts71-official.json --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc",
+    "smoke:7.1-beta-official": "bun src/run.ts --baseline 7.1.0-beta-official --expectation-source official-baseline --cases config/smoke-cases-ts71-official.json --ratchet config/ratchet-ts71-official.tsv --adapter tsc-cli:node_modules/typescript-7-1-beta/bin/tsc"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
     "typescript-5-9": "npm:typescript@5.9.3",
     "typescript-6-0": "npm:typescript@6.0.3",
-    "typescript-7-1": "npm:typescript@7.1.0-beta"
+    "typescript-7-1": "npm:typescript@7.1.1-rc",
+    "typescript-7-1-beta": "npm:typescript@7.1.0-beta"
   },
   "engines": {
     "bun": ">=1.3"

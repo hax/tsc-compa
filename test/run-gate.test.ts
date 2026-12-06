@@ -238,6 +238,45 @@ describe("--gate 端到端", () => {
 
 });
 
+describe("TS7 versioned defaults and harness conditions", () => {
+  test("no explicit reference selects the RC baseline and installed RC backend", () => {
+    const f = fixture();
+    const args = baseArgs(f);
+    const tsc = args.indexOf("--tsc");
+    args.splice(tsc, 2);
+    const result = spawnRun(f, args);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    const metrics = JSON.parse(readFileSync(join(f.out, "metrics.json"), "utf8"));
+    expect(metrics.meta.baseline).toBe("7.1.1-rc");
+    expect(metrics.meta.tscVersion).toBe("7.1.1-rc");
+    expect(metrics.meta.tscBin).toContain("node_modules/typescript-7-1/");
+  });
+
+  test("default checkOrder runs without a compiler flag; non-default order never invokes the candidate", () => {
+    const f = fixture();
+    writeFileSync(join(f.corpus, "compiler", "default.ts"), "// @checkOrder: default\nexport {};\n");
+    writeFileSync(join(f.corpus, "compiler", "reverse.ts"), "// @checkOrder: reverse\nexport {};\n");
+    writeFileSync(f.manifest, JSON.stringify(["compiler/default.ts", "compiler/reverse.ts"]));
+    const candidate = join(f.dir, "candidate.sh");
+    writeFileSync(candidate, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nexit 0\n", { mode: 0o755 });
+    const result = runGate(f, ["--adapter", `tsc-cli:${candidate}`]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    const details = JSON.parse(readFileSync(join(f.out, "details.json"), "utf8"));
+    expect(details).toEqual([
+      expect.objectContaining({ id: "compiler/default.ts", status: "ran" }),
+      expect.objectContaining({ id: "compiler/reverse.ts", status: "skip", skipReason: expect.stringContaining("@checkOrder=reverse") }),
+    ]);
+    expect(details[0].actualArgs).not.toContain("--checkOrder");
+    expect(details[0].expectedArgs).not.toContain("--checkOrder");
+    const invocation = readFileSync(`${candidate}.args`, "utf8");
+    expect(invocation).toContain("default.ts");
+    expect(invocation).not.toContain("reverse.ts");
+    expect(invocation).not.toContain("checkOrder");
+  });
+});
+
 describe("官方 Go 配置变体端到端", () => {
   function variantFixture(): Fixture {
     const f = fixture();

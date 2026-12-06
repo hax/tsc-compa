@@ -357,3 +357,50 @@ test("with an official receipt, repeated file declarations follow the runner's l
   expect(result.project.files).toEqual([{ kind: "file", path: ".src/a.ts", text: "export const a = 2;" }]);
   expect(result.runner.rootFiles).toEqual([".src/a.ts", ".src/a.ts"]);
 });
+
+test("default checkOrder is harness metadata and never becomes CLI argv", () => {
+  const result = restoreOfficialCompilerCase({ sourceId: "compiler/order.ts", text: "// @checkOrder: default\nexport {};" });
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.runner.harness.checkOrder).toEqual({ rawValue: "default", order: "default", requiresNonDefaultExecution: false });
+  expect(result.runner.overlayOptions.map((option) => option.name)).toContain("checkorder");
+  expect(result.project.invocation.kind).toBe("files");
+  if (result.project.invocation.kind !== "files") return;
+  expect(result.project.invocation.args).toEqual([]);
+});
+
+test.each(["reverse", "isolated", "typesfirst", "editorfirst"])("non-default checkOrder=%s is explicitly uncovered", (checkOrder) => {
+  const result = restoreOfficialCompilerCase({ sourceId: "compiler/order.ts", text: `// @checkOrder: ${checkOrder}\nexport {};` });
+  expect(result.status).toBe("unsupported");
+  if (result.status !== "unsupported") return;
+  expect(result.reason).toContain(`@checkOrder=${checkOrder}`);
+  expect(result.reason).toContain("不能按默认 Program 顺序运行");
+  expect(result.details.join(" ")).not.toContain("--checkOrder");
+});
+
+test("authoritative configurationOptions can reject a non-default checkOrder", () => {
+  const result = restoreOfficialCompilerCase({
+    sourceId: "compiler/order.ts",
+    text: "// @checkOrder: default\nexport {};",
+    configurationOptions: { checkOrder: "reverse" },
+  });
+  expect(result.status).toBe("unsupported");
+  if (result.status !== "unsupported") return;
+  expect(result.reason).toContain("@checkOrder=reverse");
+});
+
+test("dynamic import extension rewriting survives official files restoration as boolean argv", () => {
+  const result = restoreOfficialCompilerCase({ sourceId: "compiler/dynamic.ts", text: [
+    "// @rewriteRelativeImportExtensions: true",
+    "// @disableDynamicImportExtensionRewriting: false",
+    "export {};",
+  ].join("\n") });
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.project.invocation.kind).toBe("files");
+  if (result.project.invocation.kind !== "files") return;
+  expect(result.project.invocation.args).toEqual([
+    "--rewriteRelativeImportExtensions", "true",
+    "--disableDynamicImportExtensionRewriting", "false",
+  ]);
+});

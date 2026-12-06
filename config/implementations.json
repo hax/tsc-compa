@@ -25,6 +25,8 @@
         "--timing"
       ],
       "baselines": [
+        "7.1.1-rc-official",
+        "7.1.1-rc",
         "7.1.0-beta-official",
         "7.1.0-beta"
       ],
@@ -61,6 +63,8 @@
         "--timing"
       ],
       "baselines": [
+        "7.1.1-rc-official",
+        "7.1.1-rc",
         "7.1.0-beta-official",
         "7.1.0-beta"
       ],
@@ -93,7 +97,7 @@
         "localEnv": "TSRS_BIN"
       },
       "cliArgs": ["--singleThreaded"],
-      "baselines": ["7.1.0-beta", "7.1.0-beta-official"],
+      "baselines": ["7.1.1-rc", "7.1.1-rc-official", "7.1.0-beta", "7.1.0-beta-official"],
       "phaseMetrics": {
         "flag": "--extendedDiagnostics",
         "checkField": "Check time",
@@ -119,7 +123,7 @@
         "localEnv": "TSC_RS_BIN"
       },
       "cliArgs": ["--checkers", "1"],
-      "baselines": ["7.1.0-beta-official"],
+      "baselines": ["7.1.1-rc-official", "7.1.0-beta-official"],
       "phaseMetrics": {
         "flag": "--extendedDiagnostics",
         "checkField": "Check time",
@@ -147,7 +151,7 @@
         "localEnv": "TS_RUST_BIN"
       },
       "cliArgs": ["--singleThreaded"],
-      "baselines": ["7.1.0-beta", "7.1.0-beta-official"],
+      "baselines": ["7.1.1-rc", "7.1.1-rc-official", "7.1.0-beta", "7.1.0-beta-official"],
       "phaseMetrics": {
         "flag": "--extendedDiagnostics",
         "checkField": "Check time",
@@ -174,7 +178,7 @@
         "localEnv": "TSZ_BIN"
       },
       "cliArgs": [],
-      "baselines": ["7.1.0-beta-official"],
+      "baselines": ["7.1.1-rc-official", "7.1.0-beta-official"],
       "phaseMetrics": {
         "flag": "--extendedDiagnostics",
         "checkField": "Check",
@@ -199,7 +203,7 @@
         },
         "localEnv": "TS_CHECKER_BIN"
       },
-      "baselines": ["7.1.0-beta-official", "7.1.0-beta"],
+      "baselines": ["7.1.1-rc-official", "7.1.1-rc", "7.1.0-beta-official", "7.1.0-beta"],
       "notes": "原生类型检查器，仅登记 linux-x64 Release。批量协议 hello 自报 supportsOptions=true，支持逐案选项协商并返回 message；official 模式只对实际比较的配置给出结论，不授权门禁或回归记录写回。Release 使用中性命名：tag binary-zig-checker-<sha7>-linux-x64、asset zig-checker-<sha7>-linux-x64（原始可执行文件，非 zip）。登记资产 zig-checker-d2ab431-linux-x64 的 sha256 为 837ae33c6c4563196b9f1ae835bda0d29aebae6d5679183af90c48e07fb51fc8。"
     }
   }

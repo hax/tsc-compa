@@ -15,7 +15,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import type { CaseFile, CompilerOption, CompilerOptions, OptionValue } from "./types.ts";
-import type { OfficialCompilerCaseSource, OfficialCompilerRunnerPlan, OfficialEmbeddedConfig, OfficialOverlayOption, RestoreOfficialCompilerCaseResult } from "./case-model.ts";
+import type { OfficialCheckOrder, OfficialCheckOrderCondition, OfficialCompilerCaseSource, OfficialCompilerRunnerPlan, OfficialEmbeddedConfig, OfficialOverlayOption, RestoreOfficialCompilerCaseResult } from "./case-model.ts";
 import { decodeCaseText } from "./discover.ts";
 import { isVirtualDrivePath, validateProjectInput, type ProjectFile, type ProjectInput } from "./project-input.ts";
 import { isValidCaseId } from "./discover.ts";
@@ -28,9 +28,10 @@ import { sha256 } from "./provenance.ts";
 const META = /^\/{2}\s*@(\w+)\s*:\s*([^\r\n]*)/;
 
 interface OptionSpec {
-  /** tsc canonical 选项名（命令行参数拼作 --name）。 */
+  /** tsc canonical 选项名（命令行参数拼作 --name）；harness 项不生成编译器参数。 */
   name: string;
   kind: "bool" | "string" | "list";
+  harness?: "checkOrder";
 }
 
 // v0 支持的选项指令。名字按官方写法的小写匹配，flag 用 canonical 拼写。
@@ -67,6 +68,8 @@ const OPTION_DIRECTIVES: Record<string, OptionSpec> = {
   noresolve: { name: "noResolve", kind: "bool" },
   resolvejsonmodule: { name: "resolveJsonModule", kind: "bool" },
   allowimportingtsextensions: { name: "allowImportingTsExtensions", kind: "bool" },
+  rewriterelativeimportextensions: { name: "rewriteRelativeImportExtensions", kind: "bool" },
+  disabledynamicimportextensionrewriting: { name: "disableDynamicImportExtensionRewriting", kind: "bool" },
   allowarbitraryextensions: { name: "allowArbitraryExtensions", kind: "bool" },
   nouncheckedsideeffectimports: { name: "noUncheckedSideEffectImports", kind: "bool" },
   preservesymlinks: { name: "preserveSymlinks", kind: "bool" },
@@ -77,7 +80,17 @@ const OPTION_DIRECTIVES: Record<string, OptionSpec> = {
   moduleresolution: { name: "moduleResolution", kind: "string" },
   moduledetection: { name: "moduleDetection", kind: "string" },
   lib: { name: "lib", kind: "list" },
+  checkorder: { name: "checkOrder", kind: "string", harness: "checkOrder" },
 };
+
+const CHECK_ORDERS = new Set<OfficialCheckOrder>(["default", "reverse", "isolated", "typesfirst", "editorfirst"]);
+
+function checkOrderCondition(rawValue: string | null): OfficialCheckOrderCondition | null {
+  if (rawValue === null) return { rawValue, order: "default", requiresNonDefaultExecution: false };
+  const order = rawValue.trim().toLowerCase();
+  if (!CHECK_ORDERS.has(order as OfficialCheckOrder)) return null;
+  return { rawValue, order: order as OfficialCheckOrder, requiresNonDefaultExecution: order !== "default" };
+}
 
 // v0 直接跳过的指令：它们改变「被测环境」而不是检查规则本身，skeleton 阶段
 // 不对这类用例下结论。每条都给出可读的 skip 原因。
@@ -232,7 +245,7 @@ export function parseCase(raw: string, id: string): ParsedCase {
       result.unknown.push(`@${key} 的值无法解析：${value}`);
       continue;
     }
-    result.options.push({ name: spec.name, value: parsed });
+    if (spec.harness === undefined) result.options.push({ name: spec.name, value: parsed });
   }
 
   for (const file of result.files) {
@@ -433,7 +446,8 @@ function officialScan(raw: string): OfficialScan {
 }
 
 function overlayValueKind(name: string): "bool" | "string" | "list" {
-  if (["strict", "noemit", "declaration", "allowjs", "checkjs", "noimplicitreferences", "notypesandsymbols"].includes(name)) return "bool";
+  if (["strict", "noemit", "declaration", "allowjs", "checkjs", "noimplicitreferences", "notypesandsymbols",
+    "rewriterelativeimportextensions", "disabledynamicimportextensionrewriting"].includes(name)) return "bool";
   if (["lib", "types", "typeroots"].includes(name)) return "list";
   return "string";
 }
@@ -446,7 +460,7 @@ function officialOverlayArgs(options: Readonly<Record<string, string>>): { args:
     if (name === "filename" || name === "symlink" || name === "link" || name === "currentdirectory" ||
         name === "noimplicitreferences" || name === "typescriptversion" || name === "baselinefile" ||
         name === "includebuiltfile" || name === "libfiles" || name === "notypesandsymbols" ||
-        name === "fullemitpaths" || name === "usecasesensitivefilenames" || name === "runexternalcode") continue;
+        name === "fullemitpaths" || name === "usecasesensitivefilenames" || name === "runexternalcode" || name === "checkorder") continue;
     if ((value.includes(",") && overlayValueKind(name) !== "list") || value === "*" || /^\s*[-!]/.test(value)) {
       unrepresentable.push(`@${rawName}: 配置值 ${value} 需要官方展开语义，不能直接编码`);
       continue;
@@ -537,6 +551,15 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
       }
       optionMap.set(rawName.toLowerCase(), { rawName, value });
     }
+  }
+
+  const rawCheckOrder = optionMap.get("checkorder")?.value ?? null;
+  const parsedCheckOrder = checkOrderCondition(rawCheckOrder);
+  const checkOrder = parsedCheckOrder ?? checkOrderCondition(null)!;
+  if (parsedCheckOrder === null) {
+    unsupported.push(`官方运行器条件 @checkOrder 的值无效：${rawCheckOrder ?? ""}`);
+  } else if (parsedCheckOrder.requiresNonDefaultExecution) {
+    unsupported.push(`官方运行器条件 @checkOrder=${parsedCheckOrder.rawValue} 尚未保真执行，不能按默认 Program 顺序运行`);
   }
 
   // 官方虚拟根是 `/`，compiler runner 默认 cwd 是 `/.src`。项目根代表官方
@@ -787,6 +810,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
       rawNoImplicitReferences: noImplicitRaw,
       source: hasNoImplicit ? "noImplicitReferences" : lastHasRequire ? "last-file-require" : lastHasReference ? "last-file-reference-path" : null,
       compileLastFileOnly: compileLast,
+      checkOrder,
       fixed: { newLine: "crlf", skipDefaultLibCheck: true, noErrorTruncation: true },
     },
     symlinks: projectFiles.filter((file): file is Extract<ProjectFile, { kind: "symlink" }> => file.kind === "symlink")
@@ -808,7 +832,7 @@ export function restoreOfficialCompilerCase(source: OfficialCompilerCaseSource):
       const name = option.name;
       return !["typescriptversion", "baselinefile", "includebuiltfile", "libfiles", "notypesandsymbols",
         "fullemitpaths", "usecasesensitivefilenames", "runexternalcode", "capturesuggestions",
-        "reportdiagnostics"].includes(name);
+        "reportdiagnostics", "checkorder"].includes(name);
     });
     if (semanticOverlays.length > 0) {
       return { status: "unsupported", id: sourceId, configuration: source.configuration ?? null,
@@ -887,6 +911,7 @@ export interface CaseVariant {
   baselineStem: string;
   settings: Readonly<Record<string, string>>;
   options: CompilerOptions;
+  harness: { checkOrder: OfficialCheckOrderCondition };
 }
 
 export type CaseVariantExpansion = { status: "ok"; variants: CaseVariant[] } | { status: "unsupported"; reason: string };
@@ -907,7 +932,8 @@ export function expandCaseVariants(parsed: ParsedCase): CaseVariantExpansion {
     if (spec === undefined || spec.kind === "list" || !value.includes(",")) continue;
     const choices = [...new Set(value.split(",").map((item) => item.trim().toLowerCase()))];
     // Do not use raw input as a path component. Official scalar values are identifiers.
-    if (choices.some((choice) => !/^[a-z0-9_-]+$/.test(choice) || parseValue(spec.kind, choice) === null)) {
+    if (choices.some((choice) => !/^[a-z0-9_-]+$/.test(choice) || parseValue(spec.kind, choice) === null ||
+        (spec.harness === "checkOrder" && checkOrderCondition(choice) === null))) {
       return { status: "unsupported", reason: `不支持的多值指令 @${key}: ${value}` };
     }
     if (choices.length < 2) return { status: "unsupported", reason: `多值指令 @${key} 缺少不同的配置值` };
@@ -917,6 +943,11 @@ export function expandCaseVariants(parsed: ParsedCase): CaseVariantExpansion {
   }
   if (dimensions.length === 0 && parsed.multiValueDirectives.length > 0) {
     return { status: "unsupported", reason: "多值指令缺少配置值" };
+  }
+  for (const [key, value] of Object.entries(settings)) {
+    if (OPTION_DIRECTIVES[key]?.harness === "checkOrder" && !value.includes(",") && checkOrderCondition(value) === null) {
+      return { status: "unsupported", reason: `官方运行器条件 @checkOrder 的值无效：${value}` };
+    }
   }
   let combinations: Record<string, string>[] = [{}];
   for (const [key, choices] of dimensions) combinations = combinations.flatMap((values) => choices.map((choice) => ({ ...values, [key]: choice })));
@@ -930,10 +961,11 @@ export function expandCaseVariants(parsed: ParsedCase): CaseVariantExpansion {
       const options = configName === "" ? parsed.options : Object.entries(final).flatMap(([key, value]) => {
         const spec = OPTION_DIRECTIVES[key]!;
         const option = parseValue(spec.kind, value);
-        return option === null ? [] : [{ name: spec.name, value: option }];
+        return option === null || spec.harness !== undefined ? [] : [{ name: spec.name, value: option }];
       });
+      const checkOrder = checkOrderCondition(final.checkorder ?? null)!;
       return { caseId: parsed.id, variantId: parsed.id.slice(0, -name.length) + fileName, configName, fileName, baselineStem,
-        settings: final, options };
+        settings: final, options, harness: { checkOrder } };
     }),
   };
 }
