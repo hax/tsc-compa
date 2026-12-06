@@ -6,6 +6,7 @@ import { OFFICIAL_JS_CORPORA, type OfficialJsVersion } from "../src/official-js-
 import { sha256 } from "../src/provenance.ts";
 import { officialJsFourSlashInventory } from "./official-js-fourslash-inventory.ts";
 import { readPinnedFourSlashReference } from "./official-ts71-fourslash.ts";
+import { readPinnedRcFourSlashLspObservations } from "./official-ts71-fourslash-lsp.ts";
 
 const localReplay = { harnessCommit: "b037fb5031e140e48fe761c5de2cf2fe895d6c1d", platform: "darwin/arm64",
   rawSha256: "2e1272446d0082422c01e936b9d2ba998a23de3b4b886590ffb9ff6a8100b1b8" } as const;
@@ -43,10 +44,12 @@ export function readFourSlashPublication(raw = gunzipSync(readFileSync(rawFile),
     return { version, ordinary: categories[0]!.testBodies, server: categories[1]!.testBodies, logs: categories[1]!.serverLogs, matched, requests };
   });
   if (replayed.size !== replay.rows.length) throw new Error("Local FourSlash replay contains an unrecognized version");
-  const ts71 = readPinnedFourSlashReference();
-  return { summary, ts71: ts71.totals,
+  const ts71 = readPinnedFourSlashReference("beta");
+  const ts71rc = readPinnedFourSlashReference("rc");
+  const ts71rcLsp = readPinnedRcFourSlashLspObservations();
+  return { summary, ts71: ts71.totals, ts71rc: ts71rc.totals,
     registration: { schema: "tsc-compa-js-fourslash-registration", version: 1, inventories: legacy },
-    localReplay: { ...replay, publication: localReplay }, ts71Reference: ts71 };
+    localReplay: { ...replay, publication: localReplay }, ts71Reference: ts71, ts71rcReference: ts71rc, ts71rcLsp };
 }
 
 export function gzipFourSlashEvidence(value: unknown) {

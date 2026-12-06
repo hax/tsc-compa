@@ -73,3 +73,68 @@ test("imports the retained official events and request evidence with no candidat
     })).toThrow(`${tampered}: historical sidecar bytes differ`);
   }
 });
+
+test("RC method observations are correlated with diagnostic requests, not inferred from registrations", () => {
+  const methodObservation = { test: "TestExample/change", session: 1, method, requestId: 2, answered: true };
+  const report = reconcileFourSlash(registered, lines(...events), lines(call), 0, pinned, { methods: lines(methodObservation) });
+  expect(report).toMatchObject({ runnerCommit: "75280642094620aaa7fa01077be1f456d0178655", success: true,
+    totals: { registered: 2, subtests: 1, diagnosticCases: 1, diagnosticRequests: 1 },
+    requestMethods: [{ method, cases: 1, requests: 1, unanswered: 0 }] });
+  expect(report.records[1]).toMatchObject({ id: "TestExample/change", requestMethods: { [method]: 1 } });
+  expect(() => reconcileFourSlash(registered, lines(...events), lines(call), 0, pinned, { methods: "" }))
+    .toThrow("missing from the LSP method observations");
+  expect(() => reconcileFourSlash(registered, lines(...events), "", 0, pinned, { methods: lines(methodObservation) }))
+    .toThrow("uncaptured diagnostic request");
+  expect(() => reconcileFourSlash(registered, lines(...events), lines(call), 0, pinned,
+    { methods: lines(methodObservation, methodObservation) })).toThrow("duplicate LSP method observation");
+  expect(() => reconcileFourSlash(registered, lines(...events), lines(call), 0, pinned,
+    { methods: lines({ ...methodObservation, answered: false }) })).toThrow("missing from the LSP method observations");
+});
+
+test("imports independent RC registration, execution, diagnostic and assertion-kind evidence", async () => {
+  const { readPinnedFourSlashReference, verifyHistoricalRcFourSlash } = await import("../scripts/official-ts71-fourslash.ts");
+  const { readFileSync } = await import("node:fs");
+  const { gunzipSync, gzipSync } = await import("node:zlib");
+  const lock = (await import("../config/official-ts71-fourslash-reference.json")).default;
+  const report = readPinnedFourSlashReference("rc");
+  expect(report).toMatchObject({ runnerCommit: "75280642094620aaa7fa01077be1f456d0178655", coverageComplete: false, success: true,
+    totals: { registered: 4623, subtests: 93, passed: 4308, skipped: 408, failed: 0, notObserved: 0,
+      diagnosticCases: 705, diagnosticRequests: 966, candidateExecuted: 0, compared: 0 },
+    authority: { release: "rc" } });
+  expect(report.records).toHaveLength(4716);
+  expect(report.requestMethods).toHaveLength(34);
+  expect(report.requestMethods.reduce((count, row) => count + row.requests, 0)).toBe(20692);
+  expect(report.requestMethods.every((row) => row.unanswered === 0)).toBeTrue();
+  expect(report.requestMethods.find((row) => row.method === "textDocument/diagnostic"))
+    .toEqual({ method: "textDocument/diagnostic", cases: 705, requests: 966, unanswered: 0 });
+  expect(report.requestMethods.find((row) => row.method === "textDocument/completion")?.cases).toBe(1096);
+  expect(report.records.filter((row) => row.checks.length > 0).every((row) => row.status === "pass")).toBeTrue();
+  expect(report.records.filter((row) => row.checks.length > 0 && row.registration === "runtime-subtest")).toHaveLength(20);
+  expect(report.records.find((row) => row.id === "TestErrorConsistency")?.requestMethods)
+    .toEqual({ initialize: 1, "textDocument/diagnostic": 4 });
+  expect(report.records.find((row) => row.id === "TestHoverThenDiagnosticsJsxIntrinsic")?.requestMethods)
+    .toEqual({ initialize: 1, "textDocument/diagnostic": 3, "textDocument/hover": 1 });
+  for (const tampered of ["registration", "execution", "requests", "methods"] as const) {
+    expect(() => verifyHistoricalRcFourSlash((key) => {
+      const bytes = readFileSync(new URL(`../config/evidence/ts71rc/fourslash/${lock.rc.sidecars[key].member}`, import.meta.url));
+      if (key !== tampered) return bytes;
+      const original = gunzipSync(bytes);
+      original[0] = original[0]! ^ 1;
+      return gzipSync(original);
+    })).toThrow(`${tampered}: historical RC sidecar bytes differ`);
+  }
+});
+
+test("checked-in RC capture source reproduces the locked probe and client instrumentation", async () => {
+  const { fourslashCaptureProbe, instrumentFourslashClient } = await import("../scripts/official-ts71-fourslash-capture.ts");
+  const lock = (await import("../config/official-ts71-fourslash-reference.json")).default;
+  expect(sha256(fourslashCaptureProbe)).toBe(lock.rc.probeSha256);
+  expect(() => instrumentFourslashClient("package lsptestutil\n")).toThrow("instrumentation point differs");
+  const checkout = process.env.TSC_TS71RC_FOURSLASH_CHECKOUT;
+  if (checkout) {
+    const { readFileSync } = await import("node:fs");
+    const original = readFileSync(`${checkout}/tsc/internal/testutil/lsptestutil/lspclient.go`);
+    expect(sha256(original)).toBe(lock.rc.clientSha256);
+    expect(sha256(instrumentFourslashClient(original.toString("utf8")))).toBe(lock.rc.instrumentedClientSha256);
+  }
+});

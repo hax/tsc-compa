@@ -33,5 +33,53 @@
     "diagnosticRequests": 924,
     "candidateExecuted": 0,
     "compared": 0
+  },
+  "rc": {
+    "typescriptCommit": "75280642094620aaa7fa01077be1f456d0178655",
+    "exitCode": 0,
+    "toolVersion": "go version go1.27.4 darwin/arm64",
+    "clientSha256": "288643adcf487c2b181b69c9d661e9507e6960219516b189f9afbf95198b9947",
+    "instrumentedClientSha256": "2400803718a6e9cdc2cdfa29a698cfcaaac0fd37325f39ec70fea0b65aebe470",
+    "probeSha256": "82de6087847faec3374f207a4dbc119d2b2efa33a132594e89846f55fd1268af",
+    "registrationIdsSha256": "1f6289cadf66d9391e5a7e1bdb57ae903bfebe330c8dca1ea8da9487749680bd",
+    "lspObservations": {
+      "member": "lsp-observations-darwin-arm64.json",
+      "sha256": "76bf5ded6a4e6d0bccd7d8ec139a9cb3d5b11a16ab2546057c00f6834c529457",
+      "bytes": 17749
+    },
+    "sidecars": {
+      "registration": {
+        "member": "fourslash-registered.txt.gz",
+        "sha256": "ba88362f27969c033f45e885d930171e8d7c09e279f14728fef5cae86a5e57ab",
+        "bytes": 173729
+      },
+      "execution": {
+        "member": "fourslash-go.jsonl.gz",
+        "sha256": "3036cda8807bf1b5125c42131873f882452099f95b5e179ba4b617b22fc64533",
+        "bytes": 8288098
+      },
+      "requests": {
+        "member": "fourslash-requests.jsonl.gz",
+        "sha256": "8c9e7acd171ed12bb49f29643f9e031566b6b83667f0b45bd3e459373d29aabb",
+        "bytes": 666020
+      },
+      "methods": {
+        "member": "fourslash-methods.jsonl.gz",
+        "sha256": "92b10b0a688016fe63c57a1da618afd6e351ff0bd86b8c56cda8b0214f75d9f0",
+        "bytes": 2625561
+      }
+    },
+    "totals": {
+      "registered": 4623,
+      "subtests": 93,
+      "passed": 4308,
+      "skipped": 408,
+      "failed": 0,
+      "notObserved": 0,
+      "diagnosticCases": 705,
+      "diagnosticRequests": 966,
+      "candidateExecuted": 0,
+      "compared": 0
+    }
   }
 }

@@ -11,6 +11,8 @@ import lock from "../config/official-ts71-fourslash-reference.json" with { type:
 const packageImport = "github.com/microsoft/TypeScript/tsc/internal/fourslash/tests";
 const method = "textDocument/diagnostic";
 const pinnedTopLevel = { count: 4562, sha256: "686d8d9321e084fee736b18538166774930c5a83dac4ea056c1972067c6cc6c7" };
+export const TS71RC_FOURSLASH_RUNNER_COMMIT = "75280642094620aaa7fa01077be1f456d0178655";
+export type FourSlashRelease = "beta" | "rc";
 const fail = (reason: string): never => { throw new Error(`Invalid official FourSlash evidence: ${reason}`); };
 function object(x: unknown): Record<string, unknown> {
   if (typeof x !== "object" || x === null || Array.isArray(x)) return fail("expected an object");
@@ -41,7 +43,7 @@ function validDiagnostic(value: unknown) {
 }
 
 export function reconcileFourSlash(list: string, execution: string, captured: string, goExit: number,
-  expected = pinnedTopLevel) {
+  expected = pinnedTopLevel, rcObservation?: { methods: string }) {
   const top = list.trimEnd().split(/\r?\n/);
   const footer = top.pop();
   const fields = footer?.split(/\s+/);
@@ -101,8 +103,27 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
       output.set(id, list);
     }
   }
+  const methodCalls = new Map<string, Record<string, unknown>>();
+  const methodCallsByTest = new Map<string, Record<string, unknown>[]>();
+  if (rcObservation) {
+    for (const value of lines(rcObservation.methods)) {
+      const row = object(value);
+      const { test, session, method: kind, requestId, answered } = row;
+      if (typeof test !== "string" || !started.has(test) || typeof kind !== "string" || kind.length === 0 ||
+          !nonnegativeInteger(session) || session === 0 || !nonnegativeInteger(requestId) || typeof answered !== "boolean") {
+        return fail(`unexpected LSP method observation for ${String(test)}`);
+      }
+      const identity = `${session}:${requestId}`;
+      if (methodCalls.has(identity)) return fail(`duplicate LSP method observation ${identity}`);
+      methodCalls.set(identity, row);
+      const list = methodCallsByTest.get(test) ?? [];
+      list.push(row);
+      methodCallsByTest.set(test, list);
+    }
+  }
   const requests = new Map<string, Record<string, unknown>[]>();
   const requestIdentities = new Set<string>();
+  const matchedDiagnosticMethods = new Set<string>();
   for (const value of lines(captured)) {
     const row = object(value);
     const request = object(row.request);
@@ -120,6 +141,13 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
     const identity = `${session}:${request.id}`;
     if (requestIdentities.has(identity)) return fail(`duplicate diagnostic request ${identity}`);
     requestIdentities.add(identity);
+    if (rcObservation) {
+      const observed = methodCalls.get(identity);
+      if (!observed || observed.test !== test || observed.method !== method || observed.answered !== row.answered) {
+        return fail(`diagnostic request is missing from the LSP method observations: ${identity}`);
+      }
+      matchedDiagnosticMethods.add(identity);
+    }
     if (response !== null) {
       const hasResult = Object.hasOwn(response, "result"), hasError = Object.hasOwn(response, "error");
       if (hasResult === hasError) return fail(`unrecognized diagnostic response for ${test}`);
@@ -137,6 +165,20 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
     list.push(row);
     requests.set(test, list);
   }
+  if (rcObservation) {
+    const observedDiagnostics = [...methodCalls.values()].filter((row) => row.method === method);
+    if (observedDiagnostics.length !== matchedDiagnosticMethods.size) return fail("LSP method observations contain an uncaptured diagnostic request");
+  }
+  const methodCounts = (rows: readonly Record<string, unknown>[]) => {
+    const counts = new Map<string, number>();
+    for (const row of rows) counts.set(row.method as string, (counts.get(row.method as string) ?? 0) + 1);
+    return Object.fromEntries([...counts].sort(([a], [b]) => a.localeCompare(b)));
+  };
+  const requestMethods = rcObservation === undefined ? undefined : [...new Set([...methodCalls.values()].map((row) => row.method as string))].sort().map((kind) => {
+    const rows = [...methodCalls.values()].filter((row) => row.method === kind);
+    return { method: kind, cases: new Set(rows.map((row) => row.test as string)).size, requests: rows.length,
+      unanswered: rows.filter((row) => row.answered === false).length };
+  });
   const ids = [...new Set([...top, ...started])].sort();
   const records = ids.map((id) => {
     const checks = requests.get(id) ?? [];
@@ -150,6 +192,7 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
       : "diagnostic-scope-unverified";
     return { id, registration: registeredNames.has(id) ? "top-level" : "runtime-subtest", status,
       ...(status === "pass" ? {} : { reason: details?.join("\n") || (status === "skip" ? "官方运行器跳过，未给出具体原因。" : "未能核实官方测试完成。") }),
+      ...(rcObservation ? { requestMethods: methodCounts(methodCallsByTest.get(id) ?? []) } : {}),
       checks, disposition, candidateGap };
   });
   const totals = {
@@ -163,9 +206,10 @@ export function reconcileFourSlash(list: string, execution: string, captured: st
     candidateExecuted: 0, compared: 0,
   };
   return { schema: "tsc-compa-official-ts71-fourslash", version: 1,
-    runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, scope: "internal/fourslash/tests and its textDocument/diagnostic calls",
+    runnerCommit: rcObservation ? TS71RC_FOURSLASH_RUNNER_COMMIT : OFFICIAL_CLI_RUNNER_COMMIT,
+    scope: "internal/fourslash/tests and its textDocument/diagnostic calls",
     coverageComplete: false, success: goExit === 0 && packageTerminal === "pass" && totals.failed === 0 && totals.notObserved === 0 && totals.diagnosticRequests > 0,
-    totals, records };
+    totals, ...(requestMethods ? { requestMethods } : {}), records };
 }
 
 export type FourSlashSidecar = keyof typeof lock.sidecars;
@@ -192,14 +236,52 @@ export function verifyHistoricalFourSlash(read: (sidecar: FourSlashSidecar) => U
   }, headline: "覆盖不完整｜FourSlash 文档诊断：仅官方参考，候选执行与比较均为 0" };
 }
 
-export function readPinnedFourSlashReference() {
+export type FourSlashRcSidecar = keyof typeof lock.rc.sidecars;
+
+export function verifyHistoricalRcFourSlash(read: (sidecar: FourSlashRcSidecar) => Uint8Array) {
+  if (lock.rc.typescriptCommit !== TS71RC_FOURSLASH_RUNNER_COMMIT) return fail("the RC FourSlash lock uses a different corpus");
+  const load = (key: FourSlashRcSidecar): string => {
+    const entry = lock.rc.sidecars[key];
+    const bytes = gunzipSync(read(key), { maxOutputLength: entry.bytes });
+    if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) return fail(`${key}: historical RC sidecar bytes differ`);
+    return bytes.toString("utf8");
+  };
+  const report = reconcileFourSlash(load("registration"), load("execution"), load("requests"), lock.rc.exitCode,
+    { count: lock.rc.totals.registered, sha256: lock.rc.registrationIdsSha256 }, { methods: load("methods") });
+  const diagnostic = report.requestMethods?.find((row) => row.method === method);
+  if (!report.success || !isDeepStrictEqual(report.totals, lock.rc.totals) || report.requestMethods === undefined ||
+      diagnostic?.cases !== lock.rc.totals.diagnosticCases || diagnostic.requests !== lock.rc.totals.diagnosticRequests) {
+    return fail("replayed RC evidence does not reconcile with the pinned scope and assertion kinds");
+  }
+  return { ...report, requestMethods: report.requestMethods, authority: {
+    kind: "historical-local-official-runner" as const,
+    release: "rc" as const,
+    toolVersion: lock.rc.toolVersion,
+    clientSha256: lock.rc.clientSha256,
+    instrumentedClientSha256: lock.rc.instrumentedClientSha256,
+    probeSha256: lock.rc.probeSha256,
+    registeredIdsListSha256: lock.rc.sidecars.registration.sha256,
+    executionSha256: lock.rc.sidecars.execution.sha256,
+    requestsSha256: lock.rc.sidecars.requests.sha256,
+    methodsSha256: lock.rc.sidecars.methods.sha256,
+  }, headline: "覆盖不完整｜RC FourSlash 文档诊断：仅官方参考，候选执行与比较均为 0" };
+}
+
+export function readPinnedFourSlashReference(release: "rc"): ReturnType<typeof verifyHistoricalRcFourSlash>;
+export function readPinnedFourSlashReference(release?: "beta"): ReturnType<typeof verifyHistoricalFourSlash>;
+export function readPinnedFourSlashReference(release: FourSlashRelease): ReturnType<typeof verifyHistoricalFourSlash> | ReturnType<typeof verifyHistoricalRcFourSlash>;
+export function readPinnedFourSlashReference(release: FourSlashRelease = "beta") {
+  if (release === "rc") {
+    return verifyHistoricalRcFourSlash((sidecar) => readFileSync(new URL(`../config/evidence/ts71rc/fourslash/${lock.rc.sidecars[sidecar].member}`, import.meta.url)));
+  }
   return verifyHistoricalFourSlash((sidecar) => readFileSync(new URL(`../config/evidence/ts71/${lock.sidecars[sidecar].member}`, import.meta.url)));
 }
 
 if (import.meta.main) {
-  const [out, extra] = process.argv.slice(2);
-  if (!out || extra !== undefined) throw new Error("Usage: official-ts71-fourslash.ts <report.json>");
-  const report = readPinnedFourSlashReference();
+  const [out, option, extra] = process.argv.slice(2);
+  const release = option === undefined ? "beta" : option === "--release=rc" ? "rc" : option === "--release=beta" ? "beta" : undefined;
+  if (!out || release === undefined || extra !== undefined) throw new Error("Usage: official-ts71-fourslash.ts <report.json> [--release=beta|rc]");
+  const report = readPinnedFourSlashReference(release);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
   console.log(report.headline);

@@ -1,0 +1,594 @@
+{
+  "schema": "tsc-compa-ts71-fourslash-lsp-observations",
+  "version": 1,
+  "candidateVersion": "7.1.1-rc",
+  "platform": "darwin/arm64",
+  "nativeSha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469",
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "coverageComplete": false,
+  "officialInstances": 4716,
+  "fullCasesCompared": 0,
+  "rows": [
+    {
+      "id": "TestHoverThenDiagnosticsJsxIntrinsic",
+      "input": [
+        {
+          "name": "tsconfig.json",
+          "sha256": "794661ccf79bb235618af10157d273fbe82ff8ffed03a68dec86cf65587196f2"
+        },
+        {
+          "name": "jsx.d.ts",
+          "sha256": "1ddbdf756134cb48a74385cb02041d4dadf745f5f23a1382a473ebbe3cffb662"
+        },
+        {
+          "name": "file.tsx",
+          "sha256": "b7623cf7dfcb830c1159d683732722f4a0e727857200f03c3cdb0f9ca743023a"
+        }
+      ],
+      "sourceSha256": "37d86bf71c2e0a1eda29f2405b1f7ada681a12e3e7b0dda8d47c14f6f522db32",
+      "requestCount": 4,
+      "checks": [
+        {
+          "id": 1,
+          "method": "textDocument/hover",
+          "assertion": "hover-markdown",
+          "expected": "```typescript\n(property) JSX.IntrinsicElements.div: any\n```\n",
+          "actual": {
+            "result": {
+              "contents": {
+                "kind": "markdown",
+                "value": "```typescript\n(property) JSX.IntrinsicElements.div: any\n```\n"
+              },
+              "range": {
+                "start": {
+                  "line": 1,
+                  "character": 12
+                },
+                "end": {
+                  "line": 1,
+                  "character": 15
+                }
+              }
+            }
+          },
+          "matched": true
+        },
+        {
+          "id": 2,
+          "method": "textDocument/diagnostic",
+          "expected": {
+            "kind": "full",
+            "items": []
+          },
+          "actual": {
+            "result": {
+              "kind": "full",
+              "items": []
+            }
+          },
+          "matched": true
+        },
+        {
+          "id": 3,
+          "method": "textDocument/diagnostic",
+          "expected": {
+            "kind": "full",
+            "items": []
+          },
+          "actual": {
+            "result": {
+              "kind": "full",
+              "items": []
+            }
+          },
+          "matched": true
+        },
+        {
+          "id": 4,
+          "method": "textDocument/diagnostic",
+          "expected": {
+            "kind": "full",
+            "items": []
+          },
+          "actual": {
+            "result": {
+              "kind": "full",
+              "items": []
+            }
+          },
+          "matched": true
+        }
+      ],
+      "locallyCompared": true,
+      "observations": "match",
+      "candidateExecution": "returned",
+      "candidateReason": null,
+      "exitCode": 0,
+      "stderr": "",
+      "actionOrder": [
+        "textDocument/didOpen",
+        "textDocument/didOpen",
+        "textDocument/didOpen",
+        "textDocument/hover",
+        "textDocument/diagnostic",
+        "textDocument/diagnostic",
+        "textDocument/diagnostic"
+      ],
+      "initialization": {
+        "result": {
+          "capabilities": {
+            "positionEncoding": "utf-8",
+            "textDocumentSync": {
+              "openClose": true,
+              "change": 2,
+              "save": true
+            },
+            "completionProvider": {
+              "triggerCharacters": [
+                ".",
+                "\"",
+                "'",
+                "`",
+                "/",
+                "@",
+                "<",
+                "#",
+                " ",
+                "*"
+              ],
+              "resolveProvider": true,
+              "completionItem": {
+                "labelDetailsSupport": true
+              }
+            },
+            "hoverProvider": true,
+            "signatureHelpProvider": {
+              "triggerCharacters": [
+                "(",
+                ",",
+                "<"
+              ],
+              "retriggerCharacters": [
+                ")"
+              ]
+            },
+            "definitionProvider": true,
+            "typeDefinitionProvider": true,
+            "implementationProvider": true,
+            "referencesProvider": true,
+            "documentHighlightProvider": true,
+            "documentSymbolProvider": true,
+            "codeActionProvider": {
+              "codeActionKinds": [
+                "quickfix",
+                "source.organizeImports.ts",
+                "source.removeUnusedImports.ts",
+                "source.sortImports.ts",
+                "source.fixAll.ts"
+              ]
+            },
+            "codeLensProvider": {
+              "resolveProvider": true
+            },
+            "workspaceSymbolProvider": true,
+            "documentFormattingProvider": true,
+            "documentRangeFormattingProvider": true,
+            "documentOnTypeFormattingProvider": {
+              "firstTriggerCharacter": "{",
+              "moreTriggerCharacter": [
+                "}",
+                ";",
+                "\n"
+              ]
+            },
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "foldingRangeProvider": true,
+            "selectionRangeProvider": true,
+            "callHierarchyProvider": true,
+            "linkedEditingRangeProvider": true,
+            "semanticTokensProvider": {
+              "legend": {
+                "tokenTypes": [],
+                "tokenModifiers": []
+              },
+              "range": true,
+              "full": true
+            },
+            "inlayHintProvider": true,
+            "diagnosticProvider": {
+              "identifier": "typescript",
+              "interFileDependencies": true,
+              "workspaceDiagnostics": false
+            },
+            "workspace": {
+              "fileOperations": {
+                "willRename": {
+                  "filters": [
+                    {
+                      "scheme": "file",
+                      "pattern": {
+                        "glob": "**/*.{ts,tsx,js,jsx,cts,cjs,mts,mjs,json}"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "experimental": {
+              "customSourceDefinitionProvider": true,
+              "customMultiDocumentHighlightProvider": true
+            },
+            "_vs_onAutoInsertProvider": {
+              "_vs_triggerCharacters": [
+                ">"
+              ]
+            },
+            "_vs_referencesProvider": true
+          },
+          "serverInfo": {
+            "name": "typescript",
+            "version": "7.1.1-rc"
+          }
+        }
+      },
+      "serverRequests": [
+        "workspace/configuration",
+        "client/registerCapability"
+      ],
+      "originalSession": false,
+      "fullCaseCompared": false,
+      "gap": "工作区已重定位；使用发布版 LSP 和精简客户端，未还原官方进程内虚拟宿主、完整能力、推断项目设置与会话关闭。"
+    },
+    {
+      "id": "TestErrorConsistency",
+      "input": [
+        {
+          "name": "errorConsistency.ts",
+          "sha256": "177b2b382af11dd56e0827a768fd6e2b0fff8e829824a9dde37eadb454d8380b"
+        }
+      ],
+      "sourceSha256": "672d0efc42ecd955f1bdbfb0c3856c01063f55e4d970d066ea53eb33587fb4cc",
+      "requestCount": 4,
+      "checks": [
+        {
+          "id": 1,
+          "method": "textDocument/diagnostic",
+          "expected": {
+            "kind": "full",
+            "items": [
+              {
+                "range": {
+                  "start": {
+                    "line": 4,
+                    "character": 4
+                  },
+                  "end": {
+                    "line": 4,
+                    "character": 6
+                  }
+                },
+                "severity": 1,
+                "code": 2322,
+                "source": "ts",
+                "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+              }
+            ]
+          },
+          "actual": {
+            "result": {
+              "kind": "full",
+              "items": [
+                {
+                  "range": {
+                    "start": {
+                      "line": 4,
+                      "character": 4
+                    },
+                    "end": {
+                      "line": 4,
+                      "character": 6
+                    }
+                  },
+                  "severity": 1,
+                  "code": 2322,
+                  "source": "ts",
+                  "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+                }
+              ]
+            }
+          },
+          "matched": true
+        },
+        {
+          "id": 2,
+          "method": "textDocument/diagnostic",
+          "expected": {
+            "kind": "full",
+            "items": [
+              {
+                "range": {
+                  "start": {
+                    "line": 4,
+                    "character": 4
+                  },
+                  "end": {
+                    "line": 4,
+                    "character": 6
+                  }
+                },
+                "severity": 1,
+                "code": 2322,
+                "source": "ts",
+                "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+              }
+            ]
+          },
+          "actual": {
+            "result": {
+              "kind": "full",
+              "items": [
+                {
+                  "range": {
+                    "start": {
+                      "line": 4,
+                      "character": 4
+                    },
+                    "end": {
+                      "line": 4,
+                      "character": 6
+                    }
+                  },
+                  "severity": 1,
+                  "code": 2322,
+                  "source": "ts",
+                  "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+                }
+              ]
+            }
+          },
+          "matched": true
+        },
+        {
+          "id": 3,
+          "method": "textDocument/diagnostic",
+          "expected": {
+            "kind": "full",
+            "items": [
+              {
+                "range": {
+                  "start": {
+                    "line": 4,
+                    "character": 4
+                  },
+                  "end": {
+                    "line": 4,
+                    "character": 6
+                  }
+                },
+                "severity": 1,
+                "code": 2322,
+                "source": "ts",
+                "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+              }
+            ]
+          },
+          "actual": {
+            "result": {
+              "kind": "full",
+              "items": [
+                {
+                  "range": {
+                    "start": {
+                      "line": 4,
+                      "character": 4
+                    },
+                    "end": {
+                      "line": 4,
+                      "character": 6
+                    }
+                  },
+                  "severity": 1,
+                  "code": 2322,
+                  "source": "ts",
+                  "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+                }
+              ]
+            }
+          },
+          "matched": true
+        },
+        {
+          "id": 4,
+          "method": "textDocument/diagnostic",
+          "expected": {
+            "kind": "full",
+            "items": [
+              {
+                "range": {
+                  "start": {
+                    "line": 4,
+                    "character": 4
+                  },
+                  "end": {
+                    "line": 4,
+                    "character": 6
+                  }
+                },
+                "severity": 1,
+                "code": 2322,
+                "source": "ts",
+                "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+              }
+            ]
+          },
+          "actual": {
+            "result": {
+              "kind": "full",
+              "items": [
+                {
+                  "range": {
+                    "start": {
+                      "line": 4,
+                      "character": 4
+                    },
+                    "end": {
+                      "line": 4,
+                      "character": 6
+                    }
+                  },
+                  "severity": 1,
+                  "code": 2322,
+                  "source": "ts",
+                  "message": "Type 'Int<string>' is not assignable to type 'Int<number>'.\n  Type 'string' is not assignable to type 'number'."
+                }
+              ]
+            }
+          },
+          "matched": true
+        }
+      ],
+      "locallyCompared": true,
+      "observations": "match",
+      "candidateExecution": "returned",
+      "candidateReason": null,
+      "exitCode": 0,
+      "stderr": "",
+      "actionOrder": [
+        "textDocument/didOpen",
+        "textDocument/diagnostic",
+        "textDocument/diagnostic",
+        "textDocument/didChange",
+        "textDocument/diagnostic",
+        "textDocument/diagnostic"
+      ],
+      "initialization": {
+        "result": {
+          "capabilities": {
+            "positionEncoding": "utf-8",
+            "textDocumentSync": {
+              "openClose": true,
+              "change": 2,
+              "save": true
+            },
+            "completionProvider": {
+              "triggerCharacters": [
+                ".",
+                "\"",
+                "'",
+                "`",
+                "/",
+                "@",
+                "<",
+                "#",
+                " ",
+                "*"
+              ],
+              "resolveProvider": true,
+              "completionItem": {
+                "labelDetailsSupport": true
+              }
+            },
+            "hoverProvider": true,
+            "signatureHelpProvider": {
+              "triggerCharacters": [
+                "(",
+                ",",
+                "<"
+              ],
+              "retriggerCharacters": [
+                ")"
+              ]
+            },
+            "definitionProvider": true,
+            "typeDefinitionProvider": true,
+            "implementationProvider": true,
+            "referencesProvider": true,
+            "documentHighlightProvider": true,
+            "documentSymbolProvider": true,
+            "codeActionProvider": {
+              "codeActionKinds": [
+                "quickfix",
+                "source.organizeImports.ts",
+                "source.removeUnusedImports.ts",
+                "source.sortImports.ts",
+                "source.fixAll.ts"
+              ]
+            },
+            "codeLensProvider": {
+              "resolveProvider": true
+            },
+            "workspaceSymbolProvider": true,
+            "documentFormattingProvider": true,
+            "documentRangeFormattingProvider": true,
+            "documentOnTypeFormattingProvider": {
+              "firstTriggerCharacter": "{",
+              "moreTriggerCharacter": [
+                "}",
+                ";",
+                "\n"
+              ]
+            },
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "foldingRangeProvider": true,
+            "selectionRangeProvider": true,
+            "callHierarchyProvider": true,
+            "linkedEditingRangeProvider": true,
+            "semanticTokensProvider": {
+              "legend": {
+                "tokenTypes": [],
+                "tokenModifiers": []
+              },
+              "range": true,
+              "full": true
+            },
+            "inlayHintProvider": true,
+            "diagnosticProvider": {
+              "identifier": "typescript",
+              "interFileDependencies": true,
+              "workspaceDiagnostics": false
+            },
+            "workspace": {
+              "fileOperations": {
+                "willRename": {
+                  "filters": [
+                    {
+                      "scheme": "file",
+                      "pattern": {
+                        "glob": "**/*.{ts,tsx,js,jsx,cts,cjs,mts,mjs,json}"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "experimental": {
+              "customSourceDefinitionProvider": true,
+              "customMultiDocumentHighlightProvider": true
+            },
+            "_vs_onAutoInsertProvider": {
+              "_vs_triggerCharacters": [
+                ">"
+              ]
+            },
+            "_vs_referencesProvider": true
+          },
+          "serverInfo": {
+            "name": "typescript",
+            "version": "7.1.1-rc"
+          }
+        }
+      },
+      "serverRequests": [
+        "workspace/configuration",
+        "client/registerCapability"
+      ],
+      "originalSession": false,
+      "fullCaseCompared": false,
+      "gap": "工作区已重定位；使用发布版 LSP 和精简客户端，未还原官方进程内虚拟宿主、完整能力、推断项目设置与会话关闭。"
+    }
+  ]
+}
