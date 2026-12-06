@@ -16,5 +16,30 @@
     "testMainSha256": "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800",
     "probeSha256": "87e7b23f2f4a9348fc57b34e03161eda34aab85cac32befe2c21962f88e822fc",
     "baselineMapSha256": "c3338aa181c300a5239c2555fe196fa63274a547d7d8b29c1c8a518d88d176d8"
+  },
+  "rc": {
+    "schema": "tsc-compa-official-ts71-watch",
+    "version": 1,
+    "evidenceSha256": "6ac379d38805f2b875dbe65ec46759ff3098aa9e505038601ecf0b526e2b8cb1",
+    "compressedSha256": "a3012c702350a001090be17974de36ad91bf81f7470bfcd577a8d98fe7a97d0a",
+    "member": "build-watch/watch-exact-phases.json.gz",
+    "manifestSha256": "db5caffe3dc44bd6f7519b161fce71dd3651dfadf5fabca8596dee4aedf1ef64",
+    "idsSha256": "25e60f0e30a23d4ac3d89cb5dbeee1ee81d01eda21b6c1b245818fbd4fba5799",
+    "inventorySha256": "39d1ce4b3bd862f2e256a7a76623e00081c5463c59b1d1690915d3931f1f0c81",
+    "officialInstances": 107,
+    "phases": 399,
+    "runnerSha256": "c1e42441d9acab02e9ce5dad8ac7cbeac9003c4fe903ba07202b3f0fe0975ff1",
+    "testMainSha256": "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800",
+    "probeSha256": "87e7b23f2f4a9348fc57b34e03161eda34aab85cac32befe2c21962f88e822fc",
+    "baselineMapSha256": "8267beab858885433ac16c21751c0ff3545901e0d6b1f92b2aab7dfa265c26d3",
+    "startup": {
+      "evidenceSha256": "78fc6535670fe54b6f1d3d25c01db847246bf6d37197bbba0643c2b9cb230ec9",
+      "restored": 3,
+      "executed": 3,
+      "compared": 3,
+      "matched": 3,
+      "lifecycleCompared": 0,
+      "uncovered": 104
+    }
   }
 }

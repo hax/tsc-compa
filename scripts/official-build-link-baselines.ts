@@ -1,15 +1,18 @@
-// The historical build capture omitted fs.ModeSymlink entries in BOTH snapshots.
+// The Beta build capture omitted fs.ModeSymlink entries in BOTH snapshots.
 // The pinned official initial baseline exposes those links and exact targets;
 // the post-build diff can't prove an unchanged link target. Do not copy the
 // initial targets into the post-build tree and claim exact emit evidence.
+// RC captures retain links in both snapshots and use that direct evidence.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pins from "../config/official-ts71-build-links.json";
 import { sha256 } from "../src/provenance.ts";
 import type { CliCaptureCase, CliCaptureFile } from "./official-cli-inventory.ts";
+import type { BuildRelease } from "./official-build-sequence.ts";
 
-export function recoverHistoricalBuildLinks(capture: CliCaptureCase, corpus?: string):
+export function recoverHistoricalBuildLinks(capture: CliCaptureCase, corpus?: string, release: BuildRelease = "beta"):
   { status: "ok"; files: readonly CliCaptureFile[]; missingPostLinks: readonly string[] } | { status: "uncovered"; reason: string } {
+  if (release === "rc") return { status: "ok", files: capture.files, missingPostLinks: [] };
   const pin = Object.hasOwn(pins, capture.id) ? pins[capture.id as keyof typeof pins] : undefined;
   if (!pin) return { status: "ok", files: capture.files, missingPostLinks: [] };
   const gap = (reason: string) => ({ status: "uncovered" as const, reason: `official build symlinks: ${reason}` });

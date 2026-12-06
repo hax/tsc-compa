@@ -1,0 +1,14 @@
+{
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "records": 407,
+  "build": 300,
+  "watch": 107,
+  "buildCaptures": 67,
+  "programs": 1839,
+  "inventorySha256": "39d1ce4b3bd862f2e256a7a76623e00081c5463c59b1d1690915d3931f1f0c81",
+  "compressedSha256": "0978915c1c8778a71d1db4c08767d070672c07d9b81f674091711dbfd14a6db9",
+  "manifestSha256": "db5caffe3dc44bd6f7519b161fce71dd3651dfadf5fabca8596dee4aedf1ef64",
+  "idsSha256": "25e60f0e30a23d4ac3d89cb5dbeee1ee81d01eda21b6c1b245818fbd4fba5799",
+  "probeSha256": "76f26db80c9054d253ba6be76d127051ed5364cb383afc1f4f0af61bf48bbee3",
+  "recoveredLinkCases": 0
+}
