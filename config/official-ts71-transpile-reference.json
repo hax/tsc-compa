@@ -1,0 +1,63 @@
+{
+  "schema": "tsc-compa-official-ts71-transpile-reference",
+  "version": 1,
+  "typescriptCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "typescriptVersion": "7.1.1-rc",
+  "runner": {
+    "path": "tsc/internal/testrunner/transpile_runner.go",
+    "sourceSha256": "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2",
+    "betaTypescriptCommit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+    "betaSourceSha256": "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2"
+  },
+  "provenance": {
+    "kind": "local-official-go-runner",
+    "goVersion": "1.27.4",
+    "platform": "darwin/arm64",
+    "moduleProxy": "https://goproxy.cn,direct",
+    "actionsRun": null,
+    "artifact": null,
+    "note": "Locally regenerated from the pinned official runner and corpus with a read-only receipts overlay; not an Actions artifact, candidate transpile result, or diagnostic compatibility result."
+  },
+  "producer": {
+    "script": "scripts/official-ts71-transpile.ts",
+    "scriptSha256": "b701d2a506da15690dfcf870e24654a4cfcd6467bcc94604ad0451d77faa569b"
+  },
+  "inventory": {
+    "member": "inventory.json",
+    "compressedMember": "inventory.json.gz",
+    "rawSha256": "e5665e333e4a22f8bd17643f6a04799a5cd03ae8a76345770633d040d53b7b0a",
+    "compressedSha256": "b67c8bae397d5f9813df695d1d103d85948f138e0f21f7a2dfe18fa5526119e2",
+    "rawBytes": 34245,
+    "compressedBytes": 4360,
+    "idsSha256": "74f93a794798efc258c8a42bfd23cf6bea61fcad316d4fcbdc28617708127ff7",
+    "projectionSha256": "63826e7cd4565fec8c2a85766b7117db1e40203073b80a60e1aa4a9bf7489eee"
+  },
+  "sidecars": {
+    "plan": {
+      "member": "plan.jsonl.gz",
+      "rawSha256": "09d08b3e1ba65bd1689d28b4d603f91bd2a631b634fe019278ec1039dba0144a",
+      "compressedSha256": "70ca149f7de6f9cb1dd19da306385987064d0ad6527d69dc8a3d6538e3a16eec",
+      "rawBytes": 51137,
+      "compressedBytes": 2768
+    },
+    "execution": {
+      "member": "execution.jsonl.gz",
+      "rawSha256": "6ba39b9a9afe146363ae4e9f496442966a156d1fbe57e5b626cb2f8e23e31885",
+      "compressedSha256": "777a4c46b952339cd29f774b439f49994750f60729347f357c7950cb7bb18168",
+      "rawBytes": 63793,
+      "compressedBytes": 3394
+    }
+  },
+  "totals": {
+    "configuredTests": 28,
+    "sources": 25,
+    "official": 41,
+    "passed": 41,
+    "failed": 0,
+    "notVerified": 0,
+    "candidateRestored": 0,
+    "candidateExecuted": 0,
+    "compared": 0,
+    "uncovered": 41
+  }
+}
