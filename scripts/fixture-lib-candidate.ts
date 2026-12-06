@@ -19,8 +19,13 @@
 //   Program receipt before treating a case as comparable.
 
 import { createHash } from "node:crypto";
+import * as nodeFs from "node:fs";
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import * as nodeModule from "node:module";
+import { createRequire } from "node:module";
+import * as nodePath from "node:path";
 import { basename, dirname, join, resolve } from "node:path";
+import * as nodeUrl from "node:url";
 import { REPO_ROOT } from "../src/baselines.ts";
 
 export const FIXTURE_LIB_SCHEMA = "tsc-compa-official-fixture-libs";
@@ -143,11 +148,16 @@ export function pinnedNpmNative(): { wrapper: { path: string; sha256: string; ve
   if (!launcher.includes("../lib/tsc.js") && !launcher.includes('../lib/tsc.js')) {
     throw new Error("typescript-7-1 wrapper does not launch ../lib/tsc.js");
   }
-  // The wrapper must also be the npm one that resolves a platform package; the
-  // actual platform package was resolved above through Node's own resolution.
-  const resolver = readFileSync(join(root, "lib", "getExePath.js"), "utf8");
-  if (!resolver.includes('"@typescript/"') && !resolver.includes("'@typescript/'")) {
-    throw new Error("pinned wrapper does not resolve an @typescript platform package");
+  if (pkg.version !== "7.1.1-rc") throw new Error(`fixture CLI requires typescript@7.1.1-rc, got ${pkg.version}`);
+  const resolverPath = join(root, "lib", "getExePath.js");
+  if (sha256(readFileSync(resolverPath)) !== "27e608361c7835db670c15b700f9776695d5d9105425af4bb6667800f2b7e060") {
+    throw new Error("fixture CLI resolver is not the pinned RC getExePath.js");
+  }
+  const resolver = createRequire(import.meta.url)(resolverPath) as { default?: unknown };
+  if (typeof resolver.default !== "function") throw new Error("pinned RC getExePath.js has no default function");
+  const resolved = resolver.default({ fs: nodeFs, module: nodeModule, path: nodePath, url: nodeUrl }) as unknown;
+  if (typeof resolved !== "string" || realpathSync(resolved) !== nativePath) {
+    throw new Error("pinned RC resolver did not resolve the declared platform native binary");
   }
   if (!platformPackage.startsWith("@typescript/typescript-")) {
     throw new Error(`unexpected platform package name: ${platformPackage}`);

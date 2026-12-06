@@ -12,6 +12,7 @@ import { formatDiagnostics } from "typescript-7-1/async";
 import { readOfficialDiagnostics } from "../src/official-diagnostics.ts";
 import { OFFICIAL_REFERENCE_ROOT, executableEntries, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { OFFICIAL_PROGRAM_INVOCATION_GAP, officialCompilerProgramInput } from "../src/official-runner-boundary.ts";
+import { assessOfficialCheckOrderExecution } from "../src/official-harness-conditions.ts";
 import { verifyEmbeddedConfigFixture, applyOfficialRunnerReceipt } from "../src/official-runner-receipt.ts";
 import type { ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
@@ -115,6 +116,9 @@ export function officialProjectCase(checkout: string, entry: OfficialInventoryEn
   return { id: entry.id,
     restore() {
       if (entry.status !== "enumerated" || entry.configuration === null) return { status: "uncovered", reason: "官方运行器排除此源用例" };
+      const rawCheckOrder = Object.entries(entry.configuration.settings).find(([name]) => name.toLowerCase() === "checkorder")?.[1] ?? null;
+      const checkOrder = assessOfficialCheckOrderExecution(rawCheckOrder);
+      if (checkOrder.status === "uncovered") return { status: "uncovered", reason: checkOrder.reason ?? "官方 checkOrder 尚未保真执行" };
       const corpus = join(checkout, "tsc/testdata/tests/cases");
       const source = readOfficialSource(readFileSync(localPath(corpus, entry.source)), entry.sourceSha256);
       if (source.status !== "ok") return source;

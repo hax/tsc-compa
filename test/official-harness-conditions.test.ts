@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   OFFICIAL_HARNESS_ADAPTER_ADVICE,
+  OFFICIAL_HARNESS_RELEASE_EVIDENCE,
   OFFICIAL_HARNESS_RUNNER_COMMIT,
   OFFICIAL_HARNESS_SOURCE_EVIDENCE,
+  assessOfficialCheckOrderExecution,
   assessOfficialCompilerConditions,
   officialDiagnosticCollectionPlan,
   officialRunnerCompilerOption,
@@ -120,7 +122,8 @@ describe("official compileFilesWithHost diagnostic collection", () => {
       equalCountSelection: "post-emit",
       countMismatch: "shorter-pass-plus-ad-hoc-diagnostic",
     });
-    expect(plan.authority.lines).toEqual([602, 696]);
+    expect(plan.authority.lines).toEqual([643, 736]);
+    expect(officialDiagnosticCollectionPlan({ emitDeclarations: false }, "beta").authority).toEqual({ lines: [602, 696] });
   });
 
   test("declarations and suggestions are opt-in by the official flags", () => {
@@ -132,10 +135,26 @@ describe("official compileFilesWithHost diagnostic collection", () => {
   });
 
   test("source evidence is pinned and the adapter entry advice is explicit", () => {
-    expect(OFFICIAL_HARNESS_RUNNER_COMMIT).toBe("3e9236361fa97a9e6c685f4833ac457ae2d8c50a");
-    expect(OFFICIAL_HARNESS_SOURCE_EVIDENCE.harnessUtil).toMatchObject({
-      blobSha: "3b86a398b281b22be62989d50b91142d78f17a3d",
-      extendedCompilerOptions: { lines: [287, 307] },
+    expect(OFFICIAL_HARNESS_RUNNER_COMMIT).toBe("75280642094620aaa7fa01077be1f456d0178655");
+    expect(OFFICIAL_HARNESS_SOURCE_EVIDENCE).toMatchObject({
+      harnessUtil: {
+        blobSha: "7ef7bfdf647fe60ae491194d30a211ade2845fae",
+        extendedCompilerOptions: { lines: [290, 310] },
+        compileFilesWithHost: { lines: [643, 736] },
+        getCheckerDiagnostics: { lines: [738, 780] },
+        emitInOrder: { lines: [782, 833] },
+      },
+      checkOrderFuzz: { blobSha: "24b3770a055d43a1640c3223d2c7cddab307303a" },
+      compilerRunner: { blobSha: "8dbdc2623cc36c1179219bb29591915b3be9f256" },
+      program: { blobSha: "30dc4829048161f94bc5bc4d01d61be0f7cd7937" },
+    });
+    expect(OFFICIAL_HARNESS_RELEASE_EVIDENCE.beta).toMatchObject({
+      runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+      source: {
+        harnessUtil: { blobSha: "3b86a398b281b22be62989d50b91142d78f17a3d", compileFilesWithHost: { lines: [602, 696] } },
+        compilerRunner: { blobSha: "6f2712632b5b8aa0024cb84eaefe757b6f69af4a" },
+        program: { blobSha: "e1bdecf7c79bdcae5cbb61bc79806d3c47108d34" },
+      },
     });
     expect(OFFICIAL_HARNESS_ADAPTER_ADVICE).toEqual({
       minimumWiring: "assessOfficialCompilerConditions before ProjectInput; uncovered on unsupported",
@@ -143,6 +162,39 @@ describe("official compileFilesWithHost diagnostic collection", () => {
       cliProjectionOfProgramOptions: "forbidden",
       diagnosticPolicy: "official-program",
       currentAdaptersMismatch: "syntactic errors suppress semantic diagnostics (CLI-compatible, not official-runner-compatible)",
+    });
+  });
+});
+
+describe("RC checkOrder execution coverage", () => {
+  test("only the proven default order is eligible", () => {
+    expect(assessOfficialCheckOrderExecution(null)).toMatchObject({
+      order: "default", status: "eligible", candidateDisposition: "eligible", reason: null,
+    });
+    expect(assessOfficialCheckOrderExecution(" DEFAULT ")).toMatchObject({
+      order: "default", status: "eligible", candidateDisposition: "eligible",
+    });
+  });
+
+  test("reverse, isolated, typesfirst and editorfirst retain their exact query/emit gaps", () => {
+    const expected = {
+      reverse: ["反向文件顺序逐文件取 semantic", "反向顺序逐文件普通 emit", "Emit(TargetSourceFiles)"],
+      isolated: ["各建全新 Program", "各建全新 Program 并逐文件普通 emit", "Emit(TargetSourceFiles)"],
+      typesfirst: ["type/symbol/contextual type/resolved signature", "重复相同逐节点查询", "GetTypeCheckerForFile"],
+      editorfirst: ["signature help", "重复相同编辑器查询", "完整编辑器查询"],
+    } as const;
+    for (const [order, fragments] of Object.entries(expected)) {
+      const assessment = assessOfficialCheckOrderExecution(order);
+      expect(assessment).toMatchObject({ order, status: "uncovered", candidateDisposition: "not-run" });
+      expect(assessment.behavior).not.toBeNull();
+      for (const fragment of fragments) expect(assessment.reason).toContain(fragment);
+      expect(assessment.reason).toContain("不按默认 Program 运行");
+    }
+  });
+
+  test("unknown values are invalid rather than aliases for default", () => {
+    expect(assessOfficialCheckOrderExecution("sideways")).toMatchObject({
+      order: "invalid", status: "uncovered", candidateDisposition: "not-run", behavior: null,
     });
   });
 });
