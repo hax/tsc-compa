@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { plannedProjects, readProjectPlan, type ProjectPlan } from "../scripts/project-compatibility.ts";
 
 const plan = {
-  version: 1, corpus: "pinned fixture", referenceVersion: "7.1.0-beta", cases: [{
+  version: 1, corpus: "pinned fixture", referenceVersion: "7.1.1-rc", cases: [{
     id: "compiler/project.ts", input: { cwd: ".", files: [{ path: "src/main.ts", text: "export {}" }],
       invocation: { kind: "cli", args: ["--strict", "false", "src/main.ts"] } },
     reference: { kind: "zero", evidence: "official runner confirmed zero diagnostics" },

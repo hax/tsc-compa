@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ANCHOR_ALIASES, ANCHORS, fingerprint, observe, probeEvidence, type Point } from "../scripts/version-probes.ts";
+import { ANCHOR_ALIASES, ANCHORS, RC_ANCHOR_ALIASES, RC_ANCHORS, fingerprint, observe, probeEvidence, type Point } from "../scripts/version-probes.ts";
 import { TS71_RELEASES } from "../src/ts71-release.ts";
 import type { CaseOutcome, Diagnostic } from "../src/types.ts";
 
@@ -14,6 +14,14 @@ describe("TS version probe observations", () => {
     expect(ANCHOR_ALIASES.ts7).toBe(TS71_RELEASES.beta.packageAlias);
     expect(ANCHOR_ALIASES.ts7).toBe("typescript-7-1-beta");
     expect(ANCHOR_ALIASES.ts7).not.toBe(TS71_RELEASES.rc.packageAlias);
+  });
+
+  test("selects the RC backend independently without moving the Beta anchors", () => {
+    expect(RC_ANCHORS).toEqual({ ts6: ANCHORS.ts6, ts7: TS71_RELEASES.rc.npmVersion });
+    expect(RC_ANCHOR_ALIASES).toEqual({ ts6: ANCHOR_ALIASES.ts6, ts7: TS71_RELEASES.rc.packageAlias });
+    expect(RC_ANCHOR_ALIASES.ts7).toBe("typescript-7-1");
+    expect(ANCHORS.ts7).toBe("7.1.0-beta");
+    expect(ANCHOR_ALIASES.ts7).toBe("typescript-7-1-beta");
   });
 
   test("retains file, UTF-16 position, severity, exact code and multiplicity; not wording or order", () => {

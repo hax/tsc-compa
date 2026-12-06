@@ -1,0 +1,151 @@
+{
+  "meta": {
+    "suite": "project-plan",
+    "corpus": "TypeScript 7.1.1-rc 独立项目校准（非官方用例清单）",
+    "adapter": "tsc-cli:node_modules/typescript-7-1/bin/tsc",
+    "mode": "official",
+    "verdictEligible": true,
+    "tscVersion": "7.1.1-rc",
+    "tscBin": "project-plan:TypeScript 7.1.1-rc 独立项目校准（非官方用例清单）",
+    "generatedAt": "2026-12-06T14:47:09.443Z",
+    "selectedCases": 5,
+    "manifest": {
+      "path": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/test/fixtures/project-compatibility/calibration.json",
+      "sha256": "75d974e6483d2937ae518527a56d362b3469ce6f03980fe2ff88d6b9e1c64ac6",
+      "selectedIdsSha256": "90e159fbbe32ab230a187738b02ee5dde291d55f0f5786f3cfe1d3e76ac21bc9",
+      "parsedInputsSha256": "c5fd9665d9ec266bbe6d6d94abd2dcb68eb28a2115d5be8dac8086121a9b2f7b"
+    },
+    "tools": {
+      "runner": "Bun 1.4.5 (a7733435cf40429e3b35c36072769df2052b80f1)",
+      "platform": "darwin/arm64",
+      "reference": {
+        "path": "project-plan:TypeScript 7.1.1-rc 独立项目校准（非官方用例清单）",
+        "version": "7.1.1-rc",
+        "sha256": null
+      },
+      "candidate": {
+        "path": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+        "version": "Version 7.1.1-rc",
+        "sha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "native": {
+          "path": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/@typescript/typescript-darwin-arm64/lib/tsc",
+          "sha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469"
+        }
+      }
+    },
+    "coverage": {
+      "official": null,
+      "records": 5,
+      "restored": 5,
+      "executed": 5,
+      "compared": 5,
+      "rejected": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "uncovered": 0,
+      "byStage": {
+        "input": 0,
+        "invocation": 0,
+        "reference": 0,
+        "diagnostics": 0
+      }
+    },
+    "executionFailures": []
+  },
+  "totals": {
+    "cases": 5,
+    "ran": 5,
+    "skipped": 0,
+    "passCases": 5,
+    "fpFreeCases": 5,
+    "fpCases": 0,
+    "fpTotal": 0,
+    "misanchorCases": 0,
+    "misanchorTotal": 0,
+    "expectTotal": 3,
+    "hitTotal": 3,
+    "missTotal": 0,
+    "messageMismatch": 0,
+    "coverage": 1
+  },
+  "comparison": {
+    "compatibility": {
+      "pass": 5,
+      "fail": 0,
+      "unknown": 0
+    },
+    "strict": {
+      "pass": 3,
+      "fail": 0,
+      "unknown": 2
+    },
+    "fields": {
+      "code": {
+        "equal": 5,
+        "different": 0,
+        "unavailable": 0
+      },
+      "severity": {
+        "equal": 5,
+        "different": 0,
+        "unavailable": 0
+      },
+      "location": {
+        "equal": 5,
+        "different": 0,
+        "unavailable": 0
+      },
+      "width": {
+        "equal": 3,
+        "different": 0,
+        "unavailable": 2
+      },
+      "message": {
+        "equal": 5,
+        "different": 0,
+        "unavailable": 0
+      },
+      "messageChain": {
+        "equal": 3,
+        "different": 0,
+        "unavailable": 2
+      },
+      "related": {
+        "equal": 3,
+        "different": 0,
+        "unavailable": 2
+      },
+      "attributes": {
+        "equal": 3,
+        "different": 0,
+        "unavailable": 2
+      },
+      "count": {
+        "equal": 5,
+        "different": 0,
+        "unavailable": 0
+      },
+      "order": {
+        "equal": 5,
+        "different": 0,
+        "unavailable": 0
+      },
+      "output": {
+        "equal": 5,
+        "different": 0,
+        "unavailable": 0
+      }
+    }
+  },
+  "byClass": {},
+  "byCode": {
+    "fp": [],
+    "miss": []
+  },
+  "skips": [],
+  "samples": {
+    "fp": [],
+    "miss": [],
+    "messageDiff": []
+  }
+}

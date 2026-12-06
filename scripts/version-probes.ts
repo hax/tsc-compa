@@ -12,7 +12,13 @@ import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic, Seve
 
 export const ANCHORS = { ts6: "6.0.3", ts7: TS71_RELEASES.beta.npmVersion } as const;
 export const ANCHOR_ALIASES = { ts6: "typescript-6-0", ts7: TS71_RELEASES.beta.packageAlias } as const;
+export const RC_ANCHORS = { ts6: "6.0.3", ts7: TS71_RELEASES.rc.npmVersion } as const;
+export const RC_ANCHOR_ALIASES = { ts6: "typescript-6-0", ts7: TS71_RELEASES.rc.packageAlias } as const;
 type Anchor = keyof typeof ANCHORS;
+const configurations = {
+  beta: { root: "config/version-probes", output: "version-probes", anchors: ANCHORS, aliases: ANCHOR_ALIASES },
+  rc: { root: "config/version-probes-rc", output: "version-probes-rc", anchors: RC_ANCHORS, aliases: RC_ANCHOR_ALIASES },
+} as const;
 type ProbeAdapter = "bun-check" | "tsc-cli";
 // 1-based UTF-16 coordinates, like the CLI. Do not normalize diagnostic codes.
 export type Point = [file: string, line: number, column: number, severity: Severity, code: number];
@@ -25,9 +31,7 @@ type Probe = {
   ts7: OmitFile[];
 };
 type OmitFile = [line: number, column: number, severity: Severity, code: number];
-const root = join(REPO_ROOT, "config/version-probes");
 const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
-const manifest = readJson<{ upstreamCommit: string; probes: Probe[] }>(join(root, "manifest.json"));
 const sharedOptions: CompilerOptions = [
   { name: "target", value: "es2022" },
   { name: "lib", value: ["es2022"] },
@@ -115,10 +119,10 @@ async function check(adapter: Adapter, input: CaseInput, kind: ProbeAdapter): Pr
   }
 }
 
-function configuredAnchor(key: Anchor) {
-  const alias = ANCHOR_ALIASES[key];
+function configuredAnchor(key: Anchor, anchors: Record<Anchor, string>, aliases: Record<Anchor, string>) {
+  const alias = aliases[key];
   const tool = identifyTool(join(REPO_ROOT, "node_modules", alias, "bin/tsc"));
-  const version = ANCHORS[key];
+  const version = anchors[key];
   if (!tool?.sha256 || tool.version !== `Version ${version}`) {
     throw new Error(`官方锚点 ${alias} 需要 ${version}；实际 ${tool?.version ?? "未安装"}`);
   }
@@ -145,12 +149,17 @@ const display = (points: Point[]): string => points.length === 0 ? "无诊断" :
 const evidenceText = (evidence: Evidence): string => evidence.status === "checked" ? display(evidence.fingerprint) : evidence.status;
 
 async function main() {
-  const { values } = parseArgs({ options: { candidate: { type: "string" }, bin: { type: "string" }, out: { type: "string" } } });
+  const { values } = parseArgs({ options: { candidate: { type: "string" }, bin: { type: "string" }, out: { type: "string" }, ts7: { type: "string" } } });
   if (Boolean(values.candidate) !== Boolean(values.bin)) throw new Error("--candidate <登记名> 和 --bin <可执行文件> 必须一起提供");
-  const ts6 = configuredAnchor("ts6");
-  const ts7 = configuredAnchor("ts7");
+  const release = values.ts7 ?? "beta";
+  if (release !== "beta" && release !== "rc") throw new Error(`--ts7 只接受 beta / rc，收到 ${release}`);
+  const configuration = configurations[release];
+  const root = join(REPO_ROOT, configuration.root);
+  const manifest = readJson<{ upstreamCommit: string; probes: Probe[] }>(join(root, "manifest.json"));
+  const ts6 = configuredAnchor("ts6", configuration.anchors, configuration.aliases);
+  const ts7 = configuredAnchor("ts7", configuration.anchors, configuration.aliases);
   const candidate = values.candidate && values.bin ? configuredCandidate(values.candidate, values.bin) : null;
-  const out = resolve(values.out ?? join(REPO_ROOT, ".cache/version-probes", candidate?.name ?? "official"));
+  const out = resolve(values.out ?? join(REPO_ROOT, `.cache/${configuration.output}`, candidate?.name ?? "official"));
   const rows = [];
   for (const probe of manifest.probes) {
     const path = `${probe.id}.ts`;
@@ -168,11 +177,11 @@ async function main() {
   }
   const calibrated = rows.length > 0 && rows.every((row) => row.calibrated);
   mkdirSync(out, { recursive: true });
-  const json = { schemaVersion: 1, upstreamCommit: manifest.upstreamCommit, calibrated,
+  const json = { schemaVersion: 1, ...(release === "rc" ? { ts7Release: release } : {}), upstreamCommit: manifest.upstreamCommit, calibrated,
     anchors: { ts6: ts6.tool, ts7: ts7.tool }, candidate: candidate && { name: candidate.name, adapter: candidate.kind, tool: candidate.tool }, probes: rows };
   writeFileSync(join(out, "report.json"), `${JSON.stringify(json, null, 2)}\n`);
   const md = ["## TS6 / TS7 版本差异探针", "",
-    `官方锚点：TS ${ANCHORS.ts6} / ${ANCHORS.ts7}；校准${calibrated ? "通过" : "失败"}。`,
+    `官方锚点：TS ${configuration.anchors.ts6} / ${configuration.anchors.ts7}；校准${calibrated ? "通过" : "失败"}。`,
     ...(candidate ? [`候选：\`${candidate.name}\`。相符状态只描述单例；不可用于判断整体兼容性。`] : []), "",
     "| 探针 | TS6 | TS7 | 校准 |" + (candidate ? " 候选观察 |" : ""),
     "| --- | --- | --- | --- |" + (candidate ? " --- |" : ""),

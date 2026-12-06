@@ -1,0 +1,273 @@
+{
+  "meta": {
+    "suite": "manifest",
+    "corpus": ".cache/typescript-rc/tsc/testdata/tests/cases",
+    "adapter": "tsc-cli:node_modules/typescript-7-1/bin/tsc",
+    "mode": "official",
+    "verdictEligible": true,
+    "tscVersion": "7.1.1-rc",
+    "tscBin": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+    "baseline": "7.1.1-rc-official",
+    "corpusRef": "microsoft/TypeScript@75280642094620aaa7fa01077be1f456d0178655",
+    "expectationSource": "tsc",
+    "generatedAt": "2026-12-06T14:39:41.789Z",
+    "selectedCases": 28,
+    "executionFailures": [],
+    "manifest": {
+      "path": "config/smoke-cases-ts71-official.json",
+      "sha256": "a735fc8c1afec1f7cb0bcd555e1168bf487fd3627ad75dba2eea5f7b304147f2",
+      "selectedIdsSha256": "15f0def22bf681c1f31794931148993ff0e22b8fe11ea9aa10746147c2337c49",
+      "parsedInputsSha256": "dd639c053f80680cac39c1f3d5dd408e182cc0b8b5c5320b9bd4ea4bcbdfeff8"
+    },
+    "options": {
+      "strategy": "aligned",
+      "referenceBaseArgs": [
+        "--noEmit",
+        "--ignoreConfig",
+        "--pretty",
+        "false",
+        "--target",
+        "es2026",
+        "--module",
+        "es2022",
+        "--moduleResolution",
+        "bundler",
+        "--strict",
+        "true",
+        "--skipDefaultLibCheck",
+        "--noErrorTruncation"
+      ],
+      "sharedArgs": [],
+      "candidateArgs": [
+        "--noEmit",
+        "--ignoreConfig",
+        "--pretty",
+        "false",
+        "--target",
+        "es2026",
+        "--module",
+        "es2022",
+        "--moduleResolution",
+        "bundler",
+        "--strict",
+        "true",
+        "--skipDefaultLibCheck",
+        "--noErrorTruncation"
+      ],
+      "candidateEnvArgs": [],
+      "onlyClasses": [],
+      "excludeClasses": []
+    },
+    "tools": {
+      "runner": "Bun 1.4.5 (a7733435cf40429e3b35c36072769df2052b80f1)",
+      "platform": "darwin/arm64",
+      "reference": {
+        "path": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+        "version": "7.1.1-rc",
+        "sha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "native": {
+          "path": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/@typescript/typescript-darwin-arm64/lib/tsc",
+          "sha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469"
+        }
+      },
+      "candidate": {
+        "path": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+        "version": "Version 7.1.1-rc",
+        "sha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "native": {
+          "path": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/@typescript/typescript-darwin-arm64/lib/tsc",
+          "sha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469"
+        }
+      }
+    }
+  },
+  "totals": {
+    "cases": 28,
+    "ran": 28,
+    "skipped": 0,
+    "passCases": 28,
+    "fpFreeCases": 28,
+    "fpCases": 0,
+    "fpTotal": 0,
+    "misanchorCases": 0,
+    "misanchorTotal": 0,
+    "expectTotal": 76,
+    "hitTotal": 76,
+    "missTotal": 0,
+    "messageMismatch": 0,
+    "coverage": 1
+  },
+  "comparison": {
+    "compatibility": {
+      "pass": 28,
+      "fail": 0,
+      "unknown": 0
+    },
+    "strict": {
+      "pass": 4,
+      "fail": 0,
+      "unknown": 24
+    },
+    "fields": {
+      "code": {
+        "equal": 28,
+        "different": 0,
+        "unavailable": 0
+      },
+      "severity": {
+        "equal": 28,
+        "different": 0,
+        "unavailable": 0
+      },
+      "location": {
+        "equal": 28,
+        "different": 0,
+        "unavailable": 0
+      },
+      "width": {
+        "equal": 4,
+        "different": 0,
+        "unavailable": 24
+      },
+      "message": {
+        "equal": 28,
+        "different": 0,
+        "unavailable": 0
+      },
+      "messageChain": {
+        "equal": 4,
+        "different": 0,
+        "unavailable": 24
+      },
+      "related": {
+        "equal": 4,
+        "different": 0,
+        "unavailable": 24
+      },
+      "attributes": {
+        "equal": 4,
+        "different": 0,
+        "unavailable": 24
+      },
+      "count": {
+        "equal": 28,
+        "different": 0,
+        "unavailable": 0
+      },
+      "order": {
+        "equal": 28,
+        "different": 0,
+        "unavailable": 0
+      },
+      "output": {
+        "equal": 28,
+        "different": 0,
+        "unavailable": 0
+      }
+    }
+  },
+  "byClass": {
+    "expect:no-errors": {
+      "cases": 4,
+      "ran": 4,
+      "skipped": 0,
+      "fpCases": 0,
+      "fpTotal": 0,
+      "expectTotal": 0,
+      "hitTotal": 0,
+      "missTotal": 0,
+      "misanchorCases": 0,
+      "misanchorTotal": 0,
+      "compatibility": {
+        "pass": 4,
+        "fail": 0,
+        "unknown": 0
+      },
+      "strict": {
+        "pass": 4,
+        "fail": 0,
+        "unknown": 0
+      },
+      "coverage": null
+    },
+    "files:single": {
+      "cases": 28,
+      "ran": 28,
+      "skipped": 0,
+      "fpCases": 0,
+      "fpTotal": 0,
+      "expectTotal": 76,
+      "hitTotal": 76,
+      "missTotal": 0,
+      "misanchorCases": 0,
+      "misanchorTotal": 0,
+      "compatibility": {
+        "pass": 28,
+        "fail": 0,
+        "unknown": 0
+      },
+      "strict": {
+        "pass": 4,
+        "fail": 0,
+        "unknown": 24
+      },
+      "coverage": 1
+    },
+    "suite:compiler": {
+      "cases": 22,
+      "ran": 22,
+      "skipped": 0,
+      "fpCases": 0,
+      "fpTotal": 0,
+      "expectTotal": 60,
+      "hitTotal": 60,
+      "missTotal": 0,
+      "misanchorCases": 0,
+      "misanchorTotal": 0,
+      "compatibility": {
+        "pass": 22,
+        "fail": 0,
+        "unknown": 0
+      },
+      "strict": {
+        "pass": 4,
+        "fail": 0,
+        "unknown": 18
+      },
+      "coverage": 1
+    },
+    "suite:conformance": {
+      "cases": 6,
+      "ran": 6,
+      "skipped": 0,
+      "fpCases": 0,
+      "fpTotal": 0,
+      "expectTotal": 16,
+      "hitTotal": 16,
+      "missTotal": 0,
+      "misanchorCases": 0,
+      "misanchorTotal": 0,
+      "compatibility": {
+        "pass": 6,
+        "fail": 0,
+        "unknown": 0
+      },
+      "strict": {
+        "pass": 0,
+        "fail": 0,
+        "unknown": 6
+      },
+      "coverage": 1
+    }
+  },
+  "byCode": {
+    "fp": [],
+    "miss": []
+  },
+  "skips": [],
+  "samples": {
+    "fp": [],
+    "miss": [],
+    "messageDiff": []
+  }
+}
