@@ -2,10 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { aggregateOfficialProjects, officialProgramHeadline } from "../scripts/official-project-aggregate.ts";
 import { verifyOfficialInventory, type OfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
 import { sha256 } from "../src/provenance.ts";
 import { compareDiagnostics } from "../src/comparison.ts";
+import { TS71RC_LOCAL_PROGRAM, ts71LocalProgramProjectionSha256 } from "../scripts/official-ts71-local-program-pins.ts";
+import lock from "../config/official-ts71-reference.json" with { type: "json" };
+import rcEmbedded from "../config/evidence/ts71rc/embedded-config-gaps.json" with { type: "json" };
+import rcMapper from "../config/evidence/ts71rc/content-mapper-gaps.json" with { type: "json" };
+import rcCheckOrder from "../config/evidence/ts71rc/check-order-gaps.json" with { type: "json" };
 
 const entries = ["a", "b", "c"].map((id): OfficialInventoryEntry => ({ id, suite: "compiler", source: `compiler/${id}.ts`,
   sourceSha256: "0".repeat(64), status: "enumerated", runnerSkipReason: null,
@@ -399,3 +405,49 @@ test("official exclusions retain their IDs and reasons without changing candidat
     ]);
   });
 });
+
+
+function rcLocalSummaryBytes() {
+  return gunzipSync(readFileSync(new URL("../config/evidence/ts71rc/local-program-summary-darwin-arm64.json.gz", import.meta.url)), {
+    maxOutputLength: 16 * 1024 * 1024,
+  });
+}
+
+test("RC local Program pins bind the real aggregate and every registered invocation gap", () => {
+  const compressed = readFileSync(new URL("../config/evidence/ts71rc/local-program-summary-darwin-arm64.json.gz", import.meta.url));
+  const raw = rcLocalSummaryBytes();
+  expect(sha256(compressed)).toBe(TS71RC_LOCAL_PROGRAM.compressedSha256);
+  expect(sha256(raw)).toBe(TS71RC_LOCAL_PROGRAM.summarySha256);
+  expect(sha256(compressed)).toBe(lock.rc.localProgram.compressedSha256);
+  expect(sha256(raw)).toBe(lock.rc.localProgram.summarySha256);
+  expect(sha256(readFileSync(new URL("../scripts/official-project-suite.ts", import.meta.url)))).toBe(TS71RC_LOCAL_PROGRAM.suiteScriptSha256);
+  expect(sha256(readFileSync(new URL("../scripts/official-project-aggregate.ts", import.meta.url)))).toBe(TS71RC_LOCAL_PROGRAM.aggregateScriptSha256);
+  const summary = JSON.parse(raw.toString("utf8"));
+  expect(summary).toMatchObject({ inventoryHash: lock.rc.program.inventorySha256, shards: 16, matchedIds: 14118, errors: [],
+    coverage: { records: 14118, restored: 13984, executed: 13843, compared: 13843, rejected: 0, crashed: 0, timedOut: 0,
+      uncovered: 275, byStage: { input: 134, invocation: 141, reference: 0, diagnostics: 0 } },
+    verdicts: { pass: 13838, fail: 5 },
+    evidence: { candidate: TS71RC_LOCAL_PROGRAM.candidate, parsedInputsSha256: lock.rc.program.inventorySha256 },
+    executableCategories: [{ name: "compiler", instances: 7459 }, { name: "conformance", instances: 6659 }] });
+  expect(summary.records).toHaveLength(14118);
+  expect(summary.runnerExclusions).toHaveLength(1763);
+  expect(ts71LocalProgramProjectionSha256(summary.records)).toBe(TS71RC_LOCAL_PROGRAM.projectionSha256);
+  const rows = new Map(summary.records.map((row: { id: string }) => [row.id, row]));
+  for (const row of [...rcEmbedded.cases, ...rcMapper.cases]) {
+    expect(rows.get(row.id)).toMatchObject({ coverage: { result: "uncovered", stage: "invocation", restored: true, executed: false }, verdict: null });
+  }
+  for (const row of rcCheckOrder.cases) {
+    expect(rows.get(row.id)).toMatchObject({ coverage: { result: "uncovered", stage: "input", restored: false, executed: false }, verdict: null });
+  }
+});
+
+const rcShards = process.env.TSC_TS71_RC_SHARDS;
+const rcAggregateCheckout = process.env.TSC_TS71_RC_CHECKOUT;
+test.skipIf(!rcShards || !rcAggregateCheckout)("independently reaggregates the exact RC local summary from all 16 shards", () => {
+  const inventoryBytes = gunzipSync(readFileSync(new URL("../config/evidence/ts71rc/program.json.gz", import.meta.url)), {
+    maxOutputLength: 64 * 1024 * 1024,
+  });
+  const inventory = verifyOfficialInventory(JSON.parse(inventoryBytes.toString("utf8")), "rc");
+  const actual = aggregateOfficialProjects(inventory, sha256(inventoryBytes), rcShards!, 16, rcAggregateCheckout!);
+  expect(`${JSON.stringify(actual, null, 2)}\n`).toBe(rcLocalSummaryBytes().toString("utf8"));
+}, 120_000);

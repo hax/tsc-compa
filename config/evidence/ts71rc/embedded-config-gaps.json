@@ -1,0 +1,3593 @@
+{
+  "schema": "tsc-compa-official-invocation-gaps",
+  "release": "rc",
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "typescriptVersion": "7.1.1-rc",
+  "inventorySha256": "29e74d776e498f00b22bca632c498302761d8681f7bd3d335a5203fbfb033c66",
+  "kind": "embedded-config",
+  "comparisonInstances": 0,
+  "observations": {
+    "caseCount": 100,
+    "sourceCount": 97
+  },
+  "cases": [
+    {
+      "id": "compiler/allowJsCrossMonorepoPackage.ts#default",
+      "source": "compiler/allowJsCrossMonorepoPackage.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/packages/main/index.ts"
+      ],
+      "compilerOptions": {
+        "checkJs": true,
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/packages/main/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json"
+      ]
+    },
+    {
+      "id": "compiler/commonJsIsolatedModules.ts#default",
+      "source": "compiler/commonJsIsolatedModules.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "isolatedModules": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/foo",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/commonSourceDirectory.ts#default",
+      "source": "compiler/commonSourceDirectory.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/app/index.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "mapRoot": "myMapRoot",
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/app/bin",
+        "skipDefaultLibCheck": true,
+        "sourceMap": true,
+        "sourceRoot": "mySourceRoot",
+        "target": 2,
+        "typeRoots": [
+          "/types"
+        ],
+        "configFilePath": "/app/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js",
+        "sourcemap.txt"
+      ]
+    },
+    {
+      "id": "compiler/commonSourceDirectory_dts.ts#default",
+      "source": "compiler/commonSourceDirectory_dts.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5011
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/commonSourceDirectory_dts.errors.txt",
+        "sha256": "ca91c177f658f09f50c153c786e26abe14ff5a6fa6b4f94b7b7c85904c60a5d5",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/app/lib/bar.d.ts",
+        "/app/src/index.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "mapRoot": "myMapRoot",
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/app/bin",
+        "skipDefaultLibCheck": true,
+        "sourceMap": true,
+        "sourceRoot": "mySourceRoot",
+        "target": 2,
+        "configFilePath": "/app/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js",
+        "sourcemap.txt"
+      ]
+    },
+    {
+      "id": "compiler/compositeWithNodeModulesSourceFile.ts#default",
+      "source": "compiler/compositeWithNodeModulesSourceFile.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/foo/test.ts"
+      ],
+      "compilerOptions": {
+        "composite": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/configFileExtendsAsList.ts#default",
+      "source": "compiler/configFileExtendsAsList.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        7006,
+        2454
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/configFileExtendsAsList.errors.txt",
+        "sha256": "1a19a2b3ff789a71e6b5b008aa74181adee1c3865fac22a7c9adaea18afc1e3f",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "noImplicitAny": true,
+        "strictNullChecks": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitJsReExportDefault.ts#default",
+      "source": "compiler/declarationEmitJsReExportDefault.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/index.mjs"
+      ],
+      "compilerOptions": {
+        "checkJs": true,
+        "emitDeclarationOnly": true,
+        "declaration": true,
+        "module": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitReexportedSymlinkReference.ts#default",
+      "source": "compiler/declarationEmitReexportedSymlinkReference.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/monorepo/pkg3/src/index.ts",
+        "/.src/monorepo/pkg3/src/keys.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/monorepo/pkg3/dist",
+        "rootDir": "/.src/monorepo/pkg3/src",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "esModuleInterop": true,
+        "configFilePath": "/.src/monorepo/pkg3/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitReexportedSymlinkReference2.ts#default",
+      "source": "compiler/declarationEmitReexportedSymlinkReference2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/monorepo/pkg3/src/index.ts",
+        "/.src/monorepo/pkg3/src/keys.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/monorepo/pkg3/dist",
+        "rootDir": "/.src/monorepo/pkg3/src",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "esModuleInterop": true,
+        "configFilePath": "/.src/monorepo/pkg3/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitReexportedSymlinkReference3.ts#default",
+      "source": "compiler/declarationEmitReexportedSymlinkReference3.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2883
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/declarationEmitReexportedSymlinkReference3.errors.txt",
+        "sha256": "48a3fd0a54c34ecc74c71c3323e986cbc648a4e9e3c9ebfb3dac9b722f3b09e3",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/monorepo/pkg3/src/index.ts",
+        "/.src/monorepo/pkg3/src/keys.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/monorepo/pkg3/dist",
+        "rootDir": "/.src/monorepo/pkg3/src",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "esModuleInterop": true,
+        "configFilePath": "/.src/monorepo/pkg3/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitSubpathImportsReexport.ts#default",
+      "source": "compiler/declarationEmitSubpathImportsReexport.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/packages/a/src/re_export.ts",
+        "/packages/a/src/index.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/packages/a/dist",
+        "rootDir": "/packages/a/src",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/packages/a/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitToDeclarationDirWithCompositeOption.ts#default",
+      "source": "compiler/declarationEmitToDeclarationDirWithCompositeOption.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/foo/test.ts"
+      ],
+      "compilerOptions": {
+        "composite": true,
+        "declarationDir": "/foo/out",
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitToDeclarationDirWithDeclarationOption.ts#default",
+      "source": "compiler/declarationEmitToDeclarationDirWithDeclarationOption.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/foo/test.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "declarationDir": "/foo/out",
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitToDeclarationDirWithoutCompositeAndDeclarationOptions.ts#default",
+      "source": "compiler/declarationEmitToDeclarationDirWithoutCompositeAndDeclarationOptions.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5069
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/declarationEmitToDeclarationDirWithoutCompositeAndDeclarationOptions.errors.txt",
+        "sha256": "872ff1ebd406db6c41654c9a35dd64ef8baf1ec0b6d5796474e281feba90c020",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/foo/test.ts"
+      ],
+      "compilerOptions": {
+        "declarationDir": "/foo/out",
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/declarationEmitWithComposite.ts#default",
+      "source": "compiler/declarationEmitWithComposite.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/foo/test.ts"
+      ],
+      "compilerOptions": {
+        "composite": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/foo/out",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/defaultRootDirExternalFiles.ts#default",
+      "source": "compiler/defaultRootDirExternalFiles.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6059,
+        5011
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/defaultRootDirExternalFiles.errors.txt",
+        "sha256": "8ba884c9ce395abe3fed549b9a4876e18959c23447dc1469b7b2d60fb32d956a",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/project/src/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/project/example",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/project/example/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/defaultRootDirInheritedInclude.ts#default",
+      "source": "compiler/defaultRootDirInheritedInclude.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5011,
+        6059
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/defaultRootDirInheritedInclude.errors.txt",
+        "sha256": "9112b0948dcee6207627ec85c25339e6bffea2bad5e7090568988bb79ee69f04",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/project/src/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/project/lib",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/project/example/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/deprecatedCompilerOptions1.ts#default",
+      "source": "compiler/deprecatedCompilerOptions1.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6046,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deprecatedCompilerOptions1.errors.txt",
+        "sha256": "9927d81d3f01467dd19984c5358018d25f3bb5862751a020be93261c08e39783",
+        "runnerDiagnosticCount": 8
+      },
+      "rootFiles": [
+        "/foo/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/deprecatedCompilerOptions2.ts#default",
+      "source": "compiler/deprecatedCompilerOptions2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6046,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deprecatedCompilerOptions2.errors.txt",
+        "sha256": "fd2fae6b9fd75f6cd9a462ec35bc261d7fbab04c8d93d2cdbfb6470670ea59bd",
+        "runnerDiagnosticCount": 8
+      },
+      "rootFiles": [
+        "/foo/a.ts"
+      ],
+      "compilerOptions": {
+        "ignoreDeprecations": "5.0",
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/deprecatedCompilerOptions3.ts#default",
+      "source": "compiler/deprecatedCompilerOptions3.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6046,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deprecatedCompilerOptions3.errors.txt",
+        "sha256": "8cb10c17328829c6475b83eef42ff69e14ac983053f1ba2b0f5c78a673edbebb",
+        "runnerDiagnosticCount": 8
+      },
+      "rootFiles": [
+        "/foo/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/deprecatedCompilerOptions4.ts#default",
+      "source": "compiler/deprecatedCompilerOptions4.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6046,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deprecatedCompilerOptions4.errors.txt",
+        "sha256": "d4a13903977293633749acd7fc462460c5ebe1624f61e2678d67a3c987ae42f4",
+        "runnerDiagnosticCount": 8
+      },
+      "rootFiles": [
+        "/foo/a.ts"
+      ],
+      "compilerOptions": {
+        "ignoreDeprecations": "5.0",
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/deprecatedCompilerOptions5.ts#default",
+      "source": "compiler/deprecatedCompilerOptions5.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6046,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deprecatedCompilerOptions5.errors.txt",
+        "sha256": "d4a13903977293633749acd7fc462460c5ebe1624f61e2678d67a3c987ae42f4",
+        "runnerDiagnosticCount": 8
+      },
+      "rootFiles": [
+        "/foo/a.ts"
+      ],
+      "compilerOptions": {
+        "ignoreDeprecations": "5.0",
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/deprecatedCompilerOptions6.ts#default",
+      "source": "compiler/deprecatedCompilerOptions6.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6046,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023,
+        5023
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deprecatedCompilerOptions6.errors.txt",
+        "sha256": "afda436c89457f980dcc0c2d3b9b6215b278e76f6b4fdb44743004a1f69f693d",
+        "runnerDiagnosticCount": 8
+      },
+      "rootFiles": [
+        "/foo/a.ts"
+      ],
+      "compilerOptions": {
+        "ignoreDeprecations": "5.1",
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/foo/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/dtsEmitTripleSlashAvoidUnnecessaryResolutionMode.ts#default",
+      "source": "compiler/dtsEmitTripleSlashAvoidUnnecessaryResolutionMode.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/app.mts"
+      ],
+      "compilerOptions": {
+        "emitDeclarationOnly": true,
+        "declaration": true,
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "types": [],
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/incrementalConfig.ts#default",
+      "source": "compiler/incrementalConfig.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "incremental": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/inheritedOutputDirectoryRoot.ts#default",
+      "source": "compiler/inheritedOutputDirectoryRoot.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5011
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/inheritedOutputDirectoryRoot.errors.txt",
+        "sha256": "beba03e2ac38248873b8de63e6011ee01dccb80b5b7b7e3e6fa18874f2fae7c6",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/project/src/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/project/dist",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/project/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/libTypeScriptOverrideSimpleConfig.ts#default",
+      "source": "compiler/libTypeScriptOverrideSimpleConfig.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2304
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/libTypeScriptOverrideSimpleConfig.errors.txt",
+        "sha256": "cbf11969b2758e9b47b648e7e7d63159a5cc1ecb8a6c948bfe64cefefd2edc9c",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/somepath/index.ts"
+      ],
+      "compilerOptions": {
+        "libReplacement": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/somepath/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/libTypeScriptSubfileResolvingConfig.ts#default",
+      "source": "compiler/libTypeScriptSubfileResolvingConfig.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2304
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/libTypeScriptSubfileResolvingConfig.errors.txt",
+        "sha256": "f9e94372ab559aed6ceb119b1625bd6ac3ebd5a84edbb35ea161fc309634d448",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/somepath/index.ts"
+      ],
+      "compilerOptions": {
+        "libReplacement": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/somepath/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/maxNodeModuleJsDepthDefaultsToZero.ts#default",
+      "source": "compiler/maxNodeModuleJsDepthDefaultsToZero.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/maxNodeModuleJsDepthDefaultsToZero.errors.txt",
+        "sha256": "6dce37b90a6300c58e4c1488b1590deb272d62d5eab5ec71b74ee1a3a9e9e12a",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/typings/index.d.ts",
+        "/index.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "module": 1,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "outDir": "/bin",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "trace.json"
+      ]
+    },
+    {
+      "id": "compiler/moduleResolutionWithSymlinks_notInNodeModules.ts#default",
+      "source": "compiler/moduleResolutionWithSymlinks_notInNodeModules.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/app.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/src/bin",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/moduleResolutionWithSymlinks_referenceTypes.ts#default",
+      "source": "compiler/moduleResolutionWithSymlinks_referenceTypes.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/app.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "typeRoots": [],
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/networkPathReferences.ts#default",
+      "source": "compiler/networkPathReferences.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5116,
+        5116,
+        5116,
+        5116,
+        5116
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/networkPathReferences.errors.txt",
+        "sha256": "8489c0137e0b10d621ddd2991d2e0c8ed2a28872f4484009bc4825f44cf40898",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/share/types.d.ts",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "remote": [
+            "//server/share/remote.d.ts",
+            "./share/types.d.ts"
+          ],
+          "local": [
+            "/??/../share/types.d.ts"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "pathsBasePath": "/"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/noEmitAndComposite.ts#default",
+      "source": "compiler/noEmitAndComposite.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "composite": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/noEmitAndCompositeListFilesOnly.ts#default",
+      "source": "compiler/noEmitAndCompositeListFilesOnly.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "composite": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json",
+        "listFilesOnly": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/noEmitAndIncremental.ts#default",
+      "source": "compiler/noEmitAndIncremental.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "incremental": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/noEmitAndIncrementalListFilesOnly.ts#default",
+      "source": "compiler/noEmitAndIncrementalListFilesOnly.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "incremental": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json",
+        "listFilesOnly": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/nodeColonModuleResolution2.ts#default",
+      "source": "compiler/nodeColonModuleResolution2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a/b/main.ts"
+      ],
+      "compilerOptions": {
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "fake:thing": [
+            "./node_modules/fake/thing"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/a/b/tsconfig.json",
+        "pathsBasePath": "/a/b"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/nodeNextPackageSelfNameWithOutDirDeclDirComposite.ts#default",
+      "source": "compiler/nodeNextPackageSelfNameWithOutDirDeclDirComposite.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.ts"
+      ],
+      "compilerOptions": {
+        "composite": true,
+        "declarationDir": "/.src/types",
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/dist",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/nodeNextPackageSelfNameWithOutDirDeclDirCompositeNestedDirs.ts#default",
+      "source": "compiler/nodeNextPackageSelfNameWithOutDirDeclDirCompositeNestedDirs.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.ts",
+        "/.src/src/thing.ts"
+      ],
+      "compilerOptions": {
+        "composite": true,
+        "declarationDir": "/.src/types",
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/dist",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/nodeNextPackageSelfNameWithOutDirDeclDirNestedDirs.ts#default",
+      "source": "compiler/nodeNextPackageSelfNameWithOutDirDeclDirNestedDirs.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.ts",
+        "/.src/src/thing.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "declarationDir": "/.src/types",
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/dist",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/packageJsonImportsWildcardNoCrash.ts#default",
+      "source": "compiler/packageJsonImportsWildcardNoCrash.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/src/a.ts",
+        "/.src/src/b.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "moduleResolution": 99,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "outDir": "/.src/dist",
+        "rootDir": "/.src/src",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": []
+    },
+    {
+      "id": "compiler/packageJsonImportsWildcardTsExtensionError.ts#default",
+      "source": "compiler/packageJsonImportsWildcardTsExtensionError.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5097
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/packageJsonImportsWildcardTsExtensionError.errors.txt",
+        "sha256": "4ad3be48752cc03526d854e355449f5fe1d940e4668324e802fb02e1b3db17dc",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/src/foo.ts",
+        "/.src/src/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "moduleResolution": 99,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "outDir": "/.src/dist",
+        "rootDir": "/.src/src",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "compiler/pathMappingBasedModuleResolution1_node.ts#default",
+      "source": "compiler/pathMappingBasedModuleResolution1_node.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5090,
+        5090
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/pathMappingBasedModuleResolution1_node.errors.txt",
+        "sha256": "c99a5767808199a543cadf4f482c6c7b6abb76b7355180a843a00ff41703d784",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "c:/root/f1.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "*": [
+            "*",
+            "generated/*"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "c:/root/tsconfig.json",
+        "pathsBasePath": "c:/root"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/pathMappingBasedModuleResolution6_classic.ts#default",
+      "source": "compiler/pathMappingBasedModuleResolution6_classic.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "c:/root/src/file1.ts",
+        "c:/root/src/file2.d.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "rootDirs": [
+          "c:/root/src",
+          "c:/root/generated/src"
+        ],
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "c:/root/src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/pathMappingBasedModuleResolution6_node.ts#default",
+      "source": "compiler/pathMappingBasedModuleResolution6_node.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "c:/root/src/file1.ts",
+        "c:/root/src/file2/index.d.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "rootDirs": [
+          "c:/root/src",
+          "c:/root/generated/src"
+        ],
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "c:/root/src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/pathMappingWithoutBaseUrl1.ts#default",
+      "source": "compiler/pathMappingWithoutBaseUrl1.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/project/lib/p1/index.ts",
+        "/project/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "p1": [
+            "./lib/p1"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/project/tsconfig.json",
+        "pathsBasePath": "/project"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/pathMappingWithoutBaseUrl2.ts#default",
+      "source": "compiler/pathMappingWithoutBaseUrl2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/project/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "p1": [
+            "./lib/p1"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/project/tsconfig.json",
+        "pathsBasePath": "/other"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/pathsAliasTrailingSlashConflictWithAtTypes.ts#default",
+      "source": "compiler/pathsAliasTrailingSlashConflictWithAtTypes.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/app.ts"
+      ],
+      "compilerOptions": {
+        "module": 200,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "paths": {
+          "react": [
+            "./node_modules/preact/compat/"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json",
+        "pathsBasePath": "/.src"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json"
+      ]
+    },
+    {
+      "id": "compiler/pathsEntryReferencesDtsViaTsExtensionNoCrash.ts#default",
+      "source": "compiler/pathsEntryReferencesDtsViaTsExtensionNoCrash.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/named-import.ts"
+      ],
+      "compilerOptions": {
+        "module": 200,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "paths": {
+          "some-path": [
+            "./some-path/index.ts"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/.src/tsconfig.json",
+        "pathsBasePath": "/.src"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/pathsValidation5.ts#default",
+      "source": "compiler/pathsValidation5.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2882,
+        5090,
+        5090,
+        5090
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/pathsValidation5.errors.txt",
+        "sha256": "2ca630f8b61120b79fe011f859bbd42f26ac2feddfe7f123e99c5282460575f5",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/.src/src/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "@interface/*": [
+            "src/interface/*"
+          ],
+          "@blah": [
+            "blah"
+          ],
+          "@humbug/*": [
+            "*/generated"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json",
+        "pathsBasePath": "/.src"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/patternAmbientModuleResolvedEmptyModule.ts#default",
+      "source": "compiler/patternAmbientModuleResolvedEmptyModule.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        1192,
+        2322,
+        2322,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/patternAmbientModuleResolvedEmptyModule.errors.txt",
+        "sha256": "2c7f0d1aac9edbfa1d6c633f5ae4dbe98373069bb35ff382586b156f59bf7d34",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/ambient.d.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "paths": {
+          "x.svelte": [
+            "./stub.d.ts"
+          ]
+        },
+        "rootDirs": [
+          "/src",
+          "/generated"
+        ],
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "pathsBasePath": "/"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "compiler/patternAmbientModuleResolvedScript.ts#default",
+      "source": "compiler/patternAmbientModuleResolvedScript.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2306,
+        2306,
+        2306,
+        2306
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/patternAmbientModuleResolvedScript.errors.txt",
+        "sha256": "c577aa015489ea79b51fe1e4c5168819fb7575a8db9780c376e5a891e2328389",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/ambient.d.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "paths": {
+          "x.svelte": [
+            "./stub.d.ts"
+          ]
+        },
+        "rootDirs": [
+          "/src",
+          "/generated"
+        ],
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "pathsBasePath": "/"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "compiler/patternAmbientModuleResolvedScriptWithoutPaths.ts#default",
+      "source": "compiler/patternAmbientModuleResolvedScriptWithoutPaths.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2306,
+        2306,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/patternAmbientModuleResolvedScriptWithoutPaths.errors.txt",
+        "sha256": "5676f4cf1d7c1e8b221968a771b8e96d1cd11c2078dc6bfab7051ea335553c55",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/ambient.d.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "rootDirs": [
+          "/src",
+          "/generated"
+        ],
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "compiler/processingDiagnostic.ts#default",
+      "source": "compiler/processingDiagnostic.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2688
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/processingDiagnostic.errors.txt",
+        "sha256": "5802f4eaf3c57eb2b66689d69a5772a4ced3868ad4593d6f545ff823c46bf091",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/processingDiagnosticSkipLibCheck.ts#default",
+      "source": "compiler/processingDiagnosticSkipLibCheck.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/processingDiagnosticTsIgnore.ts#default",
+      "source": "compiler/processingDiagnosticTsIgnore.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/resolutionCandidateFromPackageJsonField1.ts#default",
+      "source": "compiler/resolutionCandidateFromPackageJsonField1.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/@angular/core/index.ts",
+        "/.src/@angular/core/testing/test.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "@angular/*": [
+            "./@angular/*"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json",
+        "pathsBasePath": "/.src"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/resolutionCandidateFromPackageJsonField2.ts#default",
+      "source": "compiler/resolutionCandidateFromPackageJsonField2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5097
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/resolutionCandidateFromPackageJsonField2.errors.txt",
+        "sha256": "674ea1629efbf96a678c2eab4d6276f4105d98f012b87eb274f92354833c6636",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/dist/bar.ts",
+        "/.src/types/main.d.ts",
+        "/.src/test.ts"
+      ],
+      "compilerOptions": {
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "paths": {
+          "foo/*": [
+            "./dist/*"
+          ],
+          "baz/*.ts": [
+            "./types/*.d.ts"
+          ]
+        },
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json",
+        "pathsBasePath": "/.src"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/selfNameAndImportsEmitInclusion.ts#default",
+      "source": "compiler/selfNameAndImportsEmitInclusion.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rootDir": "/src",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/sideEffectImports2.ts#noimplicitany=false,nouncheckedsideeffectimports=false",
+      "source": "compiler/sideEffectImports2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "noImplicitAny": false,
+        "noUncheckedSideEffectImports": false,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/sideEffectImports2.ts#noimplicitany=false,nouncheckedsideeffectimports=true",
+      "source": "compiler/sideEffectImports2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "noImplicitAny": false,
+        "noUncheckedSideEffectImports": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/sideEffectImports2.ts#noimplicitany=true,nouncheckedsideeffectimports=false",
+      "source": "compiler/sideEffectImports2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "noImplicitAny": true,
+        "noUncheckedSideEffectImports": false,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/sideEffectImports2.ts#noimplicitany=true,nouncheckedsideeffectimports=true",
+      "source": "compiler/sideEffectImports2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "noImplicitAny": true,
+        "noUncheckedSideEffectImports": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/subpathImportDeclarationEmit.ts#default",
+      "source": "compiler/subpathImportDeclarationEmit.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rootDir": "/src",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/subpathImportsJS.ts#default",
+      "source": "compiler/subpathImportsJS.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/subpath.ts",
+        "/src/index.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rootDir": "/src",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/symbolLinkDeclarationEmitModuleNamesRootDir.ts#default",
+      "source": "compiler/symbolLinkDeclarationEmitModuleNamesRootDir.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/monorepo/core/src/application.ts",
+        "/monorepo/core/src/usage.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/monorepo/core/dist",
+        "rootDir": "/monorepo/core",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/monorepo/core/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/symbolLinkDeclarationEmitModuleNamesRootDir_promoted.ts#default",
+      "source": "compiler/symbolLinkDeclarationEmitModuleNamesRootDir_promoted.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/monorepo/core/src/application.ts",
+        "/monorepo/core/src/usage.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/monorepo/core/dist",
+        "rootDir": "/monorepo/core",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/monorepo/core/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/symlinkedPackageReachedRelativelyIsNotExternalLibrary.ts#default",
+      "source": "compiler/symlinkedPackageReachedRelativelyIsNotExternalLibrary.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/a.ts",
+        "/src/b.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/src/out",
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tsconfigExtendsPackageJsonExportsWildcard.ts#default",
+      "source": "compiler/tsconfigExtendsPackageJsonExportsWildcard.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2454
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tsconfigExtendsPackageJsonExportsWildcard.errors.txt",
+        "sha256": "bd96bc7bf19a94aab78890df64f81ca850fc79d5040b29ece428aae9d8a8d9e2",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "compiler/tsconfigMalformedNonObject.ts#default",
+      "source": "compiler/tsconfigMalformedNonObject.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2688
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tsconfigMalformedNonObject.errors.txt",
+        "sha256": "f8662a1b16d6083c3a30855c47f0c8972d6405fbd5ea85ff3beee844f475d476",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/index.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "types": [
+          "nonexistent"
+        ],
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tsconfigMapOptionsAreCaseInsensitive.ts#default",
+      "source": "compiler/tsconfigMapOptionsAreCaseInsensitive.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/other.ts",
+        "/.src/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tsconfigRootdirInclude.ts#default",
+      "source": "compiler/tsconfigRootdirInclude.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        6059,
+        1005
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tsconfigRootdirInclude.errors.txt",
+        "sha256": "5ee2153601e4539d6ebd0496a4fed89dbee759a8b209d7efead5687d006ca9a5",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/src1/main.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "rootDir": "/.src/src2",
+        "stableTypeOrdering": true,
+        "strictNullChecks": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tsconfigSimpleTest.ts#default",
+      "source": "compiler/tsconfigSimpleTest.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tsconfigSimpleTest.errors.txt",
+        "sha256": "f0573b9819a85901e22e2ac166e4adcbb1f57d6e1d145b72ec50b576c7a0854a",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/foo.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strictNullChecks": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tslibImportDefaultHelperCommonJS.ts#default",
+      "source": "compiler/tslibImportDefaultHelperCommonJS.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2343,
+        2343
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tslibImportDefaultHelperCommonJS.errors.txt",
+        "sha256": "9bfc13dd5bae3287b585915b5f690bd066ba6c41499b3fd8ef8b218dc3486eae",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/main.ts",
+        "/combined.ts",
+        "/dependency.ts"
+      ],
+      "compilerOptions": {
+        "importHelpers": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tslibMissingHelper.ts#default",
+      "source": "compiler/tslibMissingHelper.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2343,
+        2343
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tslibMissingHelper.errors.txt",
+        "sha256": "6ba5e04f9b4e1a0fecefbcceee709434facd22ffb41c02b0008d72f5586a4b99",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/package1/index.ts",
+        "/package2/index.ts"
+      ],
+      "compilerOptions": {
+        "importHelpers": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tslibMultipleMissingHelper.ts#default",
+      "source": "compiler/tslibMultipleMissingHelper.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2343,
+        2343,
+        2343,
+        2343
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tslibMultipleMissingHelper.errors.txt",
+        "sha256": "e089ecf9f93b6335a5529fe34c19b376e7ec8ffc02232b3d81b6161559f80cfe",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/package1/index.ts",
+        "/package1/other.ts",
+        "/package2/index.ts"
+      ],
+      "compilerOptions": {
+        "importHelpers": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/tslibNotFoundDifferentModules.ts#default",
+      "source": "compiler/tslibNotFoundDifferentModules.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2354
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/tslibNotFoundDifferentModules.errors.txt",
+        "sha256": "674e5ed3518bca9de2cfc0cf650889982e3db1b6ed9829762d5527e009240b7c",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/package1/index.ts",
+        "/package2/index.ts"
+      ],
+      "compilerOptions": {
+        "importHelpers": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/typeRootsFromMultipleNodeModulesDirectories.ts#default",
+      "source": "compiler/typeRootsFromMultipleNodeModulesDirectories.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/foo/bar/a.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "types": [
+          "*"
+        ],
+        "configFilePath": "/foo/bar/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/typeRootsFromNodeModulesInParentDirectory.ts#default",
+      "source": "compiler/typeRootsFromNodeModulesInParentDirectory.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/a.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "types": [
+          "*"
+        ],
+        "configFilePath": "/src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/declarationEmit/typesVersionsDeclarationEmit.ambient.ts#default",
+      "source": "conformance/declarationEmit/typesVersionsDeclarationEmit.ambient.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/declarationEmit/typesVersionsDeclarationEmit.multiFile.ts#default",
+      "source": "conformance/declarationEmit/typesVersionsDeclarationEmit.multiFile.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/declarationEmit/typesVersionsDeclarationEmit.multiFileBackReferenceToSelf.ts#default",
+      "source": "conformance/declarationEmit/typesVersionsDeclarationEmit.multiFileBackReferenceToSelf.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2305
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/typesVersionsDeclarationEmit.multiFileBackReferenceToSelf.errors.txt",
+        "sha256": "4abf375201539dcb63c75e44c7d464248030a30bb08bb0399b591555e4aa1f3e",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/declarationEmit/typesVersionsDeclarationEmit.multiFileBackReferenceToUnmapped.ts#default",
+      "source": "conformance/declarationEmit/typesVersionsDeclarationEmit.multiFileBackReferenceToUnmapped.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/moduleResolution/bundler/bundlerOptionsCompat.ts#default",
+      "source": "conformance/moduleResolution/bundler/bundlerOptionsCompat.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5095,
+        5109
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/bundlerOptionsCompat.errors.txt",
+        "sha256": "d6401ce0c7c4d4dfdb71298612791cecd6c3eab7fb5e946f3226534e6c33fae7",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/index.ts"
+      ],
+      "compilerOptions": {
+        "module": 199,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "conformance/moduleResolution/resolutionModeTripleSlash1.ts#default",
+      "source": "conformance/moduleResolution/resolutionModeTripleSlash1.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2552
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/resolutionModeTripleSlash1.errors.txt",
+        "sha256": "919b746f24df43b3f159de837d42429938183aa2933c17a7c319a80fd86b3cb1",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/app.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "types": [],
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "conformance/moduleResolution/resolutionModeTripleSlash2.ts#default",
+      "source": "conformance/moduleResolution/resolutionModeTripleSlash2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2304
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/resolutionModeTripleSlash2.errors.txt",
+        "sha256": "949386808dcda7ff20fcaf075e906e51c81d2bc10ed97a09f779db0f10055f16",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/app.ts"
+      ],
+      "compilerOptions": {
+        "emitDeclarationOnly": true,
+        "declaration": true,
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "types": [],
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/moduleResolution/resolutionModeTripleSlash3.ts#default",
+      "source": "conformance/moduleResolution/resolutionModeTripleSlash3.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2552
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/resolutionModeTripleSlash3.errors.txt",
+        "sha256": "5f984204ea7042dedce78bd36d412ce90dc89ddce7ad12711893e62a9178a42c",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/app.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "types": [],
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt"
+      ]
+    },
+    {
+      "id": "conformance/moduleResolution/typesVersions.ambientModules.ts#default",
+      "source": "conformance/moduleResolution/typesVersions.ambientModules.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/moduleResolution/typesVersions.multiFile.ts#default",
+      "source": "conformance/moduleResolution/typesVersions.multiFile.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "traceResolution": true,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/node/allowJs/nodeAllowJsPackageSelfName2.ts#default",
+      "source": "conformance/node/allowJs/nodeAllowJsPackageSelfName2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/foo.js",
+        "/test/foo.js"
+      ],
+      "compilerOptions": {
+        "checkJs": true,
+        "emitDeclarationOnly": true,
+        "declaration": true,
+        "declarationDir": "/types",
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "rootDir": "/",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/references/library-reference-13.ts#default",
+      "source": "conformance/references/library-reference-13.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a/types/jquery/index.d.ts",
+        "/a/b/consumer.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "typeRoots": [
+          "/a/types"
+        ],
+        "types": [
+          "jquery"
+        ],
+        "configFilePath": "/a/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/references/library-reference-6.ts#default",
+      "source": "conformance/references/library-reference-6.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/src/foo.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsLookup1.ts#default",
+      "source": "conformance/typings/typingsLookup1.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        5024
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/typingsLookup1.errors.txt",
+        "sha256": "10fa59fbe56f8f7e4776a71a2567352809b4d45ea06d210324a9235447f5b3c1",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsLookup2.ts#default",
+      "source": "conformance/typings/typingsLookup2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsLookup3.ts#default",
+      "source": "conformance/typings/typingsLookup3.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2688,
+        5024
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/typingsLookup3.errors.txt",
+        "sha256": "c394c8325a46181243cf117a8ea0b4090df77166ad4bc06c21807b2f6533d7fe",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "types": [
+          "*"
+        ],
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsLookup4.ts#default",
+      "source": "conformance/typings/typingsLookup4.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts"
+      ],
+      "compilerOptions": {
+        "jsx": 2,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "traceResolution": true,
+        "configFilePath": "/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "trace.json",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsSuggestion1.ts#default",
+      "source": "conformance/typings/typingsSuggestion1.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2591
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/typingsSuggestion1.errors.txt",
+        "sha256": "4cbb28e28f6bc2fd2efd8b47d56ef5c70443c82311f51d05d98693383f265146",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "types": [],
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsSuggestion2.ts#default",
+      "source": "conformance/typings/typingsSuggestion2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2591
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/typingsSuggestion2.errors.txt",
+        "sha256": "132c70ec34d9f9a6db4b6f8226ddf8e398f7a7233cb63623d30b4a47f7e3171a",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsSuggestionBun1.ts#default",
+      "source": "conformance/typings/typingsSuggestionBun1.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2868
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/typingsSuggestionBun1.errors.txt",
+        "sha256": "f3a6356db4d7cbb63a5203eeeb338dc0f50e34cf3d7edf571741dd34c62b7c9c",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "types": [],
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "conformance/typings/typingsSuggestionBun2.ts#default",
+      "source": "conformance/typings/typingsSuggestionBun2.ts",
+      "status": "uncovered",
+      "reason": "official embedded-config Program invocation is not available through the public API",
+      "officialDiagnosticCodes": [
+        2868
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/typingsSuggestionBun2.errors.txt",
+        "sha256": "35e13c2549777b84339b63c60ec09855466a68e6adbf1de6237ccce407d4b19a",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2,
+        "configFilePath": "/.src/tsconfig.json"
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    }
+  ]
+}

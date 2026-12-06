@@ -7,10 +7,27 @@ import type { ApiDiagnosticResponse } from "./adapters/ts7-api.ts";
 
 export const OFFICIAL_INVENTORY_SCHEMA = "tsc-compa-official-inventory";
 export const OFFICIAL_INVENTORY_VERSION = 1;
-export const OFFICIAL_RUNNER_COMMIT = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a";
-export const OFFICIAL_TS_VERSION = "7.1.0-beta";
+export const OFFICIAL_INVENTORY_RELEASES = {
+  beta: { runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", typescriptVersion: "7.1.0-beta" },
+  rc: { runnerCommit: "75280642094620aaa7fa01077be1f456d0178655", typescriptVersion: "7.1.1-rc" },
+} as const;
+export type OfficialInventoryRelease = keyof typeof OFFICIAL_INVENTORY_RELEASES;
+export const OFFICIAL_RUNNER_COMMIT = OFFICIAL_INVENTORY_RELEASES.beta.runnerCommit;
+export const OFFICIAL_TS_VERSION = OFFICIAL_INVENTORY_RELEASES.beta.typescriptVersion;
 export const OFFICIAL_REFERENCE_ROOT = "tsc/testdata/baselines/reference";
 export const OFFICIAL_SUITES = ["compiler", "conformance"] as const;
+
+export function officialInventoryRelease(value: string): OfficialInventoryRelease {
+  if (value !== "beta" && value !== "rc") throw new Error(`Unknown official inventory release: ${value}`);
+  return value;
+}
+
+export function officialInventoryReleaseForCommit(commit: string): OfficialInventoryRelease {
+  const found = (Object.keys(OFFICIAL_INVENTORY_RELEASES) as OfficialInventoryRelease[])
+    .find((key) => OFFICIAL_INVENTORY_RELEASES[key].runnerCommit === commit);
+  if (found === undefined) throw new Error(`Unknown official runner commit: ${commit}`);
+  return found;
+}
 
 export type OfficialSuite = typeof OFFICIAL_SUITES[number];
 export type OfficialInventoryStatus = "enumerated" | "skipped-by-runner";
@@ -86,8 +103,8 @@ export interface OfficialInventory {
   schema: typeof OFFICIAL_INVENTORY_SCHEMA;
   version: typeof OFFICIAL_INVENTORY_VERSION;
   authority: {
-    runnerCommit: typeof OFFICIAL_RUNNER_COMMIT;
-    typescriptVersion: typeof OFFICIAL_TS_VERSION;
+    runnerCommit: string;
+    typescriptVersion: string;
     referenceRoot: typeof OFFICIAL_REFERENCE_ROOT;
     enumeration: "official-runner-probe";
     /** True only when the probe's declared suites exactly match enumeration. */
@@ -228,13 +245,15 @@ export function parseRunnerDiagnostics(value: unknown, field = "diagnostics", de
 }
 
 /** Validate a machine-readable inventory and reject duplicate or unstable IDs. */
-export function verifyOfficialInventory(value: unknown): OfficialInventory {
+export function verifyOfficialInventory(value: unknown, release?: OfficialInventoryRelease): OfficialInventory {
   const root = object(value, "inventory");
   if (root.schema !== OFFICIAL_INVENTORY_SCHEMA) fail("schema");
   if (root.version !== OFFICIAL_INVENTORY_VERSION) fail("version");
   const authority = object(root.authority, "authority");
-  if (authority.runnerCommit !== OFFICIAL_RUNNER_COMMIT) fail("authority.runnerCommit is not the pinned commit");
-  if (authority.typescriptVersion !== OFFICIAL_TS_VERSION) fail("authority.typescriptVersion is not the pinned package");
+  const selectedRelease = release ?? officialInventoryReleaseForCommit(string(authority.runnerCommit, "authority.runnerCommit"));
+  const expectedRelease = OFFICIAL_INVENTORY_RELEASES[selectedRelease];
+  if (authority.runnerCommit !== expectedRelease.runnerCommit) fail(`authority.runnerCommit is not the pinned ${selectedRelease} commit`);
+  if (authority.typescriptVersion !== expectedRelease.typescriptVersion) fail(`authority.typescriptVersion is not the pinned ${selectedRelease} package`);
   if (authority.referenceRoot !== OFFICIAL_REFERENCE_ROOT) fail("authority.referenceRoot");
   if (authority.enumeration !== "official-runner-probe") fail("authority.enumeration");
   if (!Array.isArray(authority.expectedSuites) || JSON.stringify(authority.expectedSuites) !== JSON.stringify(OFFICIAL_SUITES)) fail("authority.expectedSuites");
@@ -346,7 +365,7 @@ export function verifyOfficialInventory(value: unknown): OfficialInventory {
   if (verified && parsedSummary.enumeratedInstances === 0) fail("verified inventory cannot be empty");
   return {
     schema: OFFICIAL_INVENTORY_SCHEMA, version: OFFICIAL_INVENTORY_VERSION,
-    authority: { runnerCommit: OFFICIAL_RUNNER_COMMIT, typescriptVersion: OFFICIAL_TS_VERSION, referenceRoot: OFFICIAL_REFERENCE_ROOT,
+    authority: { runnerCommit: expectedRelease.runnerCommit, typescriptVersion: expectedRelease.typescriptVersion, referenceRoot: OFFICIAL_REFERENCE_ROOT,
       enumeration: "official-runner-probe", verified, expectedSuites: [...OFFICIAL_SUITES], sourceGlob, categories: parsedCategories, unsupportedSuites },
     summary: parsedSummary, entries,
   };

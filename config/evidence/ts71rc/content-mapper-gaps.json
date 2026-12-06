@@ -1,0 +1,1642 @@
+{
+  "schema": "tsc-compa-official-invocation-gaps",
+  "release": "rc",
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "typescriptVersion": "7.1.1-rc",
+  "inventorySha256": "29e74d776e498f00b22bca632c498302761d8681f7bd3d335a5203fbfb033c66",
+  "kind": "content-mapper",
+  "comparisonInstances": 0,
+  "observations": {
+    "caseCount": 41,
+    "sourceCount": 31
+  },
+  "cases": [
+    {
+      "id": "compiler/contentMapperAliasDiagnostic.ts#default",
+      "source": "compiler/contentMapperAliasDiagnostic.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2304
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/expression.lisp"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperDeclarationEmit.ts#default",
+      "source": "compiler/contentMapperDeclarationEmit.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/component.y.z",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "declarationMap": true,
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js",
+        "sourcemap.txt"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperDeclarationEmitFailure.ts#default",
+      "source": "compiler/contentMapperDeclarationEmitFailure.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18069
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/component.vue"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "declarationMap": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js",
+        "sourcemap.txt"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperDiagnosticDirectives.ts#default",
+      "source": "compiler/contentMapperDiagnosticDirectives.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2578,
+        2578,
+        1109,
+        2322,
+        2578,
+        1000
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 6
+      },
+      "rootFiles": [
+        "/widget.box"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": []
+    },
+    {
+      "id": "compiler/contentMapperDiagnostics.ts#default",
+      "source": "compiler/contentMapperDiagnostics.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2322,
+        2322,
+        1000
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/widget.box"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperFilteredDynamicImport.ts#disabledynamicimportextensionrewriting=false,module=commonjs",
+      "source": "compiler/contentMapperFilteredDynamicImport.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18133,
+        18133,
+        18133,
+        18133,
+        18133,
+        18133
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperFilteredDynamicImport(disabledynamicimportextensionrewriting=false,module=commonjs).errors.txt",
+        "sha256": "3c47756e7b25e43e8074e184f9275c15503a742a23ac69e19e22dcc9ed342b9c",
+        "runnerDiagnosticCount": 6
+      },
+      "rootFiles": [
+        "/data.toml",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "disableDynamicImportExtensionRewriting": false,
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperFilteredDynamicImport.ts#disabledynamicimportextensionrewriting=false,module=preserve",
+      "source": "compiler/contentMapperFilteredDynamicImport.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18133,
+        18133,
+        18133,
+        18133,
+        18133,
+        18133
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperFilteredDynamicImport(disabledynamicimportextensionrewriting=false,module=preserve).errors.txt",
+        "sha256": "3c47756e7b25e43e8074e184f9275c15503a742a23ac69e19e22dcc9ed342b9c",
+        "runnerDiagnosticCount": 6
+      },
+      "rootFiles": [
+        "/data.toml",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "disableDynamicImportExtensionRewriting": false,
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperFilteredDynamicImport.ts#disabledynamicimportextensionrewriting=true,module=commonjs",
+      "source": "compiler/contentMapperFilteredDynamicImport.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/data.toml",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "disableDynamicImportExtensionRewriting": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperFilteredDynamicImport.ts#disabledynamicimportextensionrewriting=true,module=preserve",
+      "source": "compiler/contentMapperFilteredDynamicImport.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/data.toml",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "disableDynamicImportExtensionRewriting": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperIncludeDeclarationFallback.ts#allowarbitraryextensions=false,module=nodenext",
+      "source": "compiler/contentMapperIncludeDeclarationFallback.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        6263,
+        18140
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperIncludeDeclarationFallback(allowarbitraryextensions=false,module=nodenext).errors.txt",
+        "sha256": "6cf681973c57c685b76b7a1e396e7e126f866186599bbb7ff0ef42184717155a",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/src/local.svelte",
+        "/src/local.d.svelte.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": false,
+        "module": 199,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperIncludeDeclarationFallback.ts#allowarbitraryextensions=false,module=preserve",
+      "source": "compiler/contentMapperIncludeDeclarationFallback.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        6263,
+        18140
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperIncludeDeclarationFallback(allowarbitraryextensions=false,module=preserve).errors.txt",
+        "sha256": "6cf681973c57c685b76b7a1e396e7e126f866186599bbb7ff0ef42184717155a",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/src/local.svelte",
+        "/src/local.d.svelte.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": false,
+        "module": 200,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperIncludeDeclarationFallback.ts#allowarbitraryextensions=true,module=nodenext",
+      "source": "compiler/contentMapperIncludeDeclarationFallback.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18140
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperIncludeDeclarationFallback(allowarbitraryextensions=true,module=nodenext).errors.txt",
+        "sha256": "4fe9391998d23794bcb442bec8687e8967358f909ff3f8eeb488247bdbc18a37",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/src/local.svelte",
+        "/src/local.d.svelte.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": true,
+        "module": 199,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperIncludeDeclarationFallback.ts#allowarbitraryextensions=true,module=preserve",
+      "source": "compiler/contentMapperIncludeDeclarationFallback.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18140
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperIncludeDeclarationFallback(allowarbitraryextensions=true,module=preserve).errors.txt",
+        "sha256": "4fe9391998d23794bcb442bec8687e8967358f909ff3f8eeb488247bdbc18a37",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/src/local.svelte",
+        "/src/local.d.svelte.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": true,
+        "module": 200,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperInvalidDiagnosticDirectives.ts#default",
+      "source": "compiler/contentMapperInvalidDiagnosticDirectives.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18069,
+        18069,
+        18069,
+        18069,
+        18069
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/invalidRange.invalidrange",
+        "/invalidPolicy.invalidpolicy",
+        "/expectWithoutUnusedDiagnostic.expectmissing",
+        "/invalidUnusedDiagnosticIndex.invalidunusedindex",
+        "/overlap.overlap"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": []
+    },
+    {
+      "id": "compiler/contentMapperInvalidExtension.ts#default",
+      "source": "compiler/contentMapperInvalidExtension.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18069
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/component.box"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": []
+    },
+    {
+      "id": "compiler/contentMapperModuleFormat.ts#default",
+      "source": "compiler/contentMapperModuleFormat.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18125,
+        18125,
+        18125
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/src/expected-esm.esm",
+        "/src/expected-cjs.cbox",
+        "/src/package-inferred.box"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 199,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir": "/src",
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperModuleSuffixes.ts#default",
+      "source": "compiler/contentMapperModuleSuffixes.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2307
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperModuleSuffixes.errors.txt",
+        "sha256": "4a16ca5418511a1e9da84ce9a1a8cdc3cc6166684aa446d3b5c6c7f3f3d0bbb8",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "module": 99,
+        "moduleResolution": 100,
+        "moduleSuffixes": [
+          ".web",
+          ""
+        ],
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "traceResolution": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "trace.json"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensions.ts#default",
+      "source": "compiler/contentMapperOutputExtensions.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/Widget.y.z",
+        "/typed.ts",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "declarationMap": true,
+        "module": 200,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir": "/",
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js",
+        "sourcemap.txt"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsCollision.ts#default",
+      "source": "compiler/contentMapperOutputExtensionsCollision.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        5056
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsCollision.errors.txt",
+        "sha256": "6bbb29c870f72d982eef1e17692d278b4a455b47d79f9ea9f66f27e93c13abf1",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/component.astro",
+        "/component.ts"
+      ],
+      "compilerOptions": {
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsImportHelpers.ts#module=commonjs",
+      "source": "compiler/contentMapperOutputExtensionsImportHelpers.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2807,
+        2807
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsImportHelpers(module=commonjs).errors.txt",
+        "sha256": "1d47f692b433f5228a922f1ae8a2b326566d2ba90f9da9879edd0dfed69fec80",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "importHelpers": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsImportHelpers.ts#module=preserve",
+      "source": "compiler/contentMapperOutputExtensionsImportHelpers.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2807,
+        2807
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsImportHelpers(module=preserve).errors.txt",
+        "sha256": "1d47f692b433f5228a922f1ae8a2b326566d2ba90f9da9879edd0dfed69fec80",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "importHelpers": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsImportHelpersCompatible.ts#module=commonjs",
+      "source": "compiler/contentMapperOutputExtensionsImportHelpersCompatible.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "importHelpers": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsImportHelpersCompatible.ts#module=preserve",
+      "source": "compiler/contentMapperOutputExtensionsImportHelpersCompatible.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "importHelpers": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsImportHelpersFiltered.ts#module=commonjs",
+      "source": "compiler/contentMapperOutputExtensionsImportHelpersFiltered.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18133,
+        18133
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsImportHelpersFiltered(module=commonjs).errors.txt",
+        "sha256": "a06b95aa43957edcce63b6ee9a1fd1def53904989a5b16a088847768a0f7c76d",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "importHelpers": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsImportHelpersFiltered.ts#module=preserve",
+      "source": "compiler/contentMapperOutputExtensionsImportHelpersFiltered.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18133,
+        18133
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsImportHelpersFiltered(module=preserve).errors.txt",
+        "sha256": "a06b95aa43957edcce63b6ee9a1fd1def53904989a5b16a088847768a0f7c76d",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts",
+        "/require.js",
+        "/globals.d.ts"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "importHelpers": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsNoReverseResolution.ts#default",
+      "source": "compiler/contentMapperOutputExtensionsNoReverseResolution.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2307
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsNoReverseResolution.errors.txt",
+        "sha256": "8c2efbaddde9f4776cacae3d01575605082ce8cfac5dd624dcb21506ce4f1ac1",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 200,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsOverlap.ts#default",
+      "source": "compiler/contentMapperOutputExtensionsOverlap.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/Widget.z",
+        "/Widget.y.z",
+        "/Widget.identity.y.z",
+        "/Widget.unmapped.y.z",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir": "/",
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsOverride.ts#default",
+      "source": "compiler/contentMapperOutputExtensionsOverride.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/Card.astro",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsRequiresRewrite.ts#default",
+      "source": "compiler/contentMapperOutputExtensionsRequiresRewrite.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18120
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsRequiresRewrite.errors.txt",
+        "sha256": "00420386c8a514700af2e4762484b84a35da339965cf14693a17f96fef346855",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/Card.astro"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsResolutionDependentRewrite.ts#default",
+      "source": "compiler/contentMapperOutputExtensionsResolutionDependentRewrite.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18139,
+        18139,
+        18139,
+        2876,
+        18139,
+        18139,
+        18139
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsResolutionDependentRewrite.errors.txt",
+        "sha256": "164c401423cffe79e6d62b1588dfa3602725258ec6153609af0c4f9f24ad984b",
+        "runnerDiagnosticCount": 7
+      },
+      "rootFiles": [
+        "/generated/root.toml",
+        "/src/suffixed.native.toml",
+        "/generated/allowed/blob.toml",
+        "/generated/second/blob.part.toml",
+        "/generated/blob.identity",
+        "/generated/declaration.d.toml.ts",
+        "/src/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": true,
+        "declaration": true,
+        "module": 200,
+        "moduleResolution": 100,
+        "moduleSuffixes": [
+          ".native",
+          ""
+        ],
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "rootDirs": [
+          "/src",
+          "/generated"
+        ],
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsTypeOnlyUnsafeRewrite.ts#declaration=false",
+      "source": "compiler/contentMapperOutputExtensionsTypeOnlyUnsafeRewrite.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2876,
+        2876,
+        2876,
+        2876,
+        2876,
+        2876
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsTypeOnlyUnsafeRewrite(declaration=false).errors.txt",
+        "sha256": "0cc96b99db3d259d40af70ffbae92386d98f79d528bc522002a5a5dc91f9c648",
+        "runnerDiagnosticCount": 6
+      },
+      "rootFiles": [
+        "/components.astro/index.ts",
+        "/native.ts/index.ts",
+        "/actual.astro",
+        "/ambient.d.astro.ts",
+        "/existing.d.ts",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": true,
+        "declaration": false,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir": "/",
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsTypeOnlyUnsafeRewrite.ts#declaration=true",
+      "source": "compiler/contentMapperOutputExtensionsTypeOnlyUnsafeRewrite.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2876,
+        2876,
+        2876,
+        2876,
+        2876,
+        2876,
+        2876,
+        2876,
+        2876
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsTypeOnlyUnsafeRewrite(declaration=true).errors.txt",
+        "sha256": "c09f5a8fdd636d81bc980b926ed5574ee4dd768059b46366d2067456288c0a65",
+        "runnerDiagnosticCount": 9
+      },
+      "rootFiles": [
+        "/components.astro/index.ts",
+        "/native.ts/index.ts",
+        "/actual.astro",
+        "/ambient.d.astro.ts",
+        "/existing.d.ts",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": true,
+        "declaration": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir": "/",
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperOutputExtensionsUnsafeRewrite.ts#default",
+      "source": "compiler/contentMapperOutputExtensionsUnsafeRewrite.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2876,
+        2876,
+        2877
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperOutputExtensionsUnsafeRewrite.errors.txt",
+        "sha256": "744cf3687d5c9ae06efc17b5086ac085db7b74ab12b74309855c05733e37c650",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/components.astro/index.ts",
+        "/actual.astro",
+        "/ambient.d.astro.ts",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "allowArbitraryExtensions": true,
+        "module": 200,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/dist",
+        "paths": {
+          "alias": [
+            "./actual.astro"
+          ]
+        },
+        "rewriteRelativeImportExtensions": true,
+        "skipDefaultLibCheck": true,
+        "target": 99,
+        "configFilePath": "/tsconfig.json",
+        "pathsBasePath": "/",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperPerFileExtension.ts#default",
+      "source": "compiler/contentMapperPerFileExtension.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/script.box",
+        "/component.box"
+      ],
+      "compilerOptions": {
+        "jsx": 1,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": []
+    },
+    {
+      "id": "compiler/contentMapperSupplementalDiagnostics.ts#default",
+      "source": "compiler/contentMapperSupplementalDiagnostics.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2304,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperSupplementalDiagnostics.errors.txt",
+        "sha256": "cc46019ceab6587f2a2d9cc9e68443a18fd89c7c1ac735b2732d0ce347c74492",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/component.astro"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperSupplementalFileCollision.ts#default",
+      "source": "compiler/contentMapperSupplementalFileCollision.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        18069
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/component.astro",
+        "/component.astro.0.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperSupplementalGlobals.ts#default",
+      "source": "compiler/contentMapperSupplementalGlobals.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.vue",
+        "/b.vue",
+        "/extra.d.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperSupplementalModule.ts#default",
+      "source": "compiler/contentMapperSupplementalModule.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contentMapperSupplementalModule.errors.txt",
+        "sha256": "8899f005f98bc0504533e509fb6f4f8dbf13355c4bd0c938a14215b8981ca4ad",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/component.vue"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperSymlink.ts#default",
+      "source": "compiler/contentMapperSymlink.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/app.box",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    },
+    {
+      "id": "compiler/contentMapperSynthesizedUnusedDiagnostics.ts#default",
+      "source": "compiler/contentMapperSynthesizedUnusedDiagnostics.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [
+        6133
+      ],
+      "reference": {
+        "status": "official-run-diagnostics",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/widget.box"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "noUnusedLocals": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": []
+    },
+    {
+      "id": "compiler/contentMapperTransform.ts#default",
+      "source": "compiler/contentMapperTransform.ts",
+      "status": "uncovered",
+      "reason": "the public API does not provide the official in-process content-mapper host",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/app.box",
+        "/main.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "moduleResolution": 100,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7,
+        "configFilePath": "/tsconfig.json",
+        "runExternalCode": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ]
+    }
+  ]
+}

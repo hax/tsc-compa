@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { API } from "typescript-7-1/async";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
 import { checkCompositeEmit, checkEmitSections, overlayOptionsFromSettings, virtualInheritedConfig } from "../scripts/official-ts71-config-overlay.ts";
@@ -6,6 +8,8 @@ import { bindingBaselineSections } from "../scripts/official-ts71-overlay-bindin
 import type { ProjectInput } from "../src/project-input.ts";
 import { sha256 } from "../src/provenance.ts";
 import embeddedScope from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
+import lock from "../config/official-ts71-reference.json" with { type: "json" };
+import { readPublishedRcOverlayLedger, rcOverlayPublication } from "../scripts/official-ts71-overlay-public.ts";
 
 const original = { path: "project/tsconfig.json", text: '{"compilerOptions":{"strictNullChecks":true},"files":["a.ts"]}' };
 const input: ProjectInput = { cwd: "project", files: [original, { path: "project/a.ts", text: "const v: string = undefined;" }],
@@ -191,5 +195,44 @@ test.skipIf(!pinnedCheckout)("checks verified assertions, and records all 97 off
     expect(byId.get("conformance/moduleResolution/bundler/bundlerOptionsCompat.ts#default")).toMatchObject({ status: "unverified",
       diagnosticsMatch: false, expectedDiagnostics: [{ file: "/tsconfig.json", code: 5095 }, { file: "/tsconfig.json", code: 5109 }],
       actualDiagnostics: [{ file: "/tsconfig-cli.json", code: 5095 }, { file: "/tsconfig-cli.json", code: 5109 }] });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 60_000);
+
+
+test("RC overlay evidence keeps all 100 IDs and distinguishes diagnostics from verified assertions", () => {
+  const compressed = readFileSync(new URL("../config/evidence/ts71rc/embedded-config-overlay-darwin-arm64.json.gz", import.meta.url));
+  expect(sha256(compressed)).toBe(lock.rc.overlay.compressedSha256);
+  expect(sha256(gunzipSync(compressed))).toBe(lock.rc.overlay.rawSha256);
+  expect(rcOverlayPublication).toMatchObject({ rawSha256: lock.rc.overlay.rawSha256,
+    scriptSha256: lock.rc.overlay.scriptSha256, platform: lock.rc.overlay.platform });
+  const { report, summary } = readPublishedRcOverlayLedger();
+  expect(report).toMatchObject({ release: { version: "7.1.1-rc", adapter: "typescript-7-1/async" },
+    runnerCommit: lock.rc.typescriptCommit, inventorySha256: lock.rc.program.inventorySha256,
+    officialInstances: 100, selected: 100, verified: 29, diagnosticsExecuted: 87, diagnosticsMatched: 78,
+    originalInvocation: false, coverageComplete: false });
+  expect(summary).toEqual({ total: 100, verified: 29, diagnosticsOnly: 49, diagnosticsDifferent: 9, beforeDiagnostics: 13 });
+  const rows = report.rows as { id: string }[];
+  for (const name of ["patternAmbientModuleResolvedEmptyModule", "patternAmbientModuleResolvedScript",
+    "patternAmbientModuleResolvedScriptWithoutPaths"]) {
+    expect(rows.find((row) => row.id === `compiler/${name}.ts#default`)).toMatchObject({
+      status: "unverified", diagnosticsExecuted: true, diagnosticsMatch: true,
+    });
+  }
+});
+
+const rcOverlayCheckout = process.env.TSC_TS71_RC_OVERLAY_CHECKOUT;
+test.skipIf(!rcOverlayCheckout)("reproduces the exact RC overlay ledger from the pinned RC checkout", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const root = mkdtempSync(join(tmpdir(), "tsc-rc-overlay-tests-"));
+  const output = join(root, "report.json");
+  try {
+    const script = fileURLToPath(new URL("../scripts/official-ts71-config-overlay.ts", import.meta.url));
+    execFileSync(process.execPath, [script, rcOverlayCheckout!, output, "--all-embedded", "--release=rc"]);
+    const expected = gunzipSync(readFileSync(new URL("../config/evidence/ts71rc/embedded-config-overlay-darwin-arm64.json.gz", import.meta.url)));
+    expect(readFileSync(output).equals(expected)).toBeTrue();
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 60_000);
