@@ -23,7 +23,7 @@ function effectiveRcProbe(inventory: RcInventory): Buffer {
   for (const [beta, rc] of Object.values(sourceHashes)) text = text.replace(beta, rc);
   const bytes = Buffer.from(text);
   if (sha256(bytes) !== inventory.probeSha256 || inventory.probeTemplateSha256 !== sha256(readFileSync(PROBE_SOURCE)) ||
-      inventory.sources?.find(({ path }) => path === probeKey)?.sha256 !== inventory.probeSha256) {
+      inventory.sources?.find(({ path }) => path === probeKey)?.sha256 !== inventory.probeTemplateSha256) {
     throw new Error("RC effective probe cannot be reproduced from the checked-in template");
   }
   return bytes;

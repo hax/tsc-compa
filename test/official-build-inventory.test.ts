@@ -36,7 +36,9 @@ test("RC Watch manifest and effective probe are rebound to the projected invento
   expect(sha256(probe)).toBe(buildLock.rc.probeSha256);
   expect(probe.toString("utf8")).toContain(buildLock.rc.typescriptCommit);
   expect(inventory.sources.find((row: { path: string }) => row.path.endsWith("official-cli-inventory-probe_test.go.txt")).sha256)
-    .toBe(buildLock.rc.probeSha256);
+    .toBe(buildLock.rc.probeTemplateSha256);
+  expect(inventory.probeSha256).toBe(buildLock.rc.probeSha256);
+  expect(inventory.probeTemplateSha256).toBe(buildLock.rc.probeTemplateSha256);
 });
 
 test("RC Build captures retain exact initial and final symlink evidence", () => {

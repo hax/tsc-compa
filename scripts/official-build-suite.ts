@@ -55,7 +55,9 @@ export function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: st
   const probeKey = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
   const probeSha256 = release === "rc" ? buildLock.rc.probeSha256 : sha256(inventoryBytes) === referenceLock.build.projectedSha256
     ? referenceLock.build.probeSha256 : sha256(readFileSync(PROBE_SOURCE));
-  if (sources.get(probeKey) !== probeSha256 || sources.size !== observerSources.length + 1) {
+  const sourceProbeSha256 = release === "rc" ? (inventory as CliInventoryEvidence & { probeTemplateSha256?: string }).probeTemplateSha256 : probeSha256;
+  if (sources.get(probeKey) !== sourceProbeSha256 || sources.size !== observerSources.length + 1 ||
+      (release === "rc" && (inventory as CliInventoryEvidence & { probeSha256?: string }).probeSha256 !== probeSha256)) {
     throw new Error("Build inventory does not identify the exact capture probe");
   }
   for (const path of observerSources) {
