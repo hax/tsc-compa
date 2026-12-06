@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { fingerprint, observe, probeEvidence, type Point } from "../scripts/version-probes.ts";
+import { ANCHOR_ALIASES, ANCHORS, fingerprint, observe, probeEvidence, type Point } from "../scripts/version-probes.ts";
+import { TS71_RELEASES } from "../src/ts71-release.ts";
 import type { CaseOutcome, Diagnostic } from "../src/types.ts";
 
 const point: Point = ["probe.ts", 2, 3, "error", 2345];
@@ -8,6 +9,13 @@ const ok: CaseOutcome = { id: "probe", status: "ok", exitCode: 0, diagnostics: [
 const evidence = (outcome: CaseOutcome, adapter: "tsc-cli" | "bun-check" = "tsc-cli") => probeEvidence(outcome, ["probe.ts"], adapter);
 
 describe("TS version probe observations", () => {
+  test("keeps the TS7 anchor on the separate Beta backend after RC becomes active", () => {
+    expect(ANCHORS.ts7).toBe(TS71_RELEASES.beta.npmVersion);
+    expect(ANCHOR_ALIASES.ts7).toBe(TS71_RELEASES.beta.packageAlias);
+    expect(ANCHOR_ALIASES.ts7).toBe("typescript-7-1-beta");
+    expect(ANCHOR_ALIASES.ts7).not.toBe(TS71_RELEASES.rc.packageAlias);
+  });
+
   test("retains file, UTF-16 position, severity, exact code and multiplicity; not wording or order", () => {
     const other: Point = ["other.ts", 1, 1, "warning", 2741];
     const actual = fingerprint([{ ...diag, message: "differs" }, { file: "other.ts", line: 0, col: 0, severity: "warning", code: 2741 }, diag]);

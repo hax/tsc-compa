@@ -48,11 +48,11 @@ for f in cases.json evidence.json; do diff -u "config/curated-difference-v1/$f" 
 
 要**只跑 33 个目标配置**，或派发公开单候选运行，使用 [CI 文档的精选样本命令](../../docs/CI.md#精选差异样本-v1单候选重跑与六方对照)。下列旧命令用于核对源文件及其同级配置。
 
-先按 [CI 文档](../../docs/CI.md#本地-ts7-官方结果文件对照)获取测试集和设置 `TS71_CASES`；其提交必须匹配 `inputs.json`，同时要保留配套的官方 `.errors.txt`。先用官方 TS7 CLI 做参考自检；换候选时按 `evidence.json` 选择对应的固定版本、适配器、`candidateArgs` 和 `prepared.environment`。特别是 tsz 使用正式 `v0.1.75` 的 GNU x64 Release，须设置 `TSZ_USE_EMBEDDED_LIBS=1`；不要用主分支的 cargo pin 替代。最可靠的归档复核仍是上一节的产物重建。
+先按 [CI 文档](../../docs/CI.md#本地-ts7-官方结果文件对照)获取测试集和设置 `TS71_CASES`；其提交必须匹配 `inputs.json`，同时要保留配套的官方 `.errors.txt`。v1 的 TS7 参考和官方候选固定为 `7.1.0-beta`，必须使用独立的 `typescript-7-1-beta` 后端，不能用已切换到 RC 的 `typescript-7-1` 代替。先用官方 TS7 CLI 做参考自检；换候选时按 `evidence.json` 选择对应的固定版本、适配器、`candidateArgs` 和 `prepared.environment`。特别是 tsz 使用正式 `v0.1.75` 的 GNU x64 Release，须设置 `TSZ_USE_EMBEDDED_LIBS=1`；不要用主分支的 cargo pin 替代。最可靠的归档复核仍是上一节的产物重建。
 
 ```bash
 OUT=.cache/curated-v1/local-ts7
-ADAPTER=tsc-cli:node_modules/typescript-7-1/bin/tsc
+ADAPTER=tsc-cli:node_modules/typescript-7-1-beta/bin/tsc
 TSC_COMPA_ADAPTER_ARGS='' bun src/run.ts --baseline 7.1.0-beta-official \
   --corpus "$TS71_CASES" --cases config/curated-difference-v1/cases.json \
   --expectation-source official-baseline --mode official --option-strategy aligned \
