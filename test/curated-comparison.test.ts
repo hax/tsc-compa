@@ -3,9 +3,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { curatedComparisonHtml, loadCuratedComparison, stageCuratedComparison, suiteId } from "../scripts/curated-comparison.ts";
-import { REPO_ROOT } from "../src/baselines.ts";
+import { baseline as publicEvaluationBaseline } from "../scripts/full-compatibility.ts";
+import { curatedBaseline, curatedCorpus, curatedTargets } from "../scripts/public-evaluation-curated.ts";
+import { corpusRefOf, findBaseline, loadBaselines, REPO_ROOT } from "../src/baselines.ts";
+import { ACTIVE_TS71_RELEASE, TS71_RELEASES } from "../src/ts71-release.ts";
 
 const data = loadCuratedComparison();
+
+test("curated v1 execution stays on the Beta corpus and backend after RC becomes active", () => {
+  expect(ACTIVE_TS71_RELEASE).toBe(TS71_RELEASES.rc);
+  expect(curatedBaseline).toBe(TS71_RELEASES.beta.officialBaselineId);
+  expect(publicEvaluationBaseline).toBe(curatedBaseline);
+  expect(curatedCorpus).toBe(`microsoft/TypeScript@${TS71_RELEASES.beta.officialCorpusCommit}`);
+  const config = loadBaselines();
+  const definition = findBaseline(config, curatedBaseline);
+  expect(definition.tsc).toBe(`node_modules/${TS71_RELEASES.beta.packageAlias}/bin/tsc`);
+  expect(corpusRefOf(config, definition)).toBe(curatedCorpus);
+  expect(data.scope).toMatchObject({ baseline: curatedBaseline, corpus: curatedCorpus });
+  expect(curatedTargets()).toHaveLength(33);
+  const readme = readFileSync(join(REPO_ROOT, "config", suiteId, "README.md"), "utf8");
+  expect(readme).toContain("ADAPTER=tsc-cli:node_modules/typescript-7-1-beta/bin/tsc");
+  expect(readme).not.toContain("ADAPTER=tsc-cli:node_modules/typescript-7-1/bin/tsc");
+});
 
 test("public-format snapshot keeps the 33 selected configurations, skips, and calibration separate", () => {
   expect(data.suite).toMatchObject({ id: "curated-difference-v1", status: "draft" });

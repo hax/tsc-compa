@@ -7,9 +7,11 @@ import { TscCliAdapter } from "../src/adapters/tsc-cli.ts";
 import { REPO_ROOT } from "../src/baselines.ts";
 import { toTscArgs } from "../src/case.ts";
 import { identifyTool, sha256 } from "../src/provenance.ts";
+import { TS71_RELEASES } from "../src/ts71-release.ts";
 import type { Adapter, CaseInput, CaseOutcome, CompilerOptions, Diagnostic, Severity } from "../src/types.ts";
 
-export const ANCHORS = { ts6: "6.0.3", ts7: "7.1.0-beta" } as const;
+export const ANCHORS = { ts6: "6.0.3", ts7: TS71_RELEASES.beta.npmVersion } as const;
+export const ANCHOR_ALIASES = { ts6: "typescript-6-0", ts7: TS71_RELEASES.beta.packageAlias } as const;
 type Anchor = keyof typeof ANCHORS;
 type ProbeAdapter = "bun-check" | "tsc-cli";
 // 1-based UTF-16 coordinates, like the CLI. Do not normalize diagnostic codes.
@@ -113,7 +115,8 @@ async function check(adapter: Adapter, input: CaseInput, kind: ProbeAdapter): Pr
   }
 }
 
-function configuredAnchor(key: Anchor, alias: string) {
+function configuredAnchor(key: Anchor) {
+  const alias = ANCHOR_ALIASES[key];
   const tool = identifyTool(join(REPO_ROOT, "node_modules", alias, "bin/tsc"));
   const version = ANCHORS[key];
   if (!tool?.sha256 || tool.version !== `Version ${version}`) {
@@ -144,8 +147,8 @@ const evidenceText = (evidence: Evidence): string => evidence.status === "checke
 async function main() {
   const { values } = parseArgs({ options: { candidate: { type: "string" }, bin: { type: "string" }, out: { type: "string" } } });
   if (Boolean(values.candidate) !== Boolean(values.bin)) throw new Error("--candidate <登记名> 和 --bin <可执行文件> 必须一起提供");
-  const ts6 = configuredAnchor("ts6", "typescript-6-0");
-  const ts7 = configuredAnchor("ts7", "typescript-7-1");
+  const ts6 = configuredAnchor("ts6");
+  const ts7 = configuredAnchor("ts7");
   const candidate = values.candidate && values.bin ? configuredCandidate(values.candidate, values.bin) : null;
   const out = resolve(values.out ?? join(REPO_ROOT, ".cache/version-probes", candidate?.name ?? "official"));
   const rows = [];
