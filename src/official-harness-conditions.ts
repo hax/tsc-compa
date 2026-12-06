@@ -1,40 +1,77 @@
 // 官方 compiler runner 条件与诊断收集阶段的共享模型。
 //
-// 固定提交 3e9236361fa97a9e6c685f4833ac457ae2d8c50a 的 Go 源码证明：
-// - harnessutil.CompileFiles 先在进程内设置 NewLine=CRLF（未设置时）、
-//   SkipDefaultLibCheck=true（未知时）、NoErrorTruncation=true，然后才解析
-//   TestConfiguration；
-// - harnessutil.compilerOptions 在公开 compiler options 之外额外声明
-//   allowNonTsExtensions、noErrorTruncation、suppressOutputPathCheck、noCheck，
-//   TestConfiguration 由 SetOptionsFromTestConfig 直接写入进程内 CompilerOptions；
-// - 因此它们不是真实 CLI argv 的语义来源。对没有 CLI/ProjectInput 等价入口的项，
-//   测试器必须记为“条件未还原”，不能让候选吃一个测试器伪造的参数错误。
+// CompileFiles 先在进程内设置 NewLine=CRLF（未设置时）、
+// SkipDefaultLibCheck=true（未知时）、NoErrorTruncation=true，然后才解析
+// TestConfiguration；runner 扩展选项也由 SetOptionsFromTestConfig 直接写入
+// 进程内 CompilerOptions。它们不是 CLI argv 的语义来源。没有等价入口时必须
+// 记为“条件未还原”，不能让候选吃一个测试器伪造的参数错误。
 //
-// 本模块只提供纯分类与计划，不修改 ProjectInput，也不直接接线。主代理应把
-// assessOfficialCompilerConditions 的结果接在生成 ProjectInput 之前；失败时返回
-// ProjectRestoration.status = "unsupported"，不能映射成候选配置拒绝。
+// Beta 与 RC 的源码身份分别固定，调用方不得靠行号、节点 kind 或文件哈希猜版本。
 
-export const OFFICIAL_HARNESS_RUNNER_COMMIT = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a";
+export interface OfficialHarnessSourceAuthority {
+  lines: readonly [number, number];
+}
 
-export const OFFICIAL_HARNESS_SOURCE_EVIDENCE = {
-  harnessUtil: {
-    path: "tsc/internal/testutil/harnessutil/harnessutil.go",
-    blobSha: "3b86a398b281b22be62989d50b91142d78f17a3d",
-    fixedDefaults: { lines: [97, 104] as const },
-    extendedCompilerOptions: { lines: [287, 307] as const },
-    compileFilesWithHost: { lines: [602, 696] as const },
+export const OFFICIAL_HARNESS_RELEASE_EVIDENCE = {
+  beta: {
+    runnerCommit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+    source: {
+      harnessUtil: {
+        path: "tsc/internal/testutil/harnessutil/harnessutil.go",
+        blobSha: "3b86a398b281b22be62989d50b91142d78f17a3d",
+        fixedDefaults: { lines: [97, 104] as const },
+        extendedCompilerOptions: { lines: [287, 307] as const },
+        compileFilesWithHost: { lines: [602, 696] as const },
+      },
+      compilerRunner: {
+        path: "tsc/internal/testrunner/compiler_runner.go",
+        blobSha: "6f2712632b5b8aa0024cb84eaefe757b6f69af4a",
+        entrySelection: { lines: [288, 303] as const },
+      },
+      program: {
+        path: "tsc/internal/compiler/program.go",
+        blobSha: "e1bdecf7c79bdcae5cbb61bc79806d3c47108d34",
+        suppressOutputPathCheck: { lines: [1377, 1432] as const },
+      },
+    },
   },
-  compilerRunner: {
-    path: "tsc/internal/testrunner/compiler_runner.go",
-    blobSha: "6f2712632b5b8aa0024cb84eaefe757b6f69af4a",
-    entrySelection: { lines: [288, 303] as const },
-  },
-  program: {
-    path: "tsc/internal/compiler/program.go",
-    blobSha: "e1bdecf7c79bdcae5cbb61bc79806d3c47108d34",
-    suppressOutputPathCheck: { lines: [1377, 1432] as const },
+  rc: {
+    runnerCommit: "75280642094620aaa7fa01077be1f456d0178655",
+    source: {
+      harnessUtil: {
+        path: "tsc/internal/testutil/harnessutil/harnessutil.go",
+        blobSha: "7ef7bfdf647fe60ae491194d30a211ade2845fae",
+        fixedDefaults: { lines: [99, 106] as const },
+        extendedCompilerOptions: { lines: [290, 310] as const },
+        compileFilesWithHost: { lines: [643, 736] as const },
+        checkOrderDeclaration: { lines: [368, 394] as const },
+        getCheckerDiagnostics: { lines: [738, 780] as const },
+        emitInOrder: { lines: [782, 833] as const },
+        queryNodes: { lines: [835, 853] as const },
+        makeEditorRequests: { lines: [855, 876] as const },
+      },
+      checkOrderFuzz: {
+        path: "tsc/internal/testutil/harnessutil/checkorderfuzz.go",
+        blobSha: "24b3770a055d43a1640c3223d2c7cddab307303a",
+        basicQueries: { lines: [264, 279] as const },
+      },
+      compilerRunner: {
+        path: "tsc/internal/testrunner/compiler_runner.go",
+        blobSha: "8dbdc2623cc36c1179219bb29591915b3be9f256",
+        entrySelection: { lines: [311, 336] as const },
+      },
+      program: {
+        path: "tsc/internal/compiler/program.go",
+        blobSha: "30dc4829048161f94bc5bc4d01d61be0f7cd7937",
+        suppressOutputPathCheck: { lines: [1532, 1587] as const },
+      },
+    },
   },
 } as const;
+
+export type OfficialHarnessRelease = keyof typeof OFFICIAL_HARNESS_RELEASE_EVIDENCE;
+export const OFFICIAL_HARNESS_RUNNER_COMMIT = OFFICIAL_HARNESS_RELEASE_EVIDENCE.rc.runnerCommit;
+export const OFFICIAL_HARNESS_SOURCE_EVIDENCE = OFFICIAL_HARNESS_RELEASE_EVIDENCE.rc.source;
 
 export type OfficialCompilerOptionTransport =
   | { kind: "cli-argv"; flag: string; value: "string" | "number" | "boolean" | "enum" | "list" }
@@ -327,8 +364,8 @@ export interface OfficialDiagnosticCollectionPlan {
   equalCountSelection: "post-emit";
   /** post-emit 诊断数不同时，官方取较短一侧并追加一条计数差异诊断。 */
   countMismatch: "shorter-pass-plus-ad-hoc-diagnostic";
-  /** 以上均为固定提交 compileFilesWithHost 的直接行为。 */
-  authority: typeof OFFICIAL_HARNESS_SOURCE_EVIDENCE.harnessUtil.compileFilesWithHost;
+  /** 以上均为所选固定版本 compileFilesWithHost 的直接行为。 */
+  authority: OfficialHarnessSourceAuthority;
 }
 
 /**
@@ -341,7 +378,7 @@ export interface OfficialDiagnosticCollectionPlan {
 export function officialDiagnosticCollectionPlan(options: {
   emitDeclarations: boolean;
   captureSuggestions?: boolean;
-}): OfficialDiagnosticCollectionPlan {
+}, release: OfficialHarnessRelease = "rc"): OfficialDiagnosticCollectionPlan {
   const captureSuggestions = options.captureSuggestions ?? false;
   const pre: OfficialDiagnosticPassPlan = {
     stage: "pre-emit",
@@ -369,7 +406,65 @@ export function officialDiagnosticCollectionPlan(options: {
     countComparison: "sorted-deduplicated-count",
     equalCountSelection: "post-emit",
     countMismatch: "shorter-pass-plus-ad-hoc-diagnostic",
-    authority: OFFICIAL_HARNESS_SOURCE_EVIDENCE.harnessUtil.compileFilesWithHost,
+    authority: OFFICIAL_HARNESS_RELEASE_EVIDENCE[release].source.harnessUtil.compileFilesWithHost,
+  };
+}
+
+export type OfficialCheckOrder = "default" | "reverse" | "isolated" | "typesfirst" | "editorfirst";
+
+export interface OfficialCheckOrderExecutionAssessment {
+  rawValue: string | null;
+  order: OfficialCheckOrder | "invalid";
+  status: "eligible" | "uncovered";
+  candidateDisposition: "eligible" | "not-run";
+  /** RC runner 对诊断与 emit 的实际要求；无效值没有执行计划。 */
+  behavior: { diagnostics: string; emit: string } | null;
+  reason: string | null;
+}
+
+const CHECK_ORDER_BEHAVIOR = {
+  default: {
+    diagnostics: "按 Program 默认顺序取 semantic，再取 global",
+    emit: "对整个 post Program 普通 emit",
+  },
+  reverse: {
+    diagnostics: "过滤 SkipTypeChecking 后按反向文件顺序逐文件取 semantic，最后取 global，并在组内排序去重",
+    emit: "outFile/noEmitOnError 时普通 emit；否则按全部 Program 文件的反向顺序逐文件普通 emit 并合并结果",
+  },
+  isolated: {
+    diagnostics: "过滤 SkipTypeChecking 后按文件顺序各建全新 Program，取该文件 semantic 与 global，并在组内排序去重",
+    emit: "outFile/noEmitOnError 时普通 emit；否则按文件顺序各建全新 Program 并逐文件普通 emit",
+  },
+  typesfirst: {
+    diagnostics: "反向文件、反向节点先查询 type/symbol/contextual type/resolved signature，再取全 Program semantic/global",
+    emit: "emit 前重复相同逐节点查询，然后对整个 post Program 普通 emit",
+  },
+  editorfirst: {
+    diagnostics: "反向文件依次查询每个参数的 signature help、全文件 inlay hints、反向名称 hover，再取 semantic/global",
+    emit: "emit 前重复相同编辑器查询，然后对整个 post Program 普通 emit",
+  },
+} as const;
+
+/** Non-default RC orders stay uncovered until both their query and emit semantics are proven. */
+export function assessOfficialCheckOrderExecution(rawValue: string | null): OfficialCheckOrderExecutionAssessment {
+  const normalized = rawValue === null ? "default" : rawValue.trim().toLowerCase();
+  if (!Object.hasOwn(CHECK_ORDER_BEHAVIOR, normalized)) {
+    return { rawValue, order: "invalid", status: "uncovered", candidateDisposition: "not-run", behavior: null,
+      reason: `官方运行器条件 @checkOrder 的值无效：${rawValue ?? ""}` };
+  }
+  const order = normalized as OfficialCheckOrder;
+  const behavior = CHECK_ORDER_BEHAVIOR[order];
+  if (order === "default") {
+    return { rawValue, order, status: "eligible", candidateDisposition: "eligible", behavior, reason: null };
+  }
+  const limitation = order === "editorfirst"
+    ? "当前公开 async API 没有交付这组完整编辑器查询"
+    : order === "typesfirst"
+      ? "当前尚未证明公开 Checker 与 Go GetTypeCheckerForFile/SkipTypeChecking 的逐文件语义及完整节点序列等价"
+      : "当前 async API 没有普通 Emit(TargetSourceFiles) 入口；强制 selected-files emit 会忽略原编译选项，不能替代";
+  return {
+    rawValue, order, status: "uncovered", candidateDisposition: "not-run", behavior,
+    reason: `官方运行器条件 @checkOrder=${rawValue} 尚未保真执行：诊断要求${behavior.diagnostics}；emit 要求${behavior.emit}。${limitation}，因此本案未覆盖，不按默认 Program 运行。`,
   };
 }
 

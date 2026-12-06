@@ -96,6 +96,19 @@ test("ordinary compiler cases are Program inputs with independent pre/post optio
   } finally { cleanup(); }
 });
 
+test("official suite fails closed for every non-default checkOrder before reading or executing a Program", async () => {
+  for (const order of ["reverse", "isolated", "typesfirst", "editorfirst"]) {
+    const item = entry(`compiler/checkOrder-${order}.ts`, ORDINARY, "compiler");
+    item.configuration = { ...item.configuration!, settings: { ...settings, checkorder: order } };
+    const restored = await officialProjectCase("/checkout/does/not/exist", item).restore();
+    expect(restored).toMatchObject({ status: "uncovered" });
+    if (restored.status !== "uncovered") return;
+    expect(restored.reason).toContain(`@checkOrder=${order}`);
+    expect(restored.reason).toContain("emit");
+    expect(restored.reason).toContain("不按默认 Program 运行");
+  }
+});
+
 test("official suppression-only configurations recover through direct-program", async () => {
   const { checkout, cleanup } = checkoutWith("conformance/jsdoc/checkJsdocOptionalParamOrder.ts");
   try {

@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { API } from "typescript-7-1/async";
 import { createFileSystemWithLib } from "typescript-7-1/fs";
+import { API as BetaAPI } from "typescript-7-1-beta/async";
+import { createFileSystemWithLib as createBetaFileSystemWithLib } from "typescript-7-1-beta/fs";
 import { Ts7ApiAdapter } from "../src/adapters/ts7-api.ts";
-import { extractPinnedSourceFileBytes, pinnedSourceFileContentHash, pinnedTs7RawByteTransport } from "../src/program-byte-receipt.ts";
+import { extractPinnedSourceFileBytes, pinnedSourceFileContentHash, pinnedTs7RawByteTransport, TS71_RAW_BYTE_LAYOUTS } from "../src/program-byte-receipt.ts";
 import { verifyProgramDelivery } from "../src/program-receipt.ts";
 import { projectInputEvidence, runProjectCase } from "../src/project-runner.ts";
 import referenceLock from "../config/official-ts71-reference.json";
@@ -59,7 +61,7 @@ test("the pinned official invalid-UTF-8 bytes are a canonical byte input, not re
 });
 
 nativeTest("real pinned TS7: separate Program snapshots both retain the official bytes and normal phase receipts", async () => {
-  const identity = pinnedTs7RawByteTransport();
+  const identity = pinnedTs7RawByteTransport("rc");
   expect(identity).toBeDefined();
   const adapter = new Ts7ApiAdapter({ programRoot: "/" });
   try {
@@ -194,9 +196,10 @@ nativeTest("pin-specific byte extraction rejects header mismatches and returns e
       const program = snapshot.operation!.createdPrograms![0]!;
       const source = await program.getSourceFile(VIRTUAL);
       expect(source).toBeDefined();
-      const bytes = extractPinnedSourceFileBytes(source);
+      const bytes = extractPinnedSourceFileBytes(source, "rc");
       expect(Buffer.from(bytes!).toString("hex")).toBe(BYTES.toString("hex"));
       expect(sha256(bytes!)).toBe(BYTES_SHA256);
+      expect(extractPinnedSourceFileBytes(source, "beta")).toBeUndefined();
       expect(pinnedSourceFileContentHash(source)).toBe("d167841e2a2607ed5ce8b361c4520839");
       // The SDK's native _decoder is WTF-8; the invalid 0x80 is not a
       // surrogate, so it still decodes to U+FFFD. Never accept this text.
@@ -208,8 +211,29 @@ nativeTest("pin-specific byte extraction rejects header mismatches and returns e
         const changed = Object.create(Object.getPrototypeOf(source), Object.getOwnPropertyDescriptors(source));
         Object.defineProperties(changed, { view: { value: view }, _sourceFile: { value: changed },
           nodes: { value: [undefined, changed] } });
-        expect(extractPinnedSourceFileBytes(changed)).toBeUndefined();
+        expect(extractPinnedSourceFileBytes(changed, "rc")).toBeUndefined();
       }
+    } finally { await snapshot.dispose(); }
+  } finally { await api.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+nativeTest("Beta raw bytes retain their own explicit protocol-9/SourceFile-308 layout", async () => {
+  expect(TS71_RAW_BYTE_LAYOUTS.beta).toMatchObject({ sourceFileProtocol: 9, sourceFileKind: 308 });
+  expect(TS71_RAW_BYTE_LAYOUTS.rc).toMatchObject({ sourceFileProtocol: 9, sourceFileKind: 307 });
+  expect(pinnedTs7RawByteTransport("beta")).toBeDefined();
+  const dir = mkdtempSync(join(tmpdir(), "tsc-raw-byte-beta-extract-"));
+  const host = join(dir, "source");
+  writeFileSync(host, BYTES);
+  const api = new BetaAPI({ cwd: "/.src", useCaseSensitiveFileNames: true });
+  try {
+    const snapshot = await api.createSnapshot({
+      fileSystem: createBetaFileSystemWithLib([], { symlinks: { [VIRTUAL]: { target: host, host: true } } }),
+      createPrograms: [{ rootFiles: [VIRTUAL], compilerOptions: { ...OPTIONS } }], ensurePrograms: true,
+    });
+    try {
+      const source = await snapshot.operation!.createdPrograms![0]!.getSourceFile(VIRTUAL);
+      expect(Buffer.from(extractPinnedSourceFileBytes(source, "beta")!).toString("hex")).toBe(BYTES.toString("hex"));
+      expect(extractPinnedSourceFileBytes(source, "rc")).toBeUndefined();
     } finally { await snapshot.dispose(); }
   } finally { await api.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
@@ -241,7 +265,7 @@ nativeTest("failed snapshot removes the adapter-owned raw scratch before returni
     async close() {},
   } as never;
   expect(programRawByteFiles(input())).toHaveLength(1);
-  const outcome = await executeOfficialProgramInput(api, "cancel", input(), { programRoot: "/", sdkLibraryFiles: [], allowRawByteTransport: true });
+  const outcome = await executeOfficialProgramInput(api, "cancel", input(), { programRoot: "/", sdkLibraryFiles: [], allowRawByteTransport: true, rawByteRelease: "rc" });
   expect(outcome.status).toBe("skip");
   expect(calls.mount).toBeDefined();
   // The scratch is per invocation and must be gone after a failed snapshot.

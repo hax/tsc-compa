@@ -335,6 +335,31 @@ describe("ProjectAsyncAdapter (real TS7 async API)", () => {
     }
   });
 
+  test("official Program rejects a retained snapshot VFS instead of treating it as a full tree", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-snapshot-fs-"));
+    const fake = fakeProgramSnapshots([fakeProgram({}), fakeProgram({})]);
+    const adapter = new ProjectAsyncAdapter({
+      api: fake.api, programRoot: cwd,
+      createFileSystem: () => ({ kind: "snapshot", files: {} }),
+    });
+    try {
+      const outcome = await adapter.checkProject("snapshot-fs", {
+        files: [{ path: "a.ts", text: "export {};" }], cwd: ".",
+        invocation: { kind: "files", files: ["a.ts"], args: [] },
+        program: {
+          diagnosticPolicy: "official-program", programPasses: "independent-pre-post", emitOn: "post-emit",
+          compilerOptions: { target: 2 }, preCompilerOptions: { target: 2, traceResolution: false },
+        },
+      });
+      expect(outcome).toMatchObject({ status: "skip", executed: false });
+      expect(outcome.message).toContain("requires an isolated full VFS");
+      expect(fake.calls).toHaveLength(0);
+    } finally {
+      await adapter.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test("official Program creates post only after the pre pass diagnostics", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "tsc-compa-program-sequential-"));
     const log: string[] = [];
@@ -1073,7 +1098,7 @@ describe("diagnostic file identities", () => {
         { path: "main.ts", text: "interface Array<T> { length: string; }" },
       ]));
       expect(result.status).toBe("ok");
-      expect(result.diagnostics.find((d) => d.code === 2717)!.related).toContainEqual(expect.objectContaining({ file: "sdk-lib/lib.es5.d.ts", code: 6203, line: 1326, col: 4 }));
+      expect(result.diagnostics.find((d) => d.code === 2717)!.related).toContainEqual(expect.objectContaining({ file: "sdk-lib/lib.es5.d.ts", code: 6203, line: 1325, col: 4 }));
     } finally { await adapter.close(); }
   }, 30_000);
 });

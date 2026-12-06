@@ -21,7 +21,7 @@ import type {
 import { isVirtualDrivePath, programRawByteFiles, projectUsesVirtualDrive, validateProjectInput, type ProjectInput } from "../project-input.ts";
 import { sha256 } from "../provenance.ts";
 import { programReceiptHash, programWireOptions, programOwnedSourceLookup, virtualProgramPath } from "../program-receipt.ts";
-import { extractPinnedSourceFileBytes, pinnedSourceFileContentHash, pinnedTs7RawByteTransport, type RawByteTransportIdentity } from "../program-byte-receipt.ts";
+import { extractPinnedSourceFileBytes, pinnedSourceFileContentHash, pinnedTs7RawByteTransport, type RawByteTransportIdentity, type Ts71RawByteRelease } from "../program-byte-receipt.ts";
 import type { CaseOutcome, Diagnostic, DiagnosticPosition, MessageChain, ProgramPassReceipt, RelatedDiagnostic } from "../types.ts";
 
 export interface ProjectApiSnapshotLike {
@@ -77,7 +77,7 @@ export interface ProjectApiClientLike extends ApiClientLike {
 }
 
 export interface RequestFileSystemLike {
-  kind: "full" | "layer";
+  kind: "full" | "layer" | "snapshot";
   files: Record<string, string>;
   symlinks?: Record<string, { target: string; host?: boolean }>;
 }
@@ -112,6 +112,8 @@ export interface ProjectExecutionOptions {
   signal?: AbortSignal;
   /** Set only by a built-in adapter that has verified the pinned SDK/backend. */
   allowRawByteTransport?: boolean;
+  /** Explicit SDK/wire-layout version; never inferred from a node kind or digest. */
+  rawByteRelease?: Ts71RawByteRelease;
 }
 
 export interface ProjectAsyncOptions extends ProjectExecutionOptions {
@@ -575,12 +577,12 @@ export async function executeOfficialProgramInput(
     let rawTransport: RawByteTransportIdentity | undefined;
     if (rawUnits.length > 0) {
       if (rawUnits.length !== 1) throw new Error("当前只承认一个已核实的 official raw-byte 单元");
-      if (options.allowRawByteTransport !== true) {
-        throw new Error("当前 API 传输不是已核实的 TS 7.1 beta SDK/原生后端，拒绝 raw-byte 交付");
+      if (options.allowRawByteTransport !== true || options.rawByteRelease === undefined) {
+        throw new Error("当前 API 传输不是已核实的 TS7 SDK/原生后端，或缺少显式版本声明，拒绝 raw-byte 交付");
       }
       const raw = rawUnits[0]!;
-      rawTransport = pinnedTs7RawByteTransport();
-      if (rawTransport === undefined) throw new Error("当前后端不是已核实的 TS 7.1 beta SDK/原生后端，拒绝 raw-byte 交付");
+      rawTransport = pinnedTs7RawByteTransport(options.rawByteRelease);
+      if (rawTransport === undefined) throw new Error("当前后端不是已核实的指定 TS7 SDK/原生后端，拒绝 raw-byte 交付");
       if (options.createFileSystem !== undefined || options.sdkLibraryFiles === undefined) {
         throw new Error("raw-byte 交付只适用于内置官方 fs 与已核实的 SDK 声明库");
       }
@@ -686,7 +688,7 @@ export async function executeOfficialProgramInput(
             const virtualRawPath = anchoredPath(root, rawPath);
             const source = rawSources.get(sourceKey(virtualRawPath)) ?? await program.getSourceFile(virtualRawPath);
             if (source === undefined) throw new Error("official Program 没有返回 raw-byte 单元");
-            const captured = extractPinnedSourceFileBytes(source);
+            const captured = options.rawByteRelease === undefined ? undefined : extractPinnedSourceFileBytes(source, options.rawByteRelease);
             if (captured === undefined) throw new Error("无法从已核实的 SDK SourceFile 读取原始字节");
             if (captured.length !== rawUnits[0]!.size || sha256(captured) !== rawUnits[0]!.sha256) {
               throw new Error("official Program 的 SourceFile 原始字节与输入不一致");
@@ -1186,6 +1188,7 @@ export class ProjectAsyncAdapter {
       programRoot: options.programRoot,
       programCwd: options.programCwd,
       allowRawByteTransport: options.allowRawByteTransport,
+      rawByteRelease: options.rawByteRelease,
     };
   }
 

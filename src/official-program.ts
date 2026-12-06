@@ -25,6 +25,7 @@ import {
   officialProgramCompilerOptions,
   officialRunnerCompilerOption,
   type OfficialDiagnosticCollectionPlan,
+  type OfficialHarnessSourceAuthority,
 } from "./official-harness-conditions.ts";
 
 function settingsValue(
@@ -192,7 +193,7 @@ export interface OfficialProgramDiagnosticResult<T> {
    * structural sorter they can defend; this is not exact Go identity.
    */
   deduplication: "structural-callback" | "api-diagnostic-observable-fields";
-  authority: typeof OFFICIAL_HARNESS_SOURCE_EVIDENCE.harnessUtil.compileFilesWithHost;
+  authority: OfficialHarnessSourceAuthority;
 }
 
 async function collectPass<T>(
