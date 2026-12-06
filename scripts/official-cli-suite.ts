@@ -25,7 +25,7 @@ import { looksLikePrettyDiagnostics, parsePlainDiagnostics } from "../src/adapte
 import { parseProjectPrettyDiagnostics } from "../src/adapters/pretty-diagnostics.ts";
 import { TscCliAdapter, tscProjectParse } from "../src/adapters/tsc-cli.ts";
 import type { RunMeta } from "../src/compare.ts";
-import { OFFICIAL_CLI_TS_VERSION } from "../src/official-cli-fixture.ts";
+import { OFFICIAL_CLI_RELEASES, officialCliRelease, officialCliReleaseForCommit, type OfficialCliRelease } from "../src/official-cli-fixture.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
 import type { ProjectCaseRecord, ReferenceEvidence } from "../src/project-runner.ts";
 import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
@@ -37,7 +37,7 @@ import { recoverHistoricalCliLinks } from "./official-cli-link-baselines.ts";
 import { separateExplainFiles, type ExplainFilesEvidence } from "./official-cli-explain-files.ts";
 import { recoverPipedColorCase, type CliColorEvidence } from "./official-cli-color.ts";
 import { coldIncrementalBuildInfo, verifyColdIncrementalInitiallyAbsent, verifyColdIncrementalReceipt } from "./official-cli-cold-incremental.ts";
-import { rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
+import { isRunnerLibraryPath, rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 
 const HELP_OR_NON_CHECK = new Set([
   "--help", "-h", "--all", "--version", "-v", "--init", "--showconfig",
@@ -151,7 +151,7 @@ function faithfulArgs(record: CliInventoryRecord, capture: CliCaptureCase, paths
   return { status: "ok" };
 }
 
-function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase, checkout?: string):
+function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase, checkout?: string, release: OfficialCliRelease = "beta"):
   { status: "ok"; input: ProjectInput; root: string; files: readonly CliCaptureFile[] } | ReturnType<typeof failure> {
   // The effective cwd comes from the pre-execution capture. An empty inventory
   // cwd means the runner chose a default, not that the captured directory is
@@ -159,7 +159,7 @@ function restoreCapture(record: CliInventoryRecord, capture: CliCaptureCase, che
   if (record.cwd !== "" && capture.cwd !== record.cwd) {
     return failure(`captured cwd ${capture.cwd} does not match inventory cwd ${record.cwd}`);
   }
-  const tree = recoverHistoricalCliLinks(record, capture, checkout);
+  const tree = recoverHistoricalCliLinks(record, capture, checkout, release);
   if (tree.status !== "ok") return tree;
   const files = rebaseCapturedVfs(capture.cwd, tree.files);
   if (files.status !== "ok") return files;
@@ -371,6 +371,67 @@ export function notComparableEvidence(inventory: CliInventoryEvidence, details: 
   });
 }
 
+export const RC_CLI_DISPOSITIONS = ["typecheck-compared", "command-only", "runner-only", "public-interface-gap"] as const;
+export type RcCliDisposition = typeof RC_CLI_DISPOSITIONS[number];
+
+export function officialCliDispositionReport(inventory: CliInventoryEvidence,
+  details: readonly Pick<ProjectCaseRecord, "id" | "coverage" | "comparison" | "skipReason">[], inventorySha256: string) {
+  const byId = new Map(details.map((detail) => [detail.id, detail]));
+  const captures = new Map(inventory.captured.map((capture) => [capture.id, capture]));
+  const programs = new Map<string, CliProgramReceipt[]>();
+  for (const receipt of inventory.programs ?? []) programs.set(receipt.id, [...(programs.get(receipt.id) ?? []), receipt]);
+  const cases = inventory.records.map((record) => {
+    const detail = byId.get(record.id);
+    if (detail === undefined) throw new Error(`RC CLI result is missing ${record.id}`);
+    const capture = captures.get(record.id);
+    const receipts = programs.get(record.id) ?? [];
+    const args = (capture?.args ?? record.args ?? []).map((arg) => arg.toLowerCase());
+    const coverage = detail.coverage;
+    const reason = coverage.result === "uncovered" ? coverage.reason : detail.skipReason ?? record.reason ?? "actual RC CLI diagnostic comparison";
+    const runnerOnly = args.some((arg) => CONTENT_MAPPER.has(arg)) || receipts.some((receipt) => receipt.testLibs.length > 0) ||
+      capture?.files.some((file) => isRunnerLibraryPath(file.path)) === true ||
+      reason.includes("runner-only") || reason.includes("fixture 默认库交付未覆盖") || reason.includes("content-mapper");
+    const noProgram = receipts.length > 0 && receipts.every((receipt) => receipt.pass === "not-created");
+    const commandOnly = record.kind !== "check" || args.some((arg) => HELP_OR_NON_CHECK.has(arg)) || noProgram;
+    const disposition: RcCliDisposition = commandOnly ? "command-only" : coverage.result === "compared" ? "typecheck-compared"
+      : runnerOnly ? "runner-only" : "public-interface-gap";
+    return {
+      id: record.id,
+      kind: record.kind,
+      disposition,
+      restored: coverage.restored,
+      executed: coverage.executed,
+      comparison: coverage.result === "compared" ? detail.comparison?.compatibility ?? "unknown" : "not-compared",
+      reason,
+      official: { args: record.args, captureStatus: capture?.status ?? null, programPasses: receipts.map((receipt) => receipt.pass) },
+    };
+  });
+  const count = (disposition: RcCliDisposition) => cases.filter((entry) => entry.disposition === disposition).length;
+  return {
+    schema: "tsc-compa-official-cli-rc-dispositions",
+    version: 1,
+    release: "rc",
+    runnerCommit: inventory.runnerCommit,
+    inventorySha256,
+    summary: {
+      records: cases.length,
+      restored: cases.filter((entry) => entry.restored).length,
+      executed: cases.filter((entry) => entry.executed).length,
+      diagnosticCompared: cases.filter((entry) => entry.comparison !== "not-compared").length,
+      diagnosticPass: cases.filter((entry) => entry.comparison === "pass").length,
+      diagnosticFail: cases.filter((entry) => entry.comparison === "fail").length,
+      typecheckCompared: count("typecheck-compared"),
+      typecheckPass: cases.filter((entry) => entry.disposition === "typecheck-compared" && entry.comparison === "pass").length,
+      typecheckFail: cases.filter((entry) => entry.disposition === "typecheck-compared" && entry.comparison === "fail").length,
+      commandOnly: count("command-only"),
+      commandDiagnosticCompared: cases.filter((entry) => entry.disposition === "command-only" && entry.comparison !== "not-compared").length,
+      runnerOnly: count("runner-only"),
+      publicInterfaceGap: count("public-interface-gap"),
+    },
+    cases,
+  };
+}
+
 export interface OfficialCliPlanOptions {
   /** Verified synthetic-lib delivery; enables comparison against the pinned runner environment. */
   fixture?: FixtureLibDelivery;
@@ -383,12 +444,13 @@ export interface OfficialCliPlanOptions {
 }
 
 export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options: OfficialCliPlanOptions = {}): PlannedProjectCase[] {
+  const release = officialCliReleaseForCommit(inventory.runnerCommit);
   const captures = new Map(inventory.captured.map((capture) => [capture.id, capture]));
   const programs = new Map<string, CliProgramReceipt[]>();
   for (const receipt of inventory.programs ?? []) programs.set(receipt.id, [...(programs.get(receipt.id) ?? []), receipt]);
   return inventory.records.map((record) => {
     const recorded = captures.get(record.id);
-    const recovered = recorded === undefined && options.fixture && options.checkout && options.colorCases
+    const recovered = release === "beta" && recorded === undefined && options.fixture && options.checkout && options.colorCases
       ? recoverPipedColorCase(record, options.checkout) : undefined;
     if (recovered?.status === "uncovered") return { id: record.id, restore: () => recovered, reference: () => recovered };
     const color = recovered?.evidence;
@@ -397,7 +459,7 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
       const gap = failure(record.reason ?? "官方运行器未记录可核实的调用前文件树和结果");
       return { id: record.id, restore: () => gap, reference: () => gap };
     }
-    const restoration = restoreCapture(color === undefined ? record : { ...record, restoration: "one-shot-check-candidate" }, capture, options.checkout);
+    const restoration = restoreCapture(color === undefined ? record : { ...record, restoration: "one-shot-check-candidate" }, capture, options.checkout, release);
     if (restoration.status !== "ok") {
       return { id: record.id, restore: () => restoration, reference: () => restoration };
     }
@@ -416,7 +478,7 @@ export function plannedOfficialCliCases(inventory: CliInventoryEvidence, options
     }
     const incremental = receipts.length === 1 && receipts[0]?.pass === "incremental";
     const cold = incremental && options.coldIncremental !== undefined
-      ? coldIncrementalBuildInfo(record, capture, restoration.files, root, options.checkout) : undefined;
+      ? coldIncrementalBuildInfo(record, capture, restoration.files, root, options.checkout, release) : undefined;
     const fileListOnly = capture.args?.some((arg, index, args) => arg.toLowerCase() === `${FILE_LIST_ONLY}=true` ||
       (arg.toLowerCase() === FILE_LIST_ONLY && !["false", "null"].includes(args[index + 1]?.toLowerCase() ?? ""))) === true;
     const gap = fileListOnly ? "--listFilesOnly emits a file list; the harness cannot yet independently verify that list and the diagnostics"
@@ -588,16 +650,24 @@ export function assessCliAssertions(record: ProjectCaseRecord, extra: { pipeColo
 }
 
 async function main(args: string[]): Promise<void> {
-  if (args.length !== 3 && args.length !== 5) {
-    throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out> [--fixture-libs <manifest.json>]");
+  const positional = args.slice(0, 3);
+  if (positional.length !== 3) {
+    throw new Error("用法：bun scripts/official-cli-suite.ts <inventory.json> <adapter> <out> [--fixture-libs <manifest.json>] [--release beta|rc]");
   }
-  const [path, adapterName, out] = args as [string, string, string];
-  const fixtureFlag = args[3];
-  const fixturePath = args[4];
-  if (args.length === 5 && fixtureFlag !== "--fixture-libs") throw new Error(`unknown option: ${fixtureFlag}`);
+  const [path, adapterName, out] = positional as [string, string, string];
+  let fixturePath: string | undefined;
+  let release: OfficialCliRelease = "beta";
+  for (let index = 3; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--fixture-libs" && fixturePath === undefined) fixturePath = args[++index];
+    else if (arg === "--release") release = officialCliRelease(args[++index] ?? "");
+    else throw new Error(`unknown or duplicate option: ${arg}`);
+  }
+  if (args.includes("--fixture-libs") && fixturePath === undefined) throw new Error("--fixture-libs requires a manifest");
   const raw = readFileSync(path, "utf8");
-  const inventory = verifyCliInventory(JSON.parse(raw));
+  const inventory = verifyCliInventory(JSON.parse(raw), release);
   if (inventory.records.length === 0) throw new Error("官方 CLI 清单为空");
+  const pinned = OFFICIAL_CLI_RELEASES[release];
   const fixture = fixturePath === undefined ? undefined : loadFixtureLibDelivery(fixturePath, process.env.TSC_PINNED_CORPUS);
   const baselineCount = new Set(inventory.records.map((record) => record.baselineId)).size;
   // With a verified delivery, the adapter must execute the delivery's own copy
@@ -613,7 +683,7 @@ async function main(args: string[]): Promise<void> {
   const coldIncremental = fixture !== undefined && adapter instanceof TscCliAdapter ? new Map<string, string>() : undefined;
   const explainFiles = coldIncremental === undefined ? undefined : new Map<string, ExplainFilesEvidence>();
   const colorCases = coldIncremental === undefined ? undefined : new Map<string, CliColorEvidence>();
-  const reference = { path: `official-tsctests:${inventory.runnerCommit}`, version: OFFICIAL_CLI_TS_VERSION, sha256: sha256(raw) };
+  const reference = { path: `official-tsctests:${inventory.runnerCommit}`, version: pinned.npmVersion, sha256: sha256(raw) };
   try {
     const cases = plannedOfficialCliCases(inventory, { fixture, checkout: process.env.TSC_PINNED_CORPUS, coldIncremental, explainFiles, colorCases });
     const candidate = identifyProjectAdapter(adapterName, adapter.toolIdentity);
@@ -633,7 +703,7 @@ async function main(args: string[]): Promise<void> {
     const meta: RunMeta = { suite: `官方 TS7 真实 CLI（${cases.length} 次独立调用，${baselineCount} 个结果文件 ID${fixtureEvidence}）`,
       corpus: `microsoft/TypeScript@${inventory.runnerCommit}`,
       adapter: adapter.name, mode: "official", verdictEligible: adapter.checkProject !== undefined,
-      tscVersion: OFFICIAL_CLI_TS_VERSION, tscBin: reference.path, generatedAt: new Date().toISOString(), selectedCases: cases.length,
+      tscVersion: pinned.npmVersion, tscBin: reference.path, generatedAt: new Date().toISOString(), selectedCases: cases.length,
       manifest: { path: resolve(path), sha256: sha256(raw), selectedIdsSha256: sha256(JSON.stringify(cases.map(({ id }) => id))), parsedInputsSha256: sha256(raw) },
       tools: { runner: `Bun ${Bun.version} (${Bun.revision})`, platform: `${process.platform}/${process.arch}`, reference, candidate },
     };
@@ -655,7 +725,7 @@ async function main(args: string[]): Promise<void> {
           verifyColdIncrementalInitiallyAbsent(root, path);
         },
         verifyCompletion: path === undefined ? undefined : ({ root }) => {
-          observedBuildInfo.set(id, verifyColdIncrementalReceipt(root, path, OFFICIAL_CLI_TS_VERSION));
+          observedBuildInfo.set(id, verifyColdIncrementalReceipt(root, path, pinned.npmVersion));
         },
         parse: explain === undefined ? undefined : (root, cwd, stdout, stderr, exitCode, prepared) => {
           const gap = (reason: string, invocationIssue?: string): ReturnType<typeof tscProjectParse> => {
@@ -739,6 +809,10 @@ async function main(args: string[]): Promise<void> {
     const notComparable = notComparableEvidence(inventory, result.details as readonly Record<string, unknown>[], inventory.programs ?? []);
     writeFileSync(resolve(out, "not-comparable.json"), `${JSON.stringify({ schema: "tsc-compa-official-cli-not-comparable", version: 1,
       runnerCommit: inventory.runnerCommit, count: notComparable.length, cases: notComparable }, null, 2)}\n`);
+    if (release === "rc") {
+      const dispositions = officialCliDispositionReport(inventory, result.details, sha256(raw));
+      writeFileSync(resolve(out, "dispositions.json"), `${JSON.stringify(dispositions, null, 2)}\n`);
+    }
   } finally {
     await adapter.close?.();
   }

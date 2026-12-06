@@ -15,7 +15,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
-import { OFFICIAL_CLI_RUNNER_COMMIT } from "../src/official-cli-fixture.ts";
+import { OFFICIAL_CLI_RELEASES, officialCliRelease, type OfficialCliRelease } from "../src/official-cli-fixture.ts";
 import { sha256 } from "../src/provenance.ts";
 
 const fixtures = new URL("./fixtures/", import.meta.url).pathname;
@@ -23,6 +23,23 @@ export const PROBE_SOURCE = join(fixtures, "official-cli-inventory-probe_test.go
 /** Checkout-relative key of the capture probe in the evidence `sources` list. */
 const PROBE_RELATIVE = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
 export const DEFAULT_OUTPUT = ".cache/official-cli-inventory.json";
+export const DEFAULT_RC_OUTPUT = ".cache/official-cli-inventory-rc.json";
+const CLI_OBSERVER_SOURCES = ["tsc/internal/execute/tsctests/runner.go", "tsc/internal/execute/tsctests/testmain_test.go",
+  "tsc/internal/execute/tsc.go", "tsc/internal/execute/build/buildtask.go"] as const;
+const CLI_SOURCE_HASHES: Record<OfficialCliRelease, Readonly<Record<string, string>>> = {
+  beta: {
+    "tsc/internal/execute/tsctests/runner.go": "6ca6f7936e73ea5f22151416ceb9ce9105605387fac05770d53b3b456d3e1eef",
+    "tsc/internal/execute/tsctests/testmain_test.go": "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800",
+    "tsc/internal/execute/tsc.go": "469b444a68281d594a0e4fba256ceb9778dec2be90ff76d6574a7030f4804120",
+    "tsc/internal/execute/build/buildtask.go": "f1b669797478cf6b2b1da1493c4049534701eb3a6e2652956d6c01b2bd1dd18c",
+  },
+  rc: {
+    "tsc/internal/execute/tsctests/runner.go": "c1e42441d9acab02e9ce5dad8ac7cbeac9003c4fe903ba07202b3f0fe0975ff1",
+    "tsc/internal/execute/tsctests/testmain_test.go": "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800",
+    "tsc/internal/execute/tsc.go": "8ab3abd5e48c600df143b7aba2ed1ea5e6fb7f9f7584a0559bad9bc33ff668a4",
+    "tsc/internal/execute/build/buildtask.go": "784e4d8f1844a43cabc43809f3aa0f65a2f1c3cdc3c96af856f12fe7d0786b01",
+  },
+};
 
 export const CLI_INVENTORY_KINDS = ["check", "build", "watch"] as const;
 export type CliInventoryKind = typeof CLI_INVENTORY_KINDS[number];
@@ -116,7 +133,11 @@ export interface CliSourceFile {
 }
 
 export interface CliInventoryEvidence {
-  runnerCommit: typeof OFFICIAL_CLI_RUNNER_COMMIT;
+  runnerCommit: string;
+  release?: OfficialCliRelease;
+  typescriptVersion?: string;
+  probeSha256?: string;
+  probeTemplateSha256?: string;
   /** Exact upstream/probe files this evidence was produced from, with hashes. */
   sources?: readonly CliSourceFile[];
   /** Official entry points the probe actually wired to a Program observer. */
@@ -292,9 +313,23 @@ function programReceiptOf(value: unknown, index: number, kinds: ReadonlyMap<stri
   };
 }
 
-export function verifyCliInventory(value: unknown): CliInventoryEvidence {
+export function verifyCliInventory(value: unknown, release: OfficialCliRelease = "beta"): CliInventoryEvidence {
   const root = object(value, "evidence");
-  if (root.runnerCommit !== OFFICIAL_CLI_RUNNER_COMMIT) fail("runnerCommit is not the pinned commit");
+  const pinned = OFFICIAL_CLI_RELEASES[release];
+  if (root.runnerCommit !== pinned.officialCorpusCommit) fail(`runnerCommit is not the pinned ${release} commit`);
+  if (root.release !== undefined && root.release !== release) fail(`release is not ${release}`);
+  if (root.typescriptVersion !== undefined && root.typescriptVersion !== pinned.npmVersion) fail(`typescriptVersion is not ${pinned.npmVersion}`);
+  if (release === "rc" && (root.release !== "rc" || root.typescriptVersion !== pinned.npmVersion)) {
+    fail("RC evidence must declare its release and TypeScript version");
+  }
+  const probeSha256 = root.probeSha256 === undefined ? undefined : string(root.probeSha256, "probeSha256");
+  const probeTemplateSha256 = root.probeTemplateSha256 === undefined ? undefined : string(root.probeTemplateSha256, "probeTemplateSha256");
+  for (const [field, value] of [["probeSha256", probeSha256], ["probeTemplateSha256", probeTemplateSha256]] as const) {
+    if (value !== undefined && !/^[a-f0-9]{64}$/.test(value)) fail(`${field} must be a lowercase SHA-256`);
+  }
+  if (release === "rc" && (probeSha256 === undefined || probeTemplateSha256 === undefined)) {
+    fail("RC evidence must identify the effective probe and its checked-in template");
+  }
   if (!Array.isArray(root.records)) fail("records must be an array");
   const records = (root.records as unknown[]).map(recordOf);
   const ids = new Set<string>();
@@ -349,13 +384,16 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
     // The upstream observer files are fixed inputs of the build recipe. The
     // capture probe is appended by the producer after this verification, so it
     // is checked by the build authority, not here.
-    const observers = ["tsc/internal/execute/tsctests/runner.go", "tsc/internal/execute/tsctests/testmain_test.go",
-      "tsc/internal/execute/tsc.go", "tsc/internal/execute/build/buildtask.go"];
-    for (const path of observers) {
-      if (!parsed.some((entry) => entry.path === path)) fail(`sources is missing a required observer source: ${path}`);
+    for (const path of CLI_OBSERVER_SOURCES) {
+      const source = parsed.find((entry) => entry.path === path);
+      if (source === undefined) fail(`sources is missing a required observer source: ${path}`);
+      if (release === "rc" && source!.sha256 !== CLI_SOURCE_HASHES.rc[path]) fail(`sources has the wrong RC blob hash: ${path}`);
     }
-    const extra = parsed.filter((entry) => !observers.includes(entry.path) && entry.path !== PROBE_RELATIVE);
+    const extra = parsed.filter((entry) => !(CLI_OBSERVER_SOURCES as readonly string[]).includes(entry.path) && entry.path !== PROBE_RELATIVE);
     if (extra.length > 0) fail(`sources names files outside the capture recipe: ${extra[0]!.path}`);
+    if (release === "rc" && parsed.find((entry) => entry.path === PROBE_RELATIVE)?.sha256 !== probeTemplateSha256) {
+      fail("sources does not contain the checked-in RC probe template hash");
+    }
     return parsed;
   })();
   // Build receipts below must be backed by a declared build observer; defer the
@@ -399,7 +437,11 @@ export function verifyCliInventory(value: unknown): CliInventoryEvidence {
   if (programsForKinds(programs, records, "build").length > 0 && !observedDeclared.has("build")) {
     fail("build receipts require observedPasses to include the build observer");
   }
-  return { runnerCommit: OFFICIAL_CLI_RUNNER_COMMIT, records, captured,
+  return { runnerCommit: pinned.officialCorpusCommit, records, captured,
+    ...(root.release === undefined ? {} : { release }),
+    ...(root.typescriptVersion === undefined ? {} : { typescriptVersion: pinned.npmVersion }),
+    ...(probeSha256 === undefined ? {} : { probeSha256 }),
+    ...(probeTemplateSha256 === undefined ? {} : { probeTemplateSha256 }),
     ...(sources === undefined ? {} : { sources }),
     ...(observedPasses === undefined ? {} : { observedPasses }),
     ...(programsRaw === undefined ? {} : { programs }) };
@@ -593,6 +635,23 @@ export function probeEnv(corpusRoot: string, output: string): NodeJS.ProcessEnv 
   };
 }
 
+export function cliProbeSource(release: OfficialCliRelease): { template: string; effective: string } {
+  const template = readFileSync(PROBE_SOURCE, "utf8");
+  if (release === "beta") return { template, effective: template };
+  let effective = template.replace(
+    `cliInventoryRunnerCommit = "${OFFICIAL_CLI_RELEASES.beta.officialCorpusCommit}"`,
+    `cliInventoryRunnerCommit = "${OFFICIAL_CLI_RELEASES.rc.officialCorpusCommit}"`,
+  );
+  for (const path of CLI_OBSERVER_SOURCES) {
+    effective = effective.replace(CLI_SOURCE_HASHES.beta[path]!, CLI_SOURCE_HASHES.rc[path]!);
+  }
+  if (effective === template || !effective.includes(`cliInventoryRunnerCommit = "${OFFICIAL_CLI_RELEASES.rc.officialCorpusCommit}"`) ||
+      CLI_OBSERVER_SOURCES.some((path) => !effective.includes(CLI_SOURCE_HASHES.rc[path]!))) {
+    throw new Error("RC probe specialization failed");
+  }
+  return { template, effective };
+}
+
 /**
  * Instrument the pinned tsctests package through Go -overlay. The hook is a
  * single line in the shared `tscInput.run` method; scenario construction and
@@ -603,12 +662,14 @@ export async function runCliProbe(
   corpusRoot: string,
   output = join(tmpdir(), `tsc-cli-inventory-${process.pid}.json`),
   goBinary = process.env.GO_BIN ?? "go",
+  release: OfficialCliRelease = "beta",
 ): Promise<CliInventoryEvidence> {
+  const pinned = OFFICIAL_CLI_RELEASES[release];
   const outputPath = resolve(output);
   mkdirSync(dirname(outputPath), { recursive: true });
   const head = spawnSync("git", ["-C", corpusRoot, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000 });
-  if (head.status !== 0 || head.stdout.trim() !== OFFICIAL_CLI_RUNNER_COMMIT) {
-    throw new Error(`corpus checkout HEAD ${head.stdout.trim()} is not pinned ${OFFICIAL_CLI_RUNNER_COMMIT}`);
+  if (head.status !== 0 || head.stdout.trim() !== pinned.officialCorpusCommit) {
+    throw new Error(`corpus checkout HEAD ${head.stdout.trim()} is not pinned ${pinned.officialCorpusCommit}`);
   }
   const tsctests = join(corpusRoot, "tsc/internal/execute/tsctests");
   const probe = join(tsctests, "zz_official_cli_inventory_probe_test.go");
@@ -626,10 +687,16 @@ export async function runCliProbe(
     const testmain = readFileSync(join(tsctests, "testmain_test.go"), "utf8");
     const execute = readFileSync(executeTsc, "utf8");
     const build = readFileSync(buildTask, "utf8");
+    const actualSources = new Map(CLI_OBSERVER_SOURCES.map((path) => [path, sha256(readFileSync(join(corpusRoot, path)))]));
+    for (const [path, actual] of actualSources) {
+      if (actual !== CLI_SOURCE_HASHES[release][path]) throw new Error(`pinned ${release} source hash differs: ${path}`);
+    }
     if ((runner.match(/func \(test \*tscInput\) run\(t \*testing\.T, scenario string\) \{/g) ?? []).length !== 1) {
       throw new Error("pinned runner.go entry point changed");
     }
-    if ((execute.match(/\bprogram := compiler\.NewProgram\(compiler\.ProgramOptions\{/g) ?? []).length !== 2) {
+    const programConstructor = release === "rc" ? /\bprogram, err := compiler\.NewProgram\(ctx, compiler\.ProgramOptions\{/g
+      : /\bprogram := compiler\.NewProgram\(compiler\.ProgramOptions\{/g;
+    if ((execute.match(programConstructor) ?? []).length !== 2) {
       throw new Error("pinned execute/tsc.go Program construction count changed");
     }
     if ((testmain.match(/\bm\.Run\(\)/g) ?? []).length !== 1) throw new Error("pinned testmain_test.go entry point changed");
@@ -677,11 +744,12 @@ export async function runCliProbe(
     if (hookedBuild === build || (hookedBuild.match(/OnBuildProgram/g) ?? []).length !== 2) {
       throw new Error("pinned build/buildtask.go Program observer hook insertion failed");
     }
+    const probeText = cliProbeSource(release);
     writeFileSync(runnerSource, hookedRunner);
     writeFileSync(testmainSource, hookedTestmain);
     writeFileSync(executeSource, hookedExecute);
     writeFileSync(buildTaskSource, hookedBuild);
-    writeFileSync(probeSource, readFileSync(PROBE_SOURCE, "utf8"));
+    writeFileSync(probeSource, probeText.effective);
     writeFileSync(overlayPath, JSON.stringify({ Replace: {
       [join(tsctests, "runner.go")]: runnerSource,
       [join(tsctests, "testmain_test.go")]: testmainSource,
@@ -701,10 +769,16 @@ export async function runCliProbe(
     });
     if (result.code !== 0) throw new Error(`tsctests inventory probe failed: ${result.stderr || result.code}\n${result.stdout.slice(-4000)}`);
     if (!existsSync(outputPath)) throw new Error(`tsctests inventory probe produced no output: ${result.stdout}${result.stderr}`);
-    const observed = verifyCliInventory(JSON.parse(readFileSync(outputPath, "utf8")));
-    return { ...observed, sources: [...(observed.sources ?? []), {
-      path: "scripts/fixtures/official-cli-inventory-probe_test.go.txt", sha256: sha256(readFileSync(PROBE_SOURCE)),
-    }] };
+    const observed = verifyCliInventory({ ...JSON.parse(readFileSync(outputPath, "utf8")),
+      release,
+      typescriptVersion: pinned.npmVersion,
+      probeSha256: sha256(probeText.effective),
+      probeTemplateSha256: sha256(probeText.template),
+    }, release);
+    return { ...observed,
+      sources: [...(observed.sources ?? []), {
+        path: PROBE_RELATIVE, sha256: sha256(probeText.template),
+      }] };
   } finally {
     if (process.env.TSC_CLI_KEEP_OVERLAY === undefined) {
       rmSync(overlayDir, { recursive: true, force: true });
@@ -714,20 +788,31 @@ export async function runCliProbe(
 }
 
 async function main(): Promise<void> {
-  const [command = "generate", corpus = "reference/corpus", output = DEFAULT_OUTPUT] = process.argv.slice(2);
-  if (command !== "generate" && command !== "verify") throw new Error("Usage: official-cli-inventory.ts generate|verify [corpus] [output]");
+  const positional: string[] = [];
+  let release: OfficialCliRelease = "beta";
+  const args = process.argv.slice(2);
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--release") release = officialCliRelease(args[++index] ?? "");
+    else if (arg.startsWith("--")) throw new Error(`Unknown option: ${arg}`);
+    else positional.push(arg);
+  }
+  const [command = "generate", corpus = "reference/corpus", output = release === "rc" ? DEFAULT_RC_OUTPUT : DEFAULT_OUTPUT, extra] = positional;
+  if ((command !== "generate" && command !== "verify") || extra !== undefined) {
+    throw new Error("Usage: official-cli-inventory.ts generate|verify [corpus] [output] [--release beta|rc]");
+  }
   if (command === "verify") {
-    const evidence = verifyCliInventory(JSON.parse(readFileSync(resolve(output), "utf8")));
+    const evidence = verifyCliInventory(JSON.parse(readFileSync(resolve(output), "utf8")), release);
     process.stdout.write(`${JSON.stringify(summarizeCliInventory(evidence), null, 2)}\n`);
     return;
   }
   const rawOutput = join(tmpdir(), `tsc-cli-inventory-raw-${process.pid}.json`);
-  const evidence = await runCliProbe(resolve(corpus), rawOutput);
+  const evidence = await runCliProbe(resolve(corpus), rawOutput, process.env.GO_BIN ?? "go", release);
   try {
     const annotated = { ...evidence, captured: evidence.captured.map((capture) => ({ ...capture, ...capturePolicy(capture) })) };
     mkdirSync(dirname(resolve(output)), { recursive: true });
     writeFileSync(resolve(output), `${JSON.stringify(annotated, null, 2)}\n`);
-    process.stdout.write(`${JSON.stringify({ output: resolve(output), sha256: sha256(JSON.stringify(annotated)), ...summarizeCliInventory(evidence) }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ output: resolve(output), release, sha256: sha256(JSON.stringify(annotated)), ...summarizeCliInventory(evidence) }, null, 2)}\n`);
   } finally {
     if (process.env.TSC_CLI_KEEP_RAW === undefined) rmSync(rawOutput, { force: true });
   }

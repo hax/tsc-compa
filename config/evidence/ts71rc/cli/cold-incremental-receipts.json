@@ -1,0 +1,134 @@
+[
+  {
+    "id": "TestTscComposite/tsc/synthetic_jsx_import_of_ESM_module_from_CJS_module_error_on_jsx_element",
+    "path": "tsconfig.tsbuildinfo",
+    "sha256": "7099934178de15706d1871ffe0125e49818456553cdf6039503922ff126338aa",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscComposite/tsc/synthetic_jsx_import_of_ESM_module_from_CJS_module_no_crash_no_jsx_element",
+    "path": "tsconfig.tsbuildinfo",
+    "sha256": "be5146766b13f60b9e2a30c5319a0a568256643b048047427ad614927eefc9c7",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscExtends/tsc/resolves_the_symlink_path",
+    "path": "myproject/src/tsconfig.tsbuildinfo",
+    "sha256": "06aac47ea48bae10aa4d3dc520cbfb7fe273566fe89046d249e37aeaf4c5a689",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscIncremental/tsc/js_file_with_import_in_jsdoc_in_composite_project",
+    "path": "tsconfig.tsbuildinfo",
+    "sha256": "fe201c5ea3b4a74c9648faad05ae83f51eb3b2fc26857f2c8e110671c336b888",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscIncremental/tsc/react-jsx-emit-mode_with_no_backing_types_found_doesnt_crash",
+    "path": "tsconfig.tsbuildinfo",
+    "sha256": "7ff97ae6cf9d4c9fff711134b37b93d65d0d231f0c6ae4e34e6187c54ac1f550",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscIncremental/tsc/react-jsx-emit-mode_with_no_backing_types_found_doesnt_crash_under_--strict",
+    "path": "tsconfig.tsbuildinfo",
+    "sha256": "201eb284ad864570f3c921403acafca9c958592ecd26b2a1e974a0856deaa271",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscIncremental/tsc/serializing_composite_project",
+    "path": "tsconfig.tsbuildinfo",
+    "sha256": "bb6bb4721550508de4f4c8e94565f3ecbb7aeb35e4477b8be608576b9fb210fa",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/default_setup_was_created_correctly",
+    "path": "primary/bin/tsconfig.tsbuildinfo",
+    "sha256": "80c6607abce0c701d20edebd1d5f24d5bd47c313c24c5e34cb25287458a239a6",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/does_not_error_when_the_referenced_project_doesnt_have_composite_if_its_a_container_project",
+    "path": "reference/bin/tsconfig.tsbuildinfo",
+    "sha256": "1c58f30a8e5ab985947834167b4e2e83c423c07e2306471bbf7f98120b3ce8e6",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/doesnt_infer_the_rootDir_from_source_paths",
+    "path": "alpha/bin/tsconfig.tsbuildinfo",
+    "sha256": "1d883e8b3bca6fb5ecdeca6844b5027cde1ce55fa6a47e6f7ee93285e678b865",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/errors_when_a_file_is_outside_the_rootdir",
+    "path": "alpha/bin/tsconfig.tsbuildinfo",
+    "sha256": "9dcf3e0357bc5f61f3254f85ac3233463c3c975dee4404da0eed169867441f69",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/errors_when_declaration_=_false",
+    "path": "primary/bin/tsconfig.tsbuildinfo",
+    "sha256": "41c57941993a9e17174385257082f318a8231d74695a0197595d6858a3e440a2",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/errors_when_the_file_list_is_not_exhaustive",
+    "path": "primary/bin/tsconfig.tsbuildinfo",
+    "sha256": "b0143c88bf05da3f34291fd54181bd8a1a8d42fbb27ae1290c270a9351319027",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/errors_when_the_referenced_project_doesnt_exist",
+    "path": "primary/bin/tsconfig.tsbuildinfo",
+    "sha256": "a5a842daaad7db845b73e93530a993dbf92d7c2eca043c14613461a8deed1c2a",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/errors_when_the_referenced_project_doesnt_have_composite",
+    "path": "reference/bin/tsconfig.tsbuildinfo",
+    "sha256": "8e774d235eef0bbe85e18e83a67d7a7d0312fad353fffe2dc6639411b8995c97",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/incremental_nested_triple-slash_reference_to_composite_project_source",
+    "path": "project/tsconfig.tsbuildinfo",
+    "sha256": "ad12c40e5930f768160adb3e1c76eb9115f3972593957d5e45d488ac137b94b5",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/issues_a_nice_error_when_the_input_file_is_missing",
+    "path": "beta/bin/tsconfig.tsbuildinfo",
+    "sha256": "f2fc2b64c4e09e2039dbe0b85679e32cef465a17a09be38edd5a0dce48df7a1d",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/issues_a_nice_error_when_the_input_file_is_missing_when_module_reference_is_not_relative",
+    "path": "beta/bin/tsconfig.tsbuildinfo",
+    "sha256": "4d09aa53176f49f4de1fc3d992afbf25ffbc4cd2c23a9c6697d297042ec7d1c7",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/redirects_to_the_output_dts_file",
+    "path": "beta/bin/tsconfig.tsbuildinfo",
+    "sha256": "b1b7ae4a6d12d553e17847d5f641fedf053a4e5a33a0749369a3bcc407156368",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/rewriteRelativeImportExtensionsProjectReferences2",
+    "path": "dist/services/tsconfig.tsbuildinfo",
+    "sha256": "ba57283535e56b4e612695bbf9729c0e3acf46772abe7eb97c067818a7ce664b",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTscProjectReferences/tsc/rewriteRelativeImportExtensionsProjectReferences3",
+    "path": "dist/services/tsconfig.tsbuildinfo",
+    "sha256": "2f9493624798c537f6f291690a5e2e2a91c4bfa1e33e652d41d8b93e3bb3448f",
+    "version": "7.1.1-rc"
+  },
+  {
+    "id": "TestTypeAcquisition/tsc/parse_tsconfig_with_typeAcquisition",
+    "path": "tsconfig.tsbuildinfo",
+    "sha256": "f69f794725a246e01fdec3395c4c644fa333f863b0efa6cd95e1c8e187ade322",
+    "version": "7.1.1-rc"
+  }
+]

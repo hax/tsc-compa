@@ -26,6 +26,8 @@ test("cold incremental evidence is bound to the one-shot invocation and captured
     .toMatchObject({ reason: expect.stringContaining("differ from the pinned capture") });
   expect(coldIncrementalBuildInfo(record, capture, capture.files.slice(1), capture.cwd, "/missing"))
     .toMatchObject({ reason: expect.stringContaining("ENOENT") });
+  expect(coldIncrementalBuildInfo(record, { ...capture, files: [{ path: "/invalid" }] }, capture.files, capture.cwd, "/unused"))
+    .toMatchObject({ reason: expect.stringContaining("invalid captured regular file") });
 });
 
 test.skipIf(checkout === undefined)("pinned upstream baselines attest every captured cold incremental entry", () => {

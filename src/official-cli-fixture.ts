@@ -8,10 +8,25 @@
 import type { ProjectFile, ProjectInput, ProjectInvocation } from "./project-input.ts";
 import { validateProjectInput } from "./project-input.ts";
 import type { ReferenceEvidence } from "./project-runner.ts";
+import { TS71_RELEASES } from "./ts71-release.ts";
 import type { Diagnostic } from "./types.ts";
 
-export const OFFICIAL_CLI_TS_VERSION = "7.1.0-beta";
-export const OFFICIAL_CLI_RUNNER_COMMIT = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a";
+export const OFFICIAL_CLI_RELEASES = TS71_RELEASES;
+export type OfficialCliRelease = keyof typeof OFFICIAL_CLI_RELEASES;
+export const OFFICIAL_CLI_TS_VERSION = OFFICIAL_CLI_RELEASES.beta.npmVersion;
+export const OFFICIAL_CLI_RUNNER_COMMIT = OFFICIAL_CLI_RELEASES.beta.officialCorpusCommit;
+
+export function officialCliRelease(value: string): OfficialCliRelease {
+  if (value !== "beta" && value !== "rc") throw new Error(`Unknown official CLI release: ${value}`);
+  return value;
+}
+
+export function officialCliReleaseForCommit(commit: string): OfficialCliRelease {
+  const release = (Object.keys(OFFICIAL_CLI_RELEASES) as OfficialCliRelease[])
+    .find((key) => OFFICIAL_CLI_RELEASES[key].officialCorpusCommit === commit);
+  if (release === undefined) throw new Error(`Unknown official CLI runner commit: ${commit}`);
+  return release;
+}
 export const OFFICIAL_CLI_CALIBRATION_SCOPE = "single-case calibration; not the official CLI suite inventory";
 
 export interface OfficialCliCalibration {

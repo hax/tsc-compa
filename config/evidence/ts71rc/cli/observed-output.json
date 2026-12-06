@@ -1,0 +1,773 @@
+{
+  "schema": "tsc-compa-official-cli-observed-output",
+  "version": 1,
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "count": 45,
+  "cases": [
+    {
+      "id": "TestTscCommandline/tsc/Parse_enum_type_options",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 154,
+        "stdoutSha256": "cc0abfd6dc9699b3e4e193c3bb65c37051da96f6b4321839d0b73862b28f4e2b"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 119,
+        "stdoutSha256": "168aef33a3d87ac5c1d89f92c3128f96e2c446713ebf16e498d869041fa64dbe",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/alwaysStrict_false_in_configuration",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 371,
+        "stdoutSha256": "8e4d501cfea558cfc76b4812f425114c0083c732fa27f2a05ca3565d34cf2c9f"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 123,
+        "stdoutSha256": "b42f248963a6f065da37abb3f8d9ab33dd11479dcc135e38edef40c47f444400",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/baseUrl_empty_in_configuration",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 381,
+        "stdoutSha256": "c15a1fc310051cf954a52eb4c804d89a44e5f102fdf3d48ae13a7d931f523252"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 153,
+        "stdoutSha256": "ff7234e4b5a862c756b1939d45924b378773474b73dc7d79bbf7997afbda036f",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/baseUrl_inherited_in_configuration",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 167,
+        "stdoutSha256": "d0d3e94570d165de84bf18e13425ed47583943ab69a45c9b4d1ceb618ba71a42"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 132,
+        "stdoutSha256": "787e312402ea58d2c7a8972b765bb548b64fa6d05370a8c46b284576b35427fb",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/baseUrl_relative_in_configuration",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 382,
+        "stdoutSha256": "88238e3c5bb580cfe7d9e7cf9177400c761ff8996f907cf3d63c4e4bedaced6a"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 153,
+        "stdoutSha256": "ff7234e4b5a862c756b1939d45924b378773474b73dc7d79bbf7997afbda036f",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/global_diagnostics_produced_during_ordinary_semantic_checking",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 93,
+        "stdoutSha256": "7cbac7c7bc260b1a87b3f5658833781cfe1d5b2475d0a2822aed7dbd1c1da422"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 58,
+        "stdoutSha256": "ccc552978bc2a04eab819ae33826b6de03fc01334a2c01bd353be20aa87152a6",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/malformed_tsconfig_property_without_value",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 448,
+        "stdoutSha256": "4c93be0c6bd282098b2ce1cb516864a5d0a6a1cc7442876f770a4b32cce3c881"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 200,
+        "stdoutSha256": "1ecf4cadd74dbe614b0ae1c9ee7a8383d57040e88ebfe81d26aa22bc1606ab64",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/noEmit_with_type_error",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 175,
+        "stdoutSha256": "772db31f612bfb686ad903830da124055e795a239d0bd6c7d97fcffc64f6b85c"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 51,
+        "stdoutSha256": "9a06d31877b91d1df195453354a57e74030d7172ca2e15432df7a011ff7c532b",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/non-object_config_root",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 437,
+        "stdoutSha256": "65d490e9c1fbbc549a5ddc067ce7d5eb64f5bd86dd1719472a5303722bee479d"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 317,
+        "stdoutSha256": "53c6faef96566cf7eb656f10dcffef746471052993a50ae282a2630c70ff65d4",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscCommandline/tsc/option_diagnostics_are_suppressed_when_there_are_syntactic_errors",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 177,
+        "stdoutSha256": "6a7a142b94f8d347ecfea6232e00669c5f44ed3b380001020ab574daff300196"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 41,
+        "stdoutSha256": "de56da958cbb37f4758eb6165a970967389c6e8fa960b217c44710e7cf466877",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscComposite/tsc/synthetic_jsx_import_of_ESM_module_from_CJS_module_error_on_jsx_element",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 556,
+        "stdoutSha256": "9fb769f876c6d5e16922978075ca6c172b9ff49217e44198174da00fb2ea8dc7"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 392,
+        "stdoutSha256": "e176b35bca0bcd41021a67ff51eb01d3bcf556910d74db74fa2777dd8e36ebdb",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscComposite/tsc/when_setting_composite_false_and_tsbuildinfo_as_null_on_command_line_but_has_tsbuild_info_in_config",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 284,
+        "stdoutSha256": "125e6c8157aa58c40a1ff327aa6ce4a8b83a822f07b5334c8a2cf9ce7b16b68c"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 115,
+        "stdoutSha256": "382f4ac894018c80d4cdcd5753c5886f32588bcfd7331fb605e608f1aa8f8405",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscComposite/tsc/when_setting_composite_false_on_command_line",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 284,
+        "stdoutSha256": "125e6c8157aa58c40a1ff327aa6ce4a8b83a822f07b5334c8a2cf9ce7b16b68c"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 115,
+        "stdoutSha256": "382f4ac894018c80d4cdcd5753c5886f32588bcfd7331fb605e608f1aa8f8405",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscComposite/tsc/when_setting_composite_false_on_command_line_but_has_tsbuild_info_in_config",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 284,
+        "stdoutSha256": "125e6c8157aa58c40a1ff327aa6ce4a8b83a822f07b5334c8a2cf9ce7b16b68c"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 115,
+        "stdoutSha256": "382f4ac894018c80d4cdcd5753c5886f32588bcfd7331fb605e608f1aa8f8405",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscComposite/tsc/when_setting_composite_null_on_command_line",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 284,
+        "stdoutSha256": "125e6c8157aa58c40a1ff327aa6ce4a8b83a822f07b5334c8a2cf9ce7b16b68c"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 115,
+        "stdoutSha256": "382f4ac894018c80d4cdcd5753c5886f32588bcfd7331fb605e608f1aa8f8405",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscDeclarationEmit/tsc/when_pkg_references_sibling_package_through_indirect_symlink",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 1459,
+        "stdoutSha256": "f756df5df1b6e1250bd81eec8de0e5e194cf9bf9cab35f035dead132a896b991"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 1123,
+        "stdoutSha256": "d733ded83385cf71cfdff17fd3b59feafa78a609c8712c65e035c43abd0d48d2",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscDeclarationEmit/tsc/when_same_version_is_referenced_through_source_and_another_symlinked_package",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 7692,
+        "stdoutSha256": "82ab95b9fd85ae883236e8c1037a5e5eb94fc29875b69f503b1014c4afa33fd7"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 10748,
+        "stdoutSha256": "348d401bf8d89ee209e2b719b5c1fe61d8dd3fcc908cd4159e54f6dffb74e6a7",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/mixing_project_and_files",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 102,
+        "stdoutSha256": "34ec974ebbf18a9715617c9973785944471106392c12bc7174a15d435986457d"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 84,
+        "stdoutSha256": "df23a064411b433069a6a961f71f7b82f78c439e94f2629c313724b816007ecb",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/mixing_project_and_files_when_config_file_absent",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 102,
+        "stdoutSha256": "34ec974ebbf18a9715617c9973785944471106392c12bc7174a15d435986457d"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 84,
+        "stdoutSha256": "df23a064411b433069a6a961f71f7b82f78c439e94f2629c313724b816007ecb",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/mixing_project_and_files_when_config_file_absent_with_--ignoreConfig",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 102,
+        "stdoutSha256": "34ec974ebbf18a9715617c9973785944471106392c12bc7174a15d435986457d"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 84,
+        "stdoutSha256": "df23a064411b433069a6a961f71f7b82f78c439e94f2629c313724b816007ecb",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/mixing_project_and_files_with_--ignoreConfig",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 102,
+        "stdoutSha256": "34ec974ebbf18a9715617c9973785944471106392c12bc7174a15d435986457d"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 84,
+        "stdoutSha256": "df23a064411b433069a6a961f71f7b82f78c439e94f2629c313724b816007ecb",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/specifying_files",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 160,
+        "stdoutSha256": "c833f9a9496eee1a7022dd972677066a4bb880569d357a7621b1805dd5ffffd3"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 142,
+        "stdoutSha256": "5b766b55df5bc15c215149742c8fe88d72a584cb45f5422c7edca1594b6d0cb5",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/specifying_project_when_config_file_absent",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 135,
+        "stdoutSha256": "48a25d301f4af1e0f12f4d6ef9e885988855b7d7773f9962fa178177b933548e"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 170,
+        "stdoutSha256": "38b5fb49e5e3b9865e0c69080c8f1c5638ddab0ef10159615f615cd7355580b8",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIgnoreConfig/tsc/specifying_project_when_config_file_absent_with_--ignoreConfig",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 135,
+        "stdoutSha256": "48a25d301f4af1e0f12f4d6ef9e885988855b7d7773f9962fa178177b933548e"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 170,
+        "stdoutSha256": "04abb8089bb800ba40ee6a561b2d7099c4de14b5e4e22b58ba3d4e97d46b85a5",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIncremental/tsc/react-jsx-emit-mode_with_no_backing_types_found_doesnt_crash",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 1046,
+        "stdoutSha256": "b9356bd5ff36132b99662a4acebfca8ed681c993a4b5ae763a5e118b351ef4fc"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 501,
+        "stdoutSha256": "7568206692cc2c6ef9852304e0d7de1fbc3e2dd90abde65a88471dd14b9d8941",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscIncremental/tsc/react-jsx-emit-mode_with_no_backing_types_found_doesnt_crash_under_--strict",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 1046,
+        "stdoutSha256": "b9356bd5ff36132b99662a4acebfca8ed681c993a4b5ae763a5e118b351ef4fc"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 501,
+        "stdoutSha256": "e3f12269a452cd1e10bc8482abf9e21aa60fac0d542899d7e11c2f0bc8f6f9e6",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscMissingFiles/tsc/extensionless_file_in_extended_tsconfig_in_different_folder_does_not_exist",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 273,
+        "stdoutSha256": "3fedb3f89f3122e0abdc91371e56dc0d4cc46c926d14499349694c7c761a5e84"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 291,
+        "stdoutSha256": "51d69f865ba152d111581ce48212bcfb64c6af231cfe04cfc46f5e819446e61d",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscMissingFiles/tsc/extensionless_file_in_tsconfig_does_not_exist",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 524,
+        "stdoutSha256": "b344e11f690f17b91f6ac68e7a218ef7784917e901e539e22e3dd16c0ef49081"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 303,
+        "stdoutSha256": "dcfa1325051c0ab218984146b41b33e249751c25b0ffd1125ced68b2b4a1438a",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "fail"
+    },
+    {
+      "id": "TestTscMissingFiles/tsc/extensionless_file_in_tsconfig_exists",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 506,
+        "stdoutSha256": "c4ba589cfb2a7299c30b34db2fb5c17193ac20f317a092623c37a9e05d1477a4"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 297,
+        "stdoutSha256": "2924166a12bdd42a7d7341699da1bc716d204c64eba0aa2b248891d051b4a983",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "fail"
+    },
+    {
+      "id": "TestTscMissingFiles/tsc/extensionless_file_on_command_line_exists",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 244,
+        "stdoutSha256": "998ebbef3955a99e9bc35342135d81e983d104025be0c45f527410cbf05624b5"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 209,
+        "stdoutSha256": "faa54e0ead608ff7a8bb89c0c10efe02e047713ff3a54a3089e15ff6e8037bba",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscMissingFiles/tsc/file_in_tsconfig_does_not_exist",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 441,
+        "stdoutSha256": "6dd4b25c590712eedd1d36a19e4f98ddc25672f11eb8a14fa6e16a64b62f206e"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 214,
+        "stdoutSha256": "f25e6a6d1f766e191699a0833572527d1e7762ef9901edbd1c4aec24968d40ad",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "fail"
+    },
+    {
+      "id": "TestTscModuleResolution/tsc/pnpm_style_layout",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 22448,
+        "stdoutSha256": "a0003a8035139cc4d151e6853fc3f5cf369945c8ecfcf5f0071273e257766544"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 25968,
+        "stdoutSha256": "0f54a1e51bbaf9147b113053f06f394b6a41905dbbd75ab031b2be5713319536",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/errors_when_a_file_is_outside_the_rootdir",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 794,
+        "stdoutSha256": "a8124cd114eea852889a4bc32dab5f1831b59fd5e6ee794fb12b79ec17ebfb43"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 644,
+        "stdoutSha256": "44fbdec7be1988eb72d5918719037b739df4e218c4708024bcdb8df3279eb21c",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/errors_when_declaration_=_false",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 274,
+        "stdoutSha256": "23ce9324e2ef3facad776ee65ecf283b4d766f1b21e3c65a453f317b97096905"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 95,
+        "stdoutSha256": "e9a71c50fff326b054fc7351fd82a35edb0492fc84b29ec5eca69f52d61b4113",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/errors_when_the_file_list_is_not_exhaustive",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 410,
+        "stdoutSha256": "81ce48bcc7140970bc16fc5ddf81b07ee259cfee2ce070a3898a8549fb643a4a"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 347,
+        "stdoutSha256": "ee185dc0e0a6f1eab04c8c3da5c7f98085de1c9a4933ccf0edd1bd7448355fc4",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/errors_when_the_referenced_project_doesnt_exist",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 385,
+        "stdoutSha256": "b7700fca7dfa6190f00d48beb1ebea1f07bab4c2ea354778d205488381caabe8"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 147,
+        "stdoutSha256": "7e4461a29fcdfe0f1ccfd02efe490b8a55779f6f7773ff8e1f9a6359ab696854",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/errors_when_the_referenced_project_doesnt_have_composite",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 362,
+        "stdoutSha256": "8fc949315ff5f68d82539425ecc229d478cc30f4fd02512409cb8d8be5115895"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 193,
+        "stdoutSha256": "1e95fa1ae74374b559b5c1eccdf15478798c46be89682038a204adf6aa578d96",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/issues_a_nice_error_when_the_input_file_is_missing",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 348,
+        "stdoutSha256": "a3175f365063632bf787f2157ad166781a5d0975bcc72516d2a293c43c084923"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 276,
+        "stdoutSha256": "593d9a50c4290e5bad803874f31588fe9a6ada6a1bca512046db1f530a7e64f1",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/issues_a_nice_error_when_the_input_file_is_missing_when_module_reference_is_not_relative",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 344,
+        "stdoutSha256": "5fc8a21c2cc787c30aa8240b9291ba7e71e0b4fa544479644a54dc5f175cf490"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 276,
+        "stdoutSha256": "0e0ca511c377ea044a5c8cc99f37b9b2fff826a23454f08b07bfab3cef458f5e",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/redirects_to_the_output_dts_file",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 501,
+        "stdoutSha256": "224a0e4c8a396b0e2def4d57b1b254ee06eef6d14b1c14f3b95f52392c7615b5"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 420,
+        "stdoutSha256": "5ce1e5ee887bc82775e97f9f9c586c3bef72a7ae5f796309e228ffd8a646aae8",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/when_project_contains_invalid_project_reference",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 287,
+        "stdoutSha256": "4d9f8786d783b1b2c63187e2f26e2de3c3e39896194b7212e51369120d5d07cc"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 148,
+        "stdoutSha256": "fd60ffdcb85e6b43f98e6feb126f5cff71dcebb5f7b41bb32d3da95fee2960b1",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/when_project_reference_is_not_built",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 365,
+        "stdoutSha256": "8679d6fb85f9c616b067e3406b7549df2df7a0b7faa3ba4eb272ffacca4b87b9"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 287,
+        "stdoutSha256": "b467880485fc8eb05b38f89d490672c98d50aec14e20caf99de2b868789ef928",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/when_project_references_composite_project_with_noEmit",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 312,
+        "stdoutSha256": "9afdfa94ceb16389f473e2ab6ad9c6600195bb137220d68a58b5c59caf2f5a54"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 173,
+        "stdoutSha256": "9ff966716caedc4c7f605964f079cd55e8b7e1fcc2220e9b0281155c3ae783c3",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTscProjectReferences/tsc/when_project_references_have_invalid_fields",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 1081,
+        "stdoutSha256": "2e300562db9bb21de2912ffd5b64d1b34ee762f2592fcbdec7daad8a56d9b56c"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 442,
+        "stdoutSha256": "60bff0546add4864728d7ad9e15423ab96c4a79baf0e35a0736461c8fe0324f8",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    },
+    {
+      "id": "TestTypeAcquisition/tsc/parse_tsconfig_with_typeAcquisition",
+      "official": {
+        "ansiObserved": true,
+        "stdoutBytes": 205,
+        "stdoutSha256": "78abd117f469226dd6348a4948bfeb51c9557e51d26e39061da5890b700981f2"
+      },
+      "candidate": {
+        "ansiObserved": false,
+        "stdoutBytes": 223,
+        "stdoutSha256": "30b2d7508e6ddc99d6433d901362366433a1fdc564287598979be847717e5be8",
+        "stderrBytes": 0
+      },
+      "detail": "两次运行实际输出的 ANSI 字节存在差异（observed，不推断 TTY）。argv 未改动；诊断语义仍按兼容档比较，严格档 output 文本字段仍如实显示。",
+      "compatibility": "pass",
+      "strict": "unknown"
+    }
+  ]
+}

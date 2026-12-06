@@ -7,7 +7,7 @@ import { runProjectCase } from "../src/project-runner.ts";
 
 const fixturePath = join(import.meta.dir, "fixtures", "official-cli-composite.json");
 const calibration = verifyOfficialCliCalibration(JSON.parse(readFileSync(fixturePath, "utf8")));
-const TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
+const TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1-beta/bin/tsc");
 const hasRealTsc = lstatSync(TSC, { throwIfNoEntry: false }) !== undefined;
 
 test("composite CLI calibration preserves the original cwd, files and argv", () => {
