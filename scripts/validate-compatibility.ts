@@ -4,13 +4,14 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { REPO_ROOT } from "../src/baselines.ts";
+import { TS71_RELEASES } from "../src/ts71-release.ts";
 
 const [corpusArg, outArg, candidate, ...optional] = process.argv.slice(2);
 const perf = optional.at(-1) === "--perf-ratio";
 if (perf) optional.pop();
 const [binArg] = optional;
-const baseline = "7.1.0-beta-official";
-const tsc = join(REPO_ROOT, "node_modules/typescript-7-1/bin/tsc");
+const baseline = TS71_RELEASES.rc.officialBaselineId;
+const tsc = join(REPO_ROOT, "node_modules", TS71_RELEASES.rc.packageAlias, "bin/tsc");
 const manifest = "config/official-baseline-cases-ts71.json";
 if (!corpusArg || !outArg || !candidate || !["typescript", "bun-1.4.4", "bun-1.4.5", "tsrs"].includes(candidate) ||
     (candidate !== "typescript" && !binArg) || optional.length > 1 || binArg?.startsWith("--")) {
@@ -22,7 +23,7 @@ const out = resolve(outArg);
 const bin = binArg === undefined ? tsc : resolve(binArg);
 if (!existsSync(bin)) throw new Error(`候选不可用：${bin}`);
 const bun = candidate.startsWith("bun-");
-const expectedVersion = bun ? candidate.slice("bun-".length) : "7.1.0-beta";
+const expectedVersion = bun ? candidate.slice("bun-".length) : candidate === "tsrs" ? TS71_RELEASES.beta.npmVersion : TS71_RELEASES.rc.npmVersion;
 const version = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000 });
 const reportedVersion = version.stdout?.trim();
 if (version.status !== 0 || (bun

@@ -1,0 +1,557 @@
+[
+  {
+    "id": "calibration/strict-omitted.ts",
+    "status": "ran",
+    "classes": [],
+    "expected": [
+      {
+        "file": "src/main.ts",
+        "line": 0,
+        "col": 13,
+        "code": 2322,
+        "category": 1,
+        "severity": "error",
+        "message": "Type 'null' is not assignable to type 'string'.",
+        "raw": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'.",
+        "fullText": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'."
+      }
+    ],
+    "actual": [
+      {
+        "file": "src/main.ts",
+        "line": 0,
+        "col": 13,
+        "code": 2322,
+        "severity": "error",
+        "message": "Type 'null' is not assignable to type 'string'.",
+        "raw": {
+          "line": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'.",
+          "file": "src/main.ts",
+          "lineNumber": 1,
+          "colNumber": 14,
+          "code": 2322,
+          "severity": "error",
+          "text": "Type 'null' is not assignable to type 'string'."
+        },
+        "fullText": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'."
+      }
+    ],
+    "comparison": {
+      "compatibility": "pass",
+      "strict": "unknown",
+      "fields": {
+        "code": "equal",
+        "severity": "equal",
+        "location": "equal",
+        "width": "unavailable",
+        "message": "equal",
+        "messageChain": "unavailable",
+        "related": "unavailable",
+        "attributes": "unavailable",
+        "count": "equal",
+        "order": "equal",
+        "output": "equal"
+      },
+      "matches": [
+        {
+          "expected": 0,
+          "actual": 0,
+          "fields": {
+            "code": "equal",
+            "severity": "equal",
+            "location": "equal",
+            "width": "unavailable",
+            "message": "equal",
+            "messageChain": "unavailable",
+            "related": "unavailable",
+            "attributes": "unavailable"
+          }
+        }
+      ],
+      "positionDifferences": [],
+      "missing": [],
+      "extraErrors": [],
+      "extraWarnings": [],
+      "unclassified": [],
+      "unresolved": {
+        "expected": [],
+        "actual": []
+      }
+    },
+    "expectedOutput": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'.",
+    "actualOutput": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'.",
+    "expectedExitCode": null,
+    "actualExitCode": 2,
+    "hits": 1,
+    "misanchor": 0,
+    "inputEvidence": {
+      "sha256": "581d5bcf6220c9cf0a86ec05cd15ea85c4d1d7e6192579383943acb735670eb3",
+      "cwd": ".",
+      "invocation": {
+        "kind": "project",
+        "configPath": "tsconfig.json"
+      },
+      "files": [
+        {
+          "path": "tsconfig.json",
+          "sha256": "061da1784c0d1ba1ab2878d27131ead282bfdd8e38930a6e8beda3ae3e60a23b"
+        },
+        {
+          "path": "src/main.ts",
+          "sha256": "24e86f5236b05c4c9736fca652f6cbef937b44ebd3680caeb2153b04a927415b"
+        },
+        {
+          "path": "outside.ts",
+          "sha256": "b9619be86a3e24d7b1e91e3534222d76a296da6253e3ddeeb805b2385daaaa1e"
+        }
+      ]
+    },
+    "actualRawOutput": {
+      "stdout": "src/main.ts(1,14): error TS2322: Type 'null' is not assignable to type 'string'.\n",
+      "stderr": ""
+    },
+    "preparedInvocation": {
+      "executable": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+      "args": [
+        "-p",
+        "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-G5D2MM/tsconfig.json"
+      ],
+      "cwd": "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-G5D2MM"
+    },
+    "coverage": {
+      "result": "compared",
+      "restored": true,
+      "executed": true
+    },
+    "fp": [],
+    "missed": []
+  },
+  {
+    "id": "calibration/strict-false.ts",
+    "status": "ran",
+    "classes": [],
+    "expected": [],
+    "actual": [],
+    "comparison": {
+      "compatibility": "pass",
+      "strict": "pass",
+      "fields": {
+        "code": "equal",
+        "severity": "equal",
+        "location": "equal",
+        "width": "equal",
+        "message": "equal",
+        "messageChain": "equal",
+        "related": "equal",
+        "attributes": "equal",
+        "count": "equal",
+        "order": "equal",
+        "output": "equal"
+      },
+      "matches": [],
+      "positionDifferences": [],
+      "missing": [],
+      "extraErrors": [],
+      "extraWarnings": [],
+      "unclassified": [],
+      "unresolved": {
+        "expected": [],
+        "actual": []
+      }
+    },
+    "expectedOutput": "",
+    "actualOutput": "",
+    "expectedExitCode": null,
+    "actualExitCode": 0,
+    "hits": 0,
+    "misanchor": 0,
+    "inputEvidence": {
+      "sha256": "79445b452a3461ce3818bf5cf860785e1a9bc434c55fb15ecbe333f388ccf094",
+      "cwd": ".",
+      "invocation": {
+        "kind": "project",
+        "configPath": "tsconfig.json"
+      },
+      "files": [
+        {
+          "path": "tsconfig.json",
+          "sha256": "3a316ee74fae8381162bfdaa2ea589ebacfdc5078836f52937f885fa69ab5c8b"
+        },
+        {
+          "path": "src/main.ts",
+          "sha256": "24e86f5236b05c4c9736fca652f6cbef937b44ebd3680caeb2153b04a927415b"
+        },
+        {
+          "path": "outside.ts",
+          "sha256": "b9619be86a3e24d7b1e91e3534222d76a296da6253e3ddeeb805b2385daaaa1e"
+        }
+      ]
+    },
+    "actualRawOutput": {
+      "stdout": "",
+      "stderr": ""
+    },
+    "preparedInvocation": {
+      "executable": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+      "args": [
+        "-p",
+        "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-k6NxAx/tsconfig.json"
+      ],
+      "cwd": "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-k6NxAx"
+    },
+    "coverage": {
+      "result": "compared",
+      "restored": true,
+      "executed": true
+    },
+    "fp": [],
+    "missed": []
+  },
+  {
+    "id": "calibration/unknown-option.ts",
+    "status": "ran",
+    "classes": [],
+    "expected": [
+      {
+        "file": "src/main.ts",
+        "line": 0,
+        "col": 13,
+        "code": 2322,
+        "category": 1,
+        "severity": "error",
+        "message": "Type 'number' is not assignable to type 'string'.",
+        "raw": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.",
+        "fullText": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'."
+      },
+      {
+        "file": "tsconfig.json",
+        "line": 3,
+        "col": 4,
+        "code": 5023,
+        "category": 1,
+        "severity": "error",
+        "message": "Unknown compiler option 'unknownOption'.",
+        "raw": "tsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'.",
+        "fullText": "tsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'."
+      }
+    ],
+    "actual": [
+      {
+        "file": "src/main.ts",
+        "line": 0,
+        "col": 13,
+        "code": 2322,
+        "severity": "error",
+        "message": "Type 'number' is not assignable to type 'string'.",
+        "raw": {
+          "line": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.",
+          "file": "src/main.ts",
+          "lineNumber": 1,
+          "colNumber": 14,
+          "code": 2322,
+          "severity": "error",
+          "text": "Type 'number' is not assignable to type 'string'."
+        },
+        "fullText": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'."
+      },
+      {
+        "file": "tsconfig.json",
+        "line": 3,
+        "col": 4,
+        "code": 5023,
+        "severity": "error",
+        "message": "Unknown compiler option 'unknownOption'.",
+        "raw": {
+          "line": "tsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'.",
+          "file": "tsconfig.json",
+          "lineNumber": 4,
+          "colNumber": 5,
+          "code": 5023,
+          "severity": "error",
+          "text": "Unknown compiler option 'unknownOption'."
+        },
+        "fullText": "tsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'."
+      }
+    ],
+    "comparison": {
+      "compatibility": "pass",
+      "strict": "unknown",
+      "fields": {
+        "code": "equal",
+        "severity": "equal",
+        "location": "equal",
+        "width": "unavailable",
+        "message": "equal",
+        "messageChain": "unavailable",
+        "related": "unavailable",
+        "attributes": "unavailable",
+        "count": "equal",
+        "order": "equal",
+        "output": "equal"
+      },
+      "matches": [
+        {
+          "expected": 0,
+          "actual": 0,
+          "fields": {
+            "code": "equal",
+            "severity": "equal",
+            "location": "equal",
+            "width": "unavailable",
+            "message": "equal",
+            "messageChain": "unavailable",
+            "related": "unavailable",
+            "attributes": "unavailable"
+          }
+        },
+        {
+          "expected": 1,
+          "actual": 1,
+          "fields": {
+            "code": "equal",
+            "severity": "equal",
+            "location": "equal",
+            "width": "unavailable",
+            "message": "equal",
+            "messageChain": "unavailable",
+            "related": "unavailable",
+            "attributes": "unavailable"
+          }
+        }
+      ],
+      "positionDifferences": [],
+      "missing": [],
+      "extraErrors": [],
+      "extraWarnings": [],
+      "unclassified": [],
+      "unresolved": {
+        "expected": [],
+        "actual": []
+      }
+    },
+    "expectedOutput": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\ntsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'.",
+    "actualOutput": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\ntsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'.",
+    "expectedExitCode": null,
+    "actualExitCode": 2,
+    "hits": 2,
+    "misanchor": 0,
+    "inputEvidence": {
+      "sha256": "c62d817d3b7578b840a6edf0f0e5d1def320acc8004e504c6df8fb5c06d8f769",
+      "cwd": ".",
+      "invocation": {
+        "kind": "project",
+        "configPath": "tsconfig.json"
+      },
+      "files": [
+        {
+          "path": "tsconfig.json",
+          "sha256": "1cf8a75a98f9624f028fdacaa43b09c5104ce8bc5b88e5bba9907ae0f23d89ac"
+        },
+        {
+          "path": "src/main.ts",
+          "sha256": "e7ec75987b1d38bea33ccdb2821c436e8f7b909fff9a2a52bd65d3821796258f"
+        }
+      ]
+    },
+    "actualRawOutput": {
+      "stdout": "src/main.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\ntsconfig.json(4,5): error TS5023: Unknown compiler option 'unknownOption'.\n",
+      "stderr": ""
+    },
+    "preparedInvocation": {
+      "executable": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+      "args": [
+        "-p",
+        "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-eE9dyL/tsconfig.json"
+      ],
+      "cwd": "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-eE9dyL"
+    },
+    "coverage": {
+      "result": "compared",
+      "restored": true,
+      "executed": true
+    },
+    "fp": [],
+    "missed": []
+  },
+  {
+    "id": "calibration/real-cli-override.ts",
+    "status": "ran",
+    "classes": [],
+    "expected": [],
+    "actual": [],
+    "comparison": {
+      "compatibility": "pass",
+      "strict": "pass",
+      "fields": {
+        "code": "equal",
+        "severity": "equal",
+        "location": "equal",
+        "width": "equal",
+        "message": "equal",
+        "messageChain": "equal",
+        "related": "equal",
+        "attributes": "equal",
+        "count": "equal",
+        "order": "equal",
+        "output": "equal"
+      },
+      "matches": [],
+      "positionDifferences": [],
+      "missing": [],
+      "extraErrors": [],
+      "extraWarnings": [],
+      "unclassified": [],
+      "unresolved": {
+        "expected": [],
+        "actual": []
+      }
+    },
+    "expectedOutput": "",
+    "actualOutput": "",
+    "expectedExitCode": null,
+    "actualExitCode": 0,
+    "hits": 0,
+    "misanchor": 0,
+    "inputEvidence": {
+      "sha256": "22c21170e97a12dfcd765584047e220438c579229a429897678a7c7ef782b958",
+      "cwd": "project",
+      "invocation": {
+        "kind": "cli",
+        "args": [
+          "--strict",
+          "false"
+        ]
+      },
+      "files": [
+        {
+          "path": "project/tsconfig.json",
+          "sha256": "c2c4c3d3b0c02b4b9070c76ffa050a3c3f4d85d1e6094d0adcda69f46cba9d03"
+        },
+        {
+          "path": "project/src/main.ts",
+          "sha256": "24e86f5236b05c4c9736fca652f6cbef937b44ebd3680caeb2153b04a927415b"
+        }
+      ]
+    },
+    "actualRawOutput": {
+      "stdout": "",
+      "stderr": ""
+    },
+    "preparedInvocation": {
+      "executable": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+      "args": [
+        "--strict",
+        "false"
+      ],
+      "cwd": "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-Su3nfB/project"
+    },
+    "coverage": {
+      "result": "compared",
+      "restored": true,
+      "executed": true
+    },
+    "fp": [],
+    "missed": []
+  },
+  {
+    "id": "calibration/extends-include-symlink-package.ts",
+    "status": "ran",
+    "classes": [],
+    "expected": [],
+    "actual": [],
+    "comparison": {
+      "compatibility": "pass",
+      "strict": "pass",
+      "fields": {
+        "code": "equal",
+        "severity": "equal",
+        "location": "equal",
+        "width": "equal",
+        "message": "equal",
+        "messageChain": "equal",
+        "related": "equal",
+        "attributes": "equal",
+        "count": "equal",
+        "order": "equal",
+        "output": "equal"
+      },
+      "matches": [],
+      "positionDifferences": [],
+      "missing": [],
+      "extraErrors": [],
+      "extraWarnings": [],
+      "unclassified": [],
+      "unresolved": {
+        "expected": [],
+        "actual": []
+      }
+    },
+    "expectedOutput": "",
+    "actualOutput": "",
+    "expectedExitCode": null,
+    "actualExitCode": 0,
+    "hits": 0,
+    "misanchor": 0,
+    "inputEvidence": {
+      "sha256": "73b3cb841d33ae0d24dbbdc1207422293d6282a73dbfe360633ecc5563f62af9",
+      "cwd": "project",
+      "invocation": {
+        "kind": "project",
+        "configPath": "project/tsconfig.json"
+      },
+      "files": [
+        {
+          "path": "project/tsconfig.json",
+          "sha256": "20aa68af682c0ec762d047961adb6372c98a1c1ae0ee4849edde9f3d2f466378"
+        },
+        {
+          "path": "project/base.json",
+          "sha256": "efd324814bb536c9bfc430d0b6f3725b5b95bd0bfde7f973a016ef09de01ca46"
+        },
+        {
+          "path": "project/package.json",
+          "sha256": "1239d4d885dcad42201a27ed9324f8f0f760b78700d8db9ced39a511cffe7eae"
+        },
+        {
+          "path": "project/src/main.ts",
+          "sha256": "e1fba2bbc1e0a472403475ec305146b7cf08c03508364c65807c9a09333fc9e7"
+        },
+        {
+          "path": "project/lib/package.json",
+          "sha256": "be750871ef40b76ad0f7920fd417012d537771e5d13ac86ff7fbc37387feafa5"
+        },
+        {
+          "path": "project/lib/index.d.ts",
+          "sha256": "514efb1c4c109941a20d0823f5548eadd04ea05058a781a8be9652608d646006"
+        },
+        {
+          "path": "project/outside/bad.ts",
+          "sha256": "290c0fda8d3f4b4a8093db3494d26858980146eadbda35b09edac759386d56e0"
+        },
+        {
+          "path": "project/node_modules/dep",
+          "target": "../lib"
+        }
+      ]
+    },
+    "actualRawOutput": {
+      "stdout": "",
+      "stderr": ""
+    },
+    "preparedInvocation": {
+      "executable": "/Users/bytedance/dev/tsc-compa/.tower/worktrees/wt-20/node_modules/typescript-7-1/bin/tsc",
+      "args": [
+        "-p",
+        "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-R8Dlbs/project/tsconfig.json"
+      ],
+      "cwd": "/private/var/folders/zf/ybbfvtnj5w15k28n57dx97mh0000gn/T/tsc-compa-project-R8Dlbs/project"
+    },
+    "coverage": {
+      "result": "compared",
+      "restored": true,
+      "executed": true
+    },
+    "fp": [],
+    "missed": []
+  }
+]
