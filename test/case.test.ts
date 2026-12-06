@@ -180,3 +180,56 @@ test("Windows absolute virtual paths are declared unsupported before materializi
   const parsed = parseCase("// @filename: C:/a/b.ts\nexport {};\n", "compiler/windows.ts");
   expect(parsed.skip).toContain("Windows");
 });
+
+test("dynamic import extension rewriting options parse as real boolean compiler options", () => {
+  const parsed = parseCase([
+    "// @rewriteRelativeImportExtensions: true",
+    "// @disableDynamicImportExtensionRewriting: true, false",
+    "export {};",
+  ].join("\n"), "compiler/dynamic-import.ts");
+  expect(parsed.unknown).toEqual([]);
+  const expanded = expandCaseVariants(parsed);
+  expect(expanded.status).toBe("ok");
+  if (expanded.status !== "ok") return;
+  expect(expanded.variants.map((variant) => variant.configName)).toEqual([
+    "disabledynamicimportextensionrewriting=true",
+    "disabledynamicimportextensionrewriting=false",
+  ]);
+  expect(expanded.variants.map((variant) => variant.options)).toEqual([
+    [
+      { name: "rewriteRelativeImportExtensions", value: true },
+      { name: "disableDynamicImportExtensionRewriting", value: true },
+    ],
+    [
+      { name: "rewriteRelativeImportExtensions", value: true },
+      { name: "disableDynamicImportExtensionRewriting", value: false },
+    ],
+  ]);
+  expect(toTscArgs(expanded.variants[1]!.options)).toEqual([
+    "--rewriteRelativeImportExtensions", "true",
+    "--disableDynamicImportExtensionRewriting", "false",
+  ]);
+});
+
+test("checkOrder remains a variant axis and harness condition, never a compiler argument", () => {
+  const parsed = parseCase("// @target: es2020\n// @checkOrder: default, reverse\nexport {};", "compiler/order.ts");
+  expect(parsed.options).toEqual([{ name: "target", value: "es2020" }]);
+  const expanded = expandCaseVariants(parsed);
+  expect(expanded.status).toBe("ok");
+  if (expanded.status !== "ok") return;
+  expect(expanded.variants.map((variant) => variant.variantId)).toEqual([
+    "compiler/order(checkorder=default).ts",
+    "compiler/order(checkorder=reverse).ts",
+  ]);
+  expect(expanded.variants.map((variant) => variant.harness.checkOrder)).toEqual([
+    { rawValue: "default", order: "default", requiresNonDefaultExecution: false },
+    { rawValue: "reverse", order: "reverse", requiresNonDefaultExecution: true },
+  ]);
+  for (const variant of expanded.variants) {
+    expect(variant.options).toEqual([{ name: "target", value: "es2020" }]);
+    expect(toTscArgs(variant.options)).not.toContain("--checkOrder");
+  }
+  expect(expandCaseVariants(parseCase("// @checkOrder: randomized\nexport {};", "compiler/bad-order.ts"))).toEqual({
+    status: "unsupported", reason: "官方运行器条件 @checkOrder 的值无效：randomized",
+  });
+});

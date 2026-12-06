@@ -124,7 +124,7 @@ describe("config/implementations.json", () => {
     );
     expect(release.bin.replaceAll("{platform}", "linux-x64")).toBe("zig-checker-d2ab431-linux-x64");
     expect(impl!.acquisition.localEnv).toBe("TS_CHECKER_BIN");
-    expect(impl!.baselines).toEqual(["7.1.0-beta-official", "7.1.0-beta"]);
+    expect(impl!.baselines).toEqual(["7.1.1-rc-official", "7.1.1-rc", "7.1.0-beta-official", "7.1.0-beta"]);
     expect(impl!.notes).toContain("supportsOptions");
     expect(impl!.notes).toContain("837ae33c6c4563196b9f1ae835bda0d29aebae6d5679183af90c48e07fb51fc8");
   });
@@ -203,5 +203,28 @@ describe("config/implementations.json", () => {
     expect(impl).toBeDefined();
     expect(impl!.acquisition.npm?.package).toBe("tsrs");
     expect(impl!.phaseMetrics?.checkField).toBe("Check time");
+  });
+
+  test("RC 参考可用性不改写候选自身版本、上游 pin 或官方参考身份", () => {
+    const registry = loadRegistry();
+    expect(registry.implementations["tsrs"]).toMatchObject({
+      tsVersion: "7.1.0-beta",
+      upstreamPin: "microsoft/TypeScript@3e9236361fa9",
+      acquisition: { npm: { version: "0.25.0-ts7.1.0-beta" } },
+    });
+    expect(registry.implementations["ts-rust"]).toMatchObject({
+      tsVersion: "7.1.0-beta",
+      upstreamPin: "microsoft/TypeScript@3e9236361fa9",
+      acquisition: { npm: { version: "0.8.0" } },
+    });
+    expect(registry.implementations["tsc-rs"]).toMatchObject({
+      tsVersion: "7.1.0-dev",
+      upstreamPin: "microsoft/TypeScript@aa8149273b23401f0a79a5f0384c42de51888693",
+    });
+    expect(registry.implementations.typescript).toBeUndefined();
+    for (const impl of Object.values(registry.implementations)) {
+      expect(impl.baselines).toContain("7.1.1-rc-official");
+      expect(impl.baselines).toContain("7.1.0-beta-official");
+    }
   });
 });

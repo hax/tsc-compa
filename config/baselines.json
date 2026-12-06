@@ -13,13 +13,19 @@
     "ts71-official": {
       "repo": "microsoft/TypeScript",
       "ref": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
-      "note": "TS7 官方 Go 布局语料：cases 在 tsc/testdata/tests/cases、基线在 tsc/testdata/baselines/reference；pin = npm typescript@7.1.0-beta 的 gitHead 3e92363（release-7.1 合并提交，2026-10-19），与 tsrs/ts-rust 登记的 upstreamPin 3e9236361fa9 一致"
+      "note": "TS7 Beta 官方 Go 布局语料：cases 在 tsc/testdata/tests/cases、基线在 tsc/testdata/baselines/reference；pin = npm typescript@7.1.0-beta 的 gitHead 3e92363（release-7.1 合并提交，2026-10-19），与 tsrs/ts-rust 登记的 upstreamPin 3e9236361fa9 一致；curated-difference-v1 固定使用此历史语料"
+    },
+    "ts71-rc-official": {
+      "repo": "microsoft/TypeScript",
+      "ref": "75280642094620aaa7fa01077be1f456d0178655",
+      "note": "TS7 RC 官方 Go 布局语料：cases 在 tsc/testdata/tests/cases、基线在 tsc/testdata/baselines/reference；pin = npm typescript@7.1.1-rc 的 gitHead 7528064。RC Program 官方可执行分母为 14,118；Beta 的 13,728 不作为 RC 证据"
     }
   },
   "equivalentDiagnosticCodesByTscVersion": {
     "5.9.3": [[2339, 2551], [2304, 2552], [2353, 2561], [2305, 2724]],
     "6.0.3": [[2339, 2551], [2304, 2552], [2353, 2561], [2305, 2724]],
-    "7.1.0-beta": [[2339, 2551], [2304, 2552], [2353, 2561], [2305, 2724]]
+    "7.1.0-beta": [[2339, 2551], [2304, 2552], [2353, 2561], [2305, 2724]],
+    "7.1.1-rc": [[2339, 2551], [2304, 2552], [2353, 2561], [2305, 2724]]
   },
   "baselines": [
     {
@@ -54,7 +60,7 @@
     },
     {
       "id": "7.1.0-beta",
-      "tsc": "node_modules/typescript-7-1/bin/tsc",
+      "tsc": "node_modules/typescript-7-1-beta/bin/tsc",
       "baseArgs": [
         "--noEmit", "--ignoreConfig", "--pretty", "false",
         "--target", "es2026",
@@ -69,7 +75,7 @@
     },
     {
       "id": "7.1.0-beta-official",
-      "tsc": "node_modules/typescript-7-1/bin/tsc",
+      "tsc": "node_modules/typescript-7-1-beta/bin/tsc",
       "baseArgs": [
         "--noEmit", "--ignoreConfig", "--pretty", "false",
         "--target", "es2026",
@@ -80,7 +86,37 @@
       ],
       "corpus": "ts71-official",
       "manifest": "config/smoke-cases-ts71-official.json",
-      "note": "与 7.1.0-beta 同一 tsc，但期望源改为仓库官方 .errors.txt（--expectation-source official-baseline），语料用 TS7 Go 布局 pin 3e92363（= npm 7.1.0-beta gitHead）。适用的比较与回归规则见 docs/REFERENCE.md 第 5、7 节。"
+      "note": "与 7.1.0-beta 同一 Beta tsc，但期望源改为仓库官方 .errors.txt（--expectation-source official-baseline），语料用 TS7 Go 布局 pin 3e92363（= npm 7.1.0-beta gitHead）。curated-difference-v1 与既有 Beta ratchet 固定使用此基线；适用的比较与回归规则见 docs/REFERENCE.md 第 5、7 节。"
+    },
+    {
+      "id": "7.1.1-rc",
+      "tsc": "node_modules/typescript-7-1/bin/tsc",
+      "baseArgs": [
+        "--noEmit", "--ignoreConfig", "--pretty", "false",
+        "--target", "es2026",
+        "--module", "es2022",
+        "--moduleResolution", "bundler",
+        "--strict", "true",
+        "--skipDefaultLibCheck", "--noErrorTruncation"
+      ],
+      "corpus": "strada",
+      "manifest": "config/smoke-cases.json",
+      "note": "当前默认 TS7 tsc（npm 7.1.1-rc，gitHead 7528064）。默认编译选项与 7.1.0-beta 基线一致；此非 official 基线继续使用 strada 的固定跨版本 smoke 输入，不把 strada 语料冒充 RC 官方 Program 清单。"
+    },
+    {
+      "id": "7.1.1-rc-official",
+      "tsc": "node_modules/typescript-7-1/bin/tsc",
+      "baseArgs": [
+        "--noEmit", "--ignoreConfig", "--pretty", "false",
+        "--target", "es2026",
+        "--module", "es2022",
+        "--moduleResolution", "bundler",
+        "--strict", "true",
+        "--skipDefaultLibCheck", "--noErrorTruncation"
+      ],
+      "corpus": "ts71-rc-official",
+      "manifest": "config/smoke-cases-ts71-official.json",
+      "note": "当前 RC 官方结果文件基线：tsc 与语料均固定到 npm 7.1.1-rc 的 gitHead 7528064，期望源为同一提交的官方 .errors.txt。不得复用 Beta ratchet 或把 Beta 的 13,728 分母当作 RC 的 14,118。"
     }
   ]
 }

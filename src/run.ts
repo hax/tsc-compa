@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { dirname, join, resolve } from "node:path";
 import { formatDiagnosticLocation } from "./diagnostic.ts";
 import { createAdapter } from "./adapters/index.ts";
+import { Ts7ApiAdapter } from "./adapters/ts7-api.ts";
 import { compareCase, formatSummary, skipRecord, summarize, type CaseRecord, type Metrics, type RunMeta } from "./compare.ts";
 import { evaluateGate, formatGate, isBlockingRegression, type GateProfile, type GateRatchetInput, type GateThresholds } from "./gate.ts";
 import { readRunData, REPORT_HTML_FILENAME, REPORT_MD_FILENAME, writeReport } from "./report.ts";
@@ -45,6 +46,7 @@ import {
 } from "./perf.ts";
 import type { Adapter, CaseFile, CaseOutcome } from "./types.ts";
 import { finalizeOptionAssessment, verdictBasisText } from "./verdict.ts";
+import { ACTIVE_TS71_RELEASE, isTs71OfficialBaseline, ts71AsyncModule, ts71ReleaseForBaseline } from "./ts71-release.ts";
 
 const DEFAULT_BASE_ARGS = ["--noEmit", "--ignoreConfig", "--pretty", "false"];
 
@@ -332,6 +334,7 @@ function parseArgs(argv: string[]): Args {
         throw new Error(`未知参数 ${arg}`);
     }
   }
+  if (args.baseline === undefined && args.tsc === undefined) args.baseline = ACTIVE_TS71_RELEASE.baselineId;
   if (args.caseTargets !== undefined && (args.cases !== undefined || args.limit !== undefined ||
       args.onlyClasses.length || args.excludeClasses.length || args.mode !== "official")) {
     throw new Error("--case-targets requires official mode and cannot be combined with --cases, --limit or class filters");
@@ -468,8 +471,8 @@ async function main(): Promise<void> {
     }
   }
 
-  // 基线是 (tsc, baseArgs, 语料 tag, manifest) 的具名组合；不给 --baseline 时
-  // 保持旧行为：--tsc / TSC_BIN 指定期望源，基础参数用 6.0 口径。
+  // 基线是 (tsc, baseArgs, 语料 tag, manifest) 的具名组合；未给 --baseline 或
+  // --tsc / TSC_BIN 时使用活动 RC。显式 --tsc 保持旧的独立参考入口与基础参数。
   //
   // 注意：baseline.baseArgs 是「期望侧的官方默认值」，只喂给期望生成；适配器
   // 侧只接用例指令与显式的 --base-arg / --adapter-arg，用自己的版本默认值，
@@ -477,15 +480,19 @@ async function main(): Promise<void> {
   // 会被 6.0/7.1 直接判成配置错误）。
   const config = loadBaselines();
   const baseline = args.baseline !== undefined ? findBaseline(config, args.baseline) : null;
+  const ts71Release = ts71ReleaseForBaseline(baseline?.id);
   const baseArgs = [...(baseline?.baseArgs ?? DEFAULT_BASE_ARGS), ...args.baseArgsExtra];
   const tscBin = resolveTscPath(args.tsc ?? (baseline !== null ? resolveBaselineTsc(baseline) : undefined));
   const tscVersion = tscVersionOf(tscBin);
   const corpusRef = baseline !== null ? corpusRefOf(config, baseline) : undefined;
   const referenceIdentity = identifyTool(tscBin, tscVersion)!;
-  if (args.expectationSource === "ts7-api" && (tscVersion !== "7.1.0-beta" || args.tsc !== undefined || baseline === null)) {
-    throw new Error("ts7-api 参考来源需要使用默认 7.1.0-beta 参考配置（不能用 --tsc 或 TSC_BIN 覆盖）");
+  let apiReference: Adapter | null = null;
+  if (args.expectationSource === "ts7-api") {
+    if (ts71Release === undefined || tscVersion !== ts71Release.npmVersion || args.tsc !== undefined) {
+      throw new Error("ts7-api 参考来源需要使用匹配的 TS7 Beta/RC 基线与后端（不能用 --tsc 或 TSC_BIN 覆盖）");
+    }
+    apiReference = new Ts7ApiAdapter({ moduleName: ts71AsyncModule(ts71Release) });
   }
-  const apiReference = args.expectationSource === "ts7-api" ? await createAdapter("ts7-api") : null;
   const equivalentCodes = Object.hasOwn(config.equivalentDiagnosticCodesByTscVersion ?? {}, tscVersion)
     ? config.equivalentDiagnosticCodesByTscVersion?.[tscVersion] : undefined;
   const candidateBaseArgs = [
@@ -496,7 +503,9 @@ async function main(): Promise<void> {
   const casesPath =
     args.caseTargets ?? args.cases ?? (baseline !== null ? join(REPO_ROOT, baseline.manifest) : join(REPO_ROOT, "config/smoke-cases.json"));
 
-  const adapter: Adapter = await createAdapter(args.adapter);
+  const adapter: Adapter = args.adapter === "ts7-api" && ts71Release !== undefined
+    ? new Ts7ApiAdapter({ moduleName: ts71AsyncModule(ts71Release) })
+    : await createAdapter(args.adapter);
   await using activeCandidate = { [Symbol.asyncDispose]: async () => { await adapter.close?.(); } };
   await using activeReference = { [Symbol.asyncDispose]: async () => { await apiReference?.close?.(); } };
   await adapter.init?.();
@@ -521,7 +530,7 @@ async function main(): Promise<void> {
   const adapterTarget = (args.adapter.includes(":") ? args.adapter.slice(args.adapter.indexOf(":") + 1) : ({
     "tsc-cli": process.env.TSC_COMPA_ADAPTER_TSC ?? process.env.TSC_BIN,
     "bun-check": process.env.BUN_CHECK_BIN,
-    "ts7-api": resolve(REPO_ROOT, "node_modules/typescript-7-1/bin/tsc"),
+    "ts7-api": resolve(REPO_ROOT, "node_modules", ts71Release?.packageAlias ?? ACTIVE_TS71_RELEASE.packageAlias, "bin", "tsc"),
     "checker-cli": process.env.CHECKER_BIN,
     "checker-batch": process.env.CHECKER_BATCH_BIN ?? process.env.CHECKER_BIN,
     "mock-batch": join(import.meta.dir, "adapters", "mock-batch.ts"),
@@ -603,6 +612,10 @@ async function main(): Promise<void> {
       records.push(skipRecord(id, reason ?? "未产生可执行配置", staticTags));
       continue;
     }
+    if (variant.harness.checkOrder.requiresNonDefaultExecution) {
+      records.push(skipRecord(id, `官方运行器条件 @checkOrder=${variant.harness.checkOrder.rawValue} 尚未保真执行，不按默认 Program 运行`, staticTags));
+      continue;
+    }
     if (variant.configName !== "" && args.mode === "fixed") {
       records.push(skipRecord(id, "fixed 模式不执行官方配置变体", staticTags));
       continue;
@@ -616,7 +629,7 @@ async function main(): Promise<void> {
     const options = args.mode === "fixed" ? adapter.fixedOptions! : variant.options;
     if (args.mode === "fixed" && variant.options.length > 0) optionDirectiveIgnored++;
     const inherited = baseline?.baseArgs ?? DEFAULT_BASE_ARGS;
-    const referenceDefaults = baseline?.id === "7.1.0-beta-official" ? ts7CaseBaseArgs(inherited, options) : inherited;
+    const referenceDefaults = isTs71OfficialBaseline(baseline?.id) ? ts7CaseBaseArgs(inherited, options) : inherited;
     const expectationArgs = toTscArgs(options, [...referenceDefaults, ...args.baseArgsExtra]);
     // 用例选项始终最后追加：CaseInput.args 的 last-wins 结果要与 CaseInput.options
     // 一致（见 docs/REFERENCE.md 的「选项来源与优先级」「批量选项协商」）。
