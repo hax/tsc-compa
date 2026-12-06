@@ -4,6 +4,9 @@ import { gunzipSync } from "node:zlib";
 import program from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
 import cli from "../config/evidence/ts71/cli-typecheck-scope.json" with { type: "json" };
 import pin from "../config/official-ts71-reference.json" with { type: "json" };
+import rcEmbedded from "../config/evidence/ts71rc/embedded-config-gaps.json" with { type: "json" };
+import rcMapper from "../config/evidence/ts71rc/content-mapper-gaps.json" with { type: "json" };
+import rcCheckOrder from "../config/evidence/ts71rc/check-order-gaps.json" with { type: "json" };
 import { executableEntries, verifyOfficialInventory } from "../src/official-inventory.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { prepareReference } from "../scripts/reuse-official-ts71-reference.ts";
@@ -79,4 +82,27 @@ test("only explicitly audited CLI IDs can be marked as non-typecheck", () => {
   }
   // A build followed by a clean is not the same as a clean-only invocation.
   expect(deferred.some((row) => row.id === "TestBuildClean/tsbuild/tsx_with_dts_emit")).toBe(false);
+});
+
+
+test("RC invocation boundaries are disjoint and retain every non-default checkOrder mode", () => {
+  expect(rcEmbedded.observations).toEqual({ caseCount: 100, sourceCount: 97 });
+  expect(rcMapper.observations).toEqual({ caseCount: 41, sourceCount: 31 });
+  expect(rcCheckOrder.observations).toEqual({ caseCount: 134, sourceCount: 95 });
+  for (const report of [rcEmbedded, rcMapper, rcCheckOrder]) {
+    expect(report.release).toBe("rc");
+    expect(report.runnerCommit).toBe(pin.rc.typescriptCommit);
+    expect(report.inventorySha256).toBe(pin.rc.program.inventorySha256);
+    expect(report.comparisonInstances).toBe(0);
+    expect(report.cases.every((row) => row.status === "uncovered")).toBeTrue();
+  }
+  const embedded = new Set(rcEmbedded.cases.map(({ id }) => id));
+  const mapper = new Set(rcMapper.cases.map(({ id }) => id));
+  const checkOrder = new Set(rcCheckOrder.cases.map(({ id }) => id));
+  expect([...embedded].some((id) => mapper.has(id) || checkOrder.has(id))).toBeFalse();
+  expect([...mapper].some((id) => checkOrder.has(id))).toBeFalse();
+  expect(Object.fromEntries(["reverse", "isolated", "typesfirst", "editorfirst"].map((order) =>
+    [order, rcCheckOrder.cases.filter((row) => row.checkOrder === order).length]))).toEqual({
+      reverse: 14, isolated: 12, typesfirst: 90, editorfirst: 18,
+    });
 });

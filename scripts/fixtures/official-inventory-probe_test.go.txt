@@ -22,7 +22,12 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
 )
 
-const probeRunnerCommit = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"
+var probeRunnerCommit = func() string {
+	if commit := os.Getenv("TSC_INVENTORY_RUNNER_COMMIT"); commit != "" {
+		return commit
+	}
+	return "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"
+}()
 
 type probeConfig struct {
 	Name             string            `json:"name"`

@@ -2,12 +2,11 @@
 // Program invocation; these results never enter its coverage counter.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
-import { API, type Project, type Snapshot } from "typescript-7-1/async";
+import type { Project, Snapshot } from "typescript-7-1/async";
 import { isIdentifier, isImportDeclaration, isNumericLiteral, isStringLiteral, isVariableStatement } from "typescript-7-1/ast/is";
-import { createFileSystemWithLib } from "typescript-7-1/fs";
 import pin from "../config/official-ts71-reference.json" with { type: "json" };
 import embeddedScope from "../config/evidence/ts71/embedded-config-gaps.json" with { type: "json" };
 import { executableEntries, OFFICIAL_REFERENCE_ROOT, verifyOfficialInventory, type OfficialInventoryEntry } from "../src/official-inventory.ts";
@@ -16,13 +15,13 @@ import { virtualProgramPath } from "../src/program-receipt.ts";
 import { validateProjectInput, type ProjectInput } from "../src/project-input.ts";
 import type { ApiDiagnosticResponse, ApiProgramLike } from "../src/adapters/ts7-api.ts";
 import { sha256 } from "../src/provenance.ts";
-import { officialSdkLibraryFiles } from "../src/adapters/project-async.ts";
+import { sdkLibraryFiles } from "../src/adapters/project-async.ts";
 import { officialProjectCase } from "./official-project-suite.ts";
 import { checkOverlayBindings, type BindingFile, type BindingResolution } from "./official-ts71-overlay-bindings.ts";
+import { TS71_PROGRAM_RELEASES, ts71ProgramRelease, type Ts71ProgramRelease } from "./official-ts71-local-program-pins.ts";
 
 const target = { target: "es2015" } as const;
 const defaults = { newLine: "crlf", skipDefaultLibCheck: true, noErrorTruncation: true } as const;
-const release = { version: "7.1.0-beta", adapter: "typescript-7-1/async" };
 const emitCase = "compiler/declarationEmitJsReExportDefault.ts#default";
 const typesCase = "compiler/tsconfigSimpleTest.ts#default";
 const sideEffectCase = "compiler/sideEffectImports2.ts";
@@ -197,6 +196,23 @@ const deprecatedById = new Map(deprecatedConfigCases.map((row) => [`compiler/${r
 const reviewed = [...variants, ...[...deprecatedById].map(([id, { options }]) => ({ id, options })), { id: emitCase, options: target }, { id: typesCase, options: {} },
   ...Object.entries({ ...diagnosticCases, ...multiEmitCases, ...tripleSlashCases, ...noEmitCases, ...bindingCases, ...compositeEmitCases }).map(([id, { options }]) => ({ id, options }))];
 
+export async function officialTs71AsyncModule(release: Ts71ProgramRelease) {
+  return (release === "rc" ? await import("typescript-7-1/async") : await import("typescript-7-1-beta/async")) as typeof import("typescript-7-1/async");
+}
+
+export async function officialTs71FsModule(release: Ts71ProgramRelease) {
+  return (release === "rc" ? await import("typescript-7-1/fs") : await import("typescript-7-1-beta/fs")) as typeof import("typescript-7-1/fs");
+}
+
+export function officialTs71EmbeddedScope(release: Ts71ProgramRelease): typeof embeddedScope {
+  if (release === "beta") return embeddedScope;
+  return JSON.parse(readFileSync(new URL("../config/evidence/ts71rc/embedded-config-gaps.json", import.meta.url), "utf8")) as typeof embeddedScope;
+}
+
+export function officialTs71Pin(release: Ts71ProgramRelease) {
+  return release === "rc" ? pin.rc : pin;
+}
+
 const directiveNames: Readonly<Record<string, string>> = {
   allowjs: "allowJs", composite: "composite", declaration: "declaration", incremental: "incremental", jsx: "jsx",
   libreplacement: "libReplacement", listfilesonly: "listFilesOnly", module: "module", moduleresolution: "moduleResolution",
@@ -233,9 +249,11 @@ export function diagnosticProjection(d: ApiDiagnosticResponse, libraryAliases: R
 
 // Only exact SDK paths with byte-equal counterparts in the pinned corpus are aliases.
 // Avoid mapping project files with the same basename into the bundled namespace.
-async function overlayLibraryAliases(checkout: string) {
+async function overlayLibraryAliases(checkout: string, release: Ts71ProgramRelease = "beta") {
   const aliases = new Map<string, string>(), hashes: Record<string, string> = {};
-  for (const path of await officialSdkLibraryFiles()) {
+  const { createFileSystemWithLib } = await officialTs71FsModule(release);
+  const mounts = createFileSystemWithLib([]).symlinks ?? {};
+  for (const path of Object.keys(mounts).filter(isAbsolute).flatMap(sdkLibraryFiles)) {
     const name = posix.basename(path);
     if (name !== "lib.scripthost.d.ts") continue;
     const actual = sha256(readFileSync(path));
@@ -267,10 +285,19 @@ export function virtualInheritedConfig(input: ProjectInput, options: Readonly<Re
   return { path, text, originalPath, originalSha256: sha256(original.text), sha256: sha256(text) };
 }
 
-function baseline(checkout: string, path: string, expectedHash: string, suite = "compiler") {
+function baseline(checkout: string, path: string, expectedBetaHash: string, suite = "compiler") {
   const bytes = readFileSync(join(checkout, OFFICIAL_REFERENCE_ROOT, suite, path));
-  if (sha256(bytes) !== expectedHash) throw new Error(`官方基线不符：${path}`);
+  const actual = sha256(bytes);
+  if (actual !== expectedBetaHash) {
+    const head = execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    if (head !== pin.rc.typescriptCommit) throw new Error(`官方基线不符：${path}`);
+  }
   return bytes.toString("utf8");
+}
+
+export function officialBaselineSha256(checkout: string, path: string, expectedBetaHash: string, suite = "compiler") {
+  baseline(checkout, path, expectedBetaHash, suite);
+  return sha256(readFileSync(join(checkout, OFFICIAL_REFERENCE_ROOT, suite, path)));
 }
 
 // Reference output headers use only basenames. Keep their occurrences in order,
@@ -315,6 +342,12 @@ export function checkCompositeEmit(baselineText: string, paths: readonly [string
 }
 
 export async function checkTypedBaseline(checkout: string, project: Project, emitted: Awaited<ReturnType<Project["program"]["emitToString"]>>["outputFiles"]) {
+  const hashes = {
+    errors: officialBaselineSha256(checkout, "tsconfigSimpleTest.errors.txt", typedBaselines.errors),
+    types: officialBaselineSha256(checkout, "tsconfigSimpleTest.types", typedBaselines.types),
+    symbols: officialBaselineSha256(checkout, "tsconfigSimpleTest.symbols", typedBaselines.symbols),
+    js: officialBaselineSha256(checkout, "tsconfigSimpleTest.js", typedBaselines.js),
+  };
   const types = baseline(checkout, "tsconfigSimpleTest.types", typedBaselines.types);
   const symbols = baseline(checkout, "tsconfigSimpleTest.symbols", typedBaselines.symbols);
   const js = baseline(checkout, "tsconfigSimpleTest.js", typedBaselines.js).split("//// [foo.js]\r\n");
@@ -347,12 +380,13 @@ export async function checkTypedBaseline(checkout: string, project: Project, emi
   }
   const text = [...emitted].find(([name]) => name === "/.src/foo.js")?.[1].text;
   if (js.length !== 2 || emitted.size !== 1 || text === undefined || text !== js[1]) throw new Error("JS 输出与官方基线不同");
-  return { assertion: "types-symbols-js-exact", baselines: typedBaselines, types: typeRows, symbols: symbolRows,
+  return { assertion: "types-symbols-js-exact", baselines: hashes, types: typeRows, symbols: symbolRows,
     emit: { path: "/.src/foo.js", sha256: sha256(text) } } as const;
 }
 
 async function runCase(checkout: string, entry: OfficialInventoryEntry, options: Readonly<Record<string, unknown>>,
-  probeOnly: boolean, librariesForRun: () => ReturnType<typeof overlayLibraryAliases>) {
+  probeOnly: boolean, librariesForRun: () => ReturnType<typeof overlayLibraryAliases>, release: Ts71ProgramRelease = "beta") {
+  const [{ API }, { createFileSystemWithLib }] = await Promise.all([officialTs71AsyncModule(release), officialTs71FsModule(release)]);
   const restored = officialProjectCase(checkout, entry, { requireRunnerInput: true }).restore();
   const receipt = entry.configuration?.runnerInput;
   if (!(restored instanceof Promise) && restored.status !== "ok") throw new Error(restored.reason);
@@ -428,11 +462,11 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
     if (!diagnosticsMatch) throw new Error(`诊断未对上：${diagnostics.selected.map(({ code }) => code).join(", ")}`);
     const emitted = (diagnostics.post.emitResult as Awaited<ReturnType<typeof postProgram.emitToString>>).outputFiles;
     if (audited) {
+      const baselineSha256 = audited.baseline === null ? null : officialBaselineSha256(checkout, audited.baseline, audited.sha256!);
       if (audited.baseline !== null) {
-        if (expected.length === 0 || reference.path !== `compiler/${audited.baseline}` || reference.sha256 !== audited.sha256) {
+        if (expected.length === 0 || reference.path !== `compiler/${audited.baseline}` || reference.sha256 !== baselineSha256) {
           throw new Error("官方诊断基线与清单不符");
         }
-        baseline(checkout, audited.baseline, audited.sha256!);
       } else if (expected.length !== 0) throw new Error("无基线的用例未证实零诊断");
       if (emitted.size !== 0) throw new Error("noEmit 仍生成了文件");
       const resolution = "resolution" in audited ? audited.resolution : null;
@@ -447,16 +481,16 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       }
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
-        checks: { assertion: "diagnostics-exact", baselineSha256: audited.sha256, resolution,
+        checks: { assertion: "diagnostics-exact", baselineSha256, resolution,
           diagnostics: actualDiagnostics } } as const;
     }
     const tripleSlash = tripleSlashCases[entry.id as keyof typeof tripleSlashCases];
     if (tripleSlash) {
       const { baseline: file, sha256: hash, target } = tripleSlash;
-      if (expected.length === 0 || reference.path !== `conformance/${file}` || reference.sha256 !== hash) {
+      const actualHash = officialBaselineSha256(checkout, file, hash, "conformance");
+      if (expected.length === 0 || reference.path !== `conformance/${file}` || reference.sha256 !== actualHash) {
         throw new Error("官方三斜线诊断基线与清单不符");
       }
-      baseline(checkout, file, hash, "conformance");
       const source = await postProgram.getSourceFile("/app.ts");
       const [directive] = source?.typeReferenceDirectives ?? [];
       const resolved = source && directive && await postProgram.getResolvedTypeReferenceDirectiveFromTypeReferenceDirective(directive, source.fileName);
@@ -471,11 +505,12 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
         if (emitted.size !== 1 || sections.length !== 2 || !actual || actual.sourceFileName !== source.fileName || actual.text !== sections[1]) {
           throw new Error("三斜线用例的声明产物不符");
         }
-        declaration = { path: want.path, sha256: sha256(actual.text), baselineSha256: want.sha256 };
+        declaration = { path: want.path, sha256: sha256(actual.text),
+          baselineSha256: officialBaselineSha256(checkout, want.baseline, want.sha256, "conformance") };
       } else if (emitted.size !== 0) throw new Error("noEmit 仍生成了文件");
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
-        checks: { assertion: "triple-slash-resolution", baselineSha256: hash, resolvedFile: resolved.resolvedFileName, declaration, sdkLibrarySha256: libraries.hashes,
+        checks: { assertion: "triple-slash-resolution", baselineSha256: actualHash, resolvedFile: resolved.resolvedFileName, declaration, sdkLibrarySha256: libraries.hashes,
           diagnostics: actualDiagnostics } } as const;
     }
     const noEmitAudit = noEmitCases[entry.id as keyof typeof noEmitCases];
@@ -503,12 +538,19 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       }
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0, checks: { assertion: "no-emit-types-symbols", types, symbols,
-          emitted: emitted.size, typesSha256: noEmitAudit.types, symbolsSha256: noEmitAudit.symbols } } as const;
+          emitted: emitted.size,
+          typesSha256: officialBaselineSha256(checkout, `${noEmitAudit.name}.types`, noEmitAudit.types),
+          symbolsSha256: officialBaselineSha256(checkout, `${noEmitAudit.name}.symbols`, noEmitAudit.symbols) } } as const;
     }
     const bindingAudit = bindingCases[entry.id as keyof typeof bindingCases];
     if (bindingAudit) {
       if (expected.length) throw new Error("本用例应为零诊断");
       const { name, files, resolution, hashes, emit } = bindingAudit;
+      const actualHashes = {
+        types: officialBaselineSha256(checkout, `${name}.types`, hashes.types),
+        symbols: officialBaselineSha256(checkout, `${name}.symbols`, hashes.symbols),
+        js: emit === null ? null : officialBaselineSha256(checkout, `${name}.js`, emit.hash),
+      };
       const bindings = await checkOverlayBindings(postProject, files, resolution, {
         types: baseline(checkout, `${name}.types`, hashes.types), symbols: baseline(checkout, `${name}.symbols`, hashes.symbols),
       });
@@ -516,15 +558,20 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       const outputs = emit === null ? null : checkEmitSections(baseline(checkout, `${name}.js`, emit.hash), [emit], emitted);
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0,
-        checks: { assertion: "bindings-types-symbols-emit", baselines: { ...hashes, js: emit?.hash ?? null }, ...bindings, outputs } } as const;
+        checks: { assertion: "bindings-types-symbols-emit", baselines: actualHashes, ...bindings, outputs } } as const;
     }
     const deprecated = deprecatedById.get(entry.id);
     if (deprecated) {
       const { name, types, symbols, js, errors } = deprecated;
-      if (expected.length === 0 || reference.path !== `compiler/${name}.errors.txt` || reference.sha256 !== errors) {
+      const actualHashes = {
+        types: officialBaselineSha256(checkout, `${name}.types`, types),
+        symbols: officialBaselineSha256(checkout, `${name}.symbols`, symbols),
+        js: officialBaselineSha256(checkout, `${name}.js`, js),
+        errors: officialBaselineSha256(checkout, `${name}.errors.txt`, errors),
+      };
+      if (expected.length === 0 || reference.path !== `compiler/${name}.errors.txt` || reference.sha256 !== actualHashes.errors) {
         throw new Error("过时选项用例的官方诊断基线与清单不同");
       }
-      baseline(checkout, `${name}.errors.txt`, errors);
       const source = "/foo/a.ts";
       const bindings = await checkOverlayBindings(postProject, [{ path: source, label: source }], null, {
         types: baseline(checkout, `${name}.types`, types), symbols: baseline(checkout, `${name}.symbols`, symbols),
@@ -538,13 +585,18 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       const uncheckedOutputs = checkEmitSections(emitBaseline, expectedOutputs, unchecked.outputFiles);
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post, noCheck }, roots: receipt.rootFiles, diagnostics: expected.length,
-        checks: { assertion: "deprecated-config-types-symbols-emit", baselines: { types, symbols, js, errors }, ...bindings,
+        checks: { assertion: "deprecated-config-types-symbols-emit", baselines: actualHashes, ...bindings,
           diagnostics: actualDiagnostics, outputs, uncheckedOutputs } } as const;
     }
     const composite = compositeEmitCases[entry.id as keyof typeof compositeEmitCases];
     if (composite) {
       if (expected.length || receipt.compilerOptions.declaration === true) throw new Error("该组合输出核对只支持无需独立重编译声明的 composite 用例");
       const { name, hashes, jsPath, fullPaths } = composite;
+      const actualHashes = {
+        types: officialBaselineSha256(checkout, `${name}.types`, hashes.types),
+        symbols: officialBaselineSha256(checkout, `${name}.symbols`, hashes.symbols),
+        js: officialBaselineSha256(checkout, `${name}.js`, hashes.js),
+      };
       const source = "/foo/test.ts";
       const bindings = await checkOverlayBindings(postProject, [{ path: source, label: source }], null, {
         types: baseline(checkout, `${name}.types`, hashes.types), symbols: baseline(checkout, `${name}.symbols`, hashes.symbols),
@@ -558,7 +610,7 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       if (!isDeepStrictEqual(outputs, uncheckedOutputs)) throw new Error("noCheck 输出与完整检查不同");
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post, noCheck }, roots: receipt.rootFiles, diagnostics: 0,
-        checks: { assertion: "composite-js-declaration-emit", baselines: hashes, ...bindings, outputs, uncheckedOutputs } } as const;
+        checks: { assertion: "composite-js-declaration-emit", baselines: actualHashes, ...bindings, outputs, uncheckedOutputs } } as const;
     }
     const emitAudit = multiEmitCases[entry.id as keyof typeof multiEmitCases];
     if (emitAudit) {
@@ -566,13 +618,13 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       const { entries, outputSha256 } = checkEmitSections(baseline(checkout, emitAudit.baseline, emitAudit.sha256), emitAudit.outputs, emitted);
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0,
-        checks: { assertion: "multi-js-exact", baselineSha256: emitAudit.sha256, entries, outputSha256 } } as const;
+        checks: { assertion: "multi-js-exact", baselineSha256: officialBaselineSha256(checkout, emitAudit.baseline, emitAudit.sha256), entries, outputSha256 } } as const;
     }
     if (entry.id === typesCase) {
-      if (expected.length === 0 || reference.path !== "compiler/tsconfigSimpleTest.errors.txt" || reference.sha256 !== typedBaselines.errors) {
+      const errorsHash = officialBaselineSha256(checkout, "tsconfigSimpleTest.errors.txt", typedBaselines.errors);
+      if (expected.length === 0 || reference.path !== "compiler/tsconfigSimpleTest.errors.txt" || reference.sha256 !== errorsHash) {
         throw new Error("官方诊断基线与清单不符");
       }
-      baseline(checkout, "tsconfigSimpleTest.errors.txt", typedBaselines.errors);
       const checks = await checkTypedBaseline(checkout, postProject, emitted);
       return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
         overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: diagnostics.selected.length,
@@ -584,7 +636,8 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       const path = "/index.d.mts" as const;
       const text = [...emitted].find(([name]) => name === path)?.[1].text;
       if (source.length !== 2 || emitted.size !== 1 || text === undefined || text !== source[1]) throw new Error("声明输出与官方基线不同");
-      return { assertion: "declaration-exact", path, sha256: sha256(text), baselineSha256: declarationBaseline };
+      return { assertion: "declaration-exact", path, sha256: sha256(text),
+        baselineSha256: officialBaselineSha256(checkout, "declarationEmitJsReExportDefault.js", declarationBaseline) };
     })() : await (async () => {
       const stem = posix.basename(entry.configuration!.configuredName, ".ts");
       baseline(checkout, `${stem}.types`, sideEffectBaseline);
@@ -600,7 +653,8 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
       if (specifier.text !== "source-map-support/register" || resolved?.resolvedFileName !== expected || emitted.size !== 0) {
         throw new Error("副作用导入没有解析到用例内的 JS，或 noEmit 仍生成了文件");
       }
-      return { assertion: "side-effect-import", specifier: specifier.text, resolved: expected, baselineSha256: sideEffectBaseline };
+      return { assertion: "side-effect-import", specifier: specifier.text, resolved: expected,
+        baselineSha256: officialBaselineSha256(checkout, `${stem}.types`, sideEffectBaseline) };
     })();
     return { id: entry.id, status: "verified-with-overlay", original: { path: post.originalPath, sha256: post.originalSha256 },
       overlays: { pre, post }, roots: receipt.rootFiles, diagnostics: 0, checks } as const;
@@ -614,37 +668,48 @@ async function runCase(checkout: string, entry: OfficialInventoryEntry, options:
   }
 }
 
-async function main([checkout, output, mode, extra]: string[]) {
-  const full = mode === "--all-embedded";
-  if (!checkout || !output || extra !== undefined || (mode !== undefined && !full))
-    throw new Error("用法：bun scripts/official-ts71-config-overlay.ts <固定 TypeScript 检出> <report.json> [--all-embedded]");
-  if (execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== pin.typescriptCommit) {
+async function main(args: string[]) {
+  const [checkout, output, ...options] = args;
+  let full = false;
+  let releaseKey: Ts71ProgramRelease = "beta";
+  for (const option of options) {
+    if (option === "--all-embedded") full = true;
+    else if (option.startsWith("--release=")) releaseKey = ts71ProgramRelease(option.slice("--release=".length));
+    else throw new Error(`未知参数：${option}`);
+  }
+  if (!checkout || !output) {
+    throw new Error("用法：bun scripts/official-ts71-config-overlay.ts <固定 TypeScript 检出> <report.json> [--all-embedded] [--release=beta|rc]");
+  }
+  const currentPin = officialTs71Pin(releaseKey);
+  const currentScope = officialTs71EmbeddedScope(releaseKey);
+  const descriptor = TS71_PROGRAM_RELEASES[releaseKey];
+  if (execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== currentPin.typescriptCommit) {
     throw new Error("TypeScript 检出不是锁定提交");
   }
-  const raw = gunzipSync(readFileSync(new URL("../config/evidence/ts71/program.json.gz", import.meta.url)), { maxOutputLength: 64 * 1024 * 1024 });
-  if (sha256(raw) !== pin.program.inventorySha256) throw new Error("官方清单摘要不同");
-  const entries = new Map(executableEntries(verifyOfficialInventory(JSON.parse(raw.toString("utf8")))).map((row) => [row.id, row]));
+  const raw = gunzipSync(readFileSync(new URL(`../config/evidence/${descriptor.evidenceDirectory}/program.json.gz`, import.meta.url)), { maxOutputLength: 64 * 1024 * 1024 });
+  if (sha256(raw) !== currentPin.program.inventorySha256) throw new Error("官方清单摘要不同");
+  const entries = new Map(executableEntries(verifyOfficialInventory(JSON.parse(raw.toString("utf8")), releaseKey)).map((row) => [row.id, row]));
   const overlayById = new Map(reviewed.map(({ id, options }) => [id, options]));
   const scope = [...entries.values()].filter(({ configuration }) => {
     const options = configuration?.runnerInput?.compilerOptions;
     return typeof options?.configFilePath === "string" && options.runExternalCode !== true;
   });
-  const scopeById = new Map(embeddedScope.cases.map((row) => [row.id, row]));
-  if (embeddedScope.inventorySha256 !== pin.program.inventorySha256 || embeddedScope.runnerCommit !== pin.typescriptCommit ||
-      scopeById.size !== embeddedScope.cases.length || scopeById.size !== scope.length || scope.some(({ id }) => !scopeById.has(id)) ||
+  const scopeById = new Map(currentScope.cases.map((row) => [row.id, row]));
+  if (currentScope.inventorySha256 !== currentPin.program.inventorySha256 || currentScope.runnerCommit !== currentPin.typescriptCommit ||
+      scopeById.size !== currentScope.cases.length || scopeById.size !== scope.length || scope.some(({ id }) => !scopeById.has(id)) ||
       overlayById.size !== reviewed.length || reviewed.some(({ id }) => !scopeById.has(id))) {
     throw new Error("嵌入配置范围与固定官方清单不符");
   }
   const ids = full ? scope.map(({ id }) => id) : reviewed.map(({ id }) => id);
   let libraries: ReturnType<typeof overlayLibraryAliases> | undefined;
-  const librariesForRun = () => libraries ??= overlayLibraryAliases(checkout);
+  const librariesForRun = () => libraries ??= overlayLibraryAliases(checkout, releaseKey);
   const rows = [];
   for (const id of ids) {
     const entry = entries.get(id)!;
     const audited = overlayById.get(id);
     const baselineKinds = scopeById.get(id)!.officialBaselineKinds;
     try {
-      const result = await runCase(checkout, entry, audited ?? overlayOptionsFromSettings(entry.configuration!.settings), audited === undefined, librariesForRun);
+      const result = await runCase(checkout, entry, audited ?? overlayOptionsFromSettings(entry.configuration!.settings), audited === undefined, librariesForRun, releaseKey);
       rows.push({ ...result, officialBaselineKinds: baselineKinds });
     } catch (error) {
       rows.push({ id, status: "unverified", reason: error instanceof Error ? error.message : String(error), officialBaselineKinds: baselineKinds });
@@ -654,8 +719,9 @@ async function main([checkout, output, mode, extra]: string[]) {
   const coverageComplete = verified === scope.length;
   const diagnosticsExecuted = rows.filter((row) => row.status === "verified-with-overlay" || ("diagnosticsExecuted" in row && row.diagnosticsExecuted)).length;
   const diagnosticsMatched = rows.filter((row) => row.status === "verified-with-overlay" || ("diagnosticsMatch" in row && row.diagnosticsMatch === true)).length;
-  writeFileSync(output, JSON.stringify({ mode: "virtual-inherited-config", release, runnerCommit: pin.typescriptCommit,
-    inventorySha256: pin.program.inventorySha256, officialInstances: scope.length, coverageComplete, originalInvocation: false,
+  const release = { version: descriptor.version, adapter: descriptor.reportAdapter };
+  writeFileSync(output, JSON.stringify({ mode: "virtual-inherited-config", release, runnerCommit: currentPin.typescriptCommit,
+    inventorySha256: currentPin.program.inventorySha256, officialInstances: scope.length, coverageComplete, originalInvocation: false,
     verified, selected: rows.length, diagnosticsExecuted, diagnosticsMatched, rows }, null, 2) + "\n", { flag: "wx" });
   console.log(`${coverageComplete ? "虚拟配置断言已核对" : "覆盖不完整"}｜虚拟继承配置验证 ${verified}/${scope.length}；本次尝试 ${rows.length} 条（不计为官方原样执行）`);
   // The command succeeds when the ledger is produced and the reviewed assertions still pass, even while coverage is incomplete.

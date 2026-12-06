@@ -10,6 +10,7 @@ import type { ProjectApiClientLike } from "../src/adapters/project-async.ts";
 import { replayOriginalConfigPrograms, type OriginalConfigProgramReplayResult } from "../src/program-config-replay.ts";
 import { sha256 } from "../src/provenance.ts";
 import { ORIGINAL_CONFIG_REPLAY_PILOT_ID } from "../scripts/official-ts71-program-replay.ts";
+import lock from "../config/official-ts71-reference.json" with { type: "json" };
 
 async function withReplay(
   request: Parameters<typeof replayOriginalConfigPrograms>[1],
@@ -170,6 +171,42 @@ test.skipIf(!pinnedCheckout)("pinned tsconfigSimpleTest pilot checks every appli
     expect(report.rows[0].options.actual).toEqual(report.rows[0].options.expected);
     expect(report.rows[0].actualDiagnostics).toEqual(report.rows[0].expectedDiagnostics);
     expect(report.rows[0].pre.snapshotId).not.toBe(report.rows[0].post.snapshotId);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("published RC original-config replay is bound to the RC inventory and adds no comparisons", () => {
+  const evidence = readFileSync(new URL("../config/evidence/ts71rc/original-config-program-replay-darwin-arm64.json", import.meta.url));
+  expect(sha256(evidence)).toBe(lock.rc.replay.rawSha256);
+  expect(sha256(readFileSync(new URL("../scripts/official-ts71-program-replay.ts", import.meta.url)))).toBe(lock.rc.replay.scriptSha256);
+  const report = JSON.parse(evidence.toString("utf8"));
+  expect(report).toMatchObject({ mode: "original-config-program-replay",
+    release: { version: "7.1.1-rc", adapter: "typescript-7-1/async" }, runnerCommit: lock.rc.typescriptCommit,
+    inventorySha256: lock.rc.program.inventorySha256, originalConfigBytes: true, virtualInheritedConfig: false,
+    configurationSyntaxTreeReplay: false, nonEmptyConfigDiagnosticsReplay: false,
+    officialInstances: 100, uncoveredRecordsRetained: 100, officialSuiteDenominatorChanged: false,
+    officialSuiteComparisonsAdded: 0, selected: 1, verified: 1, coverageComplete: false });
+  expect(report.rows).toHaveLength(1);
+  expect(report.rows[0]).toMatchObject({ id: ORIGINAL_CONFIG_REPLAY_PILOT_ID, status: "verified-original-config-replay",
+    original: { configPath: "/.src/tsconfig.json", configSha256: "7b5a816e0d37c58ea856a4e79d346c9b7a266552c77a8219073ca0852c5bd2b7", diagnostics: [] },
+    parserSnapshotDisposedBeforePrograms: true, configurationSyntaxTree: "not-transported",
+    configDiagnosticsMatched: { pre: true, post: true }, selectedPass: "post-emit",
+    checks: { assertion: "types-symbols-js-exact", emit: { path: "/.src/foo.js" } } });
+  expect(report.rows[0].options.actual).toEqual(report.rows[0].options.expected);
+  expect(report.rows[0].roots.actual).toEqual(report.rows[0].roots.expected);
+  expect(report.rows[0].actualDiagnostics).toEqual(report.rows[0].expectedDiagnostics);
+});
+
+const rcReplayCheckout = process.env.TSC_TS71_RC_REPLAY_CHECKOUT;
+test.skipIf(!rcReplayCheckout)("reproduces the exact RC replay from the pinned RC checkout", () => {
+  const root = mkdtempSync(join(tmpdir(), "tsc-rc-original-config-replay-"));
+  const output = join(root, "report.json");
+  try {
+    const script = fileURLToPath(new URL("../scripts/official-ts71-program-replay.ts", import.meta.url));
+    execFileSync(process.execPath, [script, rcReplayCheckout!, output, "--release=rc"]);
+    expect(readFileSync(output)).toEqual(readFileSync(new URL("../config/evidence/ts71rc/original-config-program-replay-darwin-arm64.json", import.meta.url)));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

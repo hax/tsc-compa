@@ -5,6 +5,7 @@ import { prepareReference } from "../scripts/reuse-official-ts71-reference.ts";
 import watchLock from "../config/official-ts71-watch-reference.json" with { type: "json" };
 
 const data = (lane: string) => gunzipSync(readFileSync(new URL(`../config/evidence/ts71/${lane}.json.gz`, import.meta.url)));
+const rcProgram = () => gunzipSync(readFileSync(new URL("../config/evidence/ts71rc/program.json.gz", import.meta.url)), { maxOutputLength: 64 * 1024 * 1024 });
 const workflow = (name: string) => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 
 test("exact historical compiler inventory and transpile reference are imported without changing bytes", () => {
@@ -14,6 +15,15 @@ test("exact historical compiler inventory and transpile reference are imported w
     expect(output.equals(bytes)).toBeTrue();
     expect(droppedProgramReceiptIds).toEqual([]);
   }
+});
+
+test("RC Program reuse is byte-exact local evidence with no Actions or Beta attribution", () => {
+  const bytes = rcProgram();
+  const { output, droppedProgramReceiptIds } = prepareReference("program-rc", bytes);
+  expect(output.equals(bytes)).toBeTrue();
+  expect(droppedProgramReceiptIds).toEqual([]);
+  expect(() => prepareReference("program-rc", data("program"))).toThrow("SHA-256 differs");
+  expect(() => prepareReference("program", bytes)).toThrow("SHA-256 differs");
 });
 
 test("preserves the full CLI and build ID list but withdraws unsupported historical receipts", () => {

@@ -1,0 +1,4581 @@
+{
+  "schema": "tsc-compa-official-invocation-gaps",
+  "release": "rc",
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "typescriptVersion": "7.1.1-rc",
+  "inventorySha256": "29e74d776e498f00b22bca632c498302761d8681f7bd3d335a5203fbfb033c66",
+  "kind": "check-order",
+  "comparisonInstances": 0,
+  "observations": {
+    "caseCount": 134,
+    "sourceCount": 95
+  },
+  "cases": [
+    {
+      "id": "compiler/baseConstraintDepthCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/baseConstraintDepthCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/baseConstraintDepthCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/bigintArbirtraryIdentifier.ts#checkorder=typesfirst",
+      "source": "compiler/bigintArbirtraryIdentifier.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2304,
+        1003,
+        1128,
+        1003,
+        2304,
+        1128,
+        1003,
+        1141,
+        2304,
+        1128,
+        1434,
+        2304,
+        1003,
+        1141,
+        1128,
+        1434,
+        2304
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/bigintArbirtraryIdentifier(checkorder=typesfirst).errors.txt",
+        "sha256": "0cedba954cf0a664e52349c5548a53b0fa6d2b65964a3a00166cf5ff4404e42f",
+        "runnerDiagnosticCount": 17
+      },
+      "rootFiles": [
+        "/.src/foo.ts",
+        "/.src/correctUse.ts",
+        "/.src/badImport.ts",
+        "/.src/badImport2.ts",
+        "/.src/badExport.ts",
+        "/.src/badExport2.ts"
+      ],
+      "compilerOptions": {
+        "module": 99,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkIndexConstraintOfJavascriptClassExpression.ts#checkorder=typesfirst",
+      "source": "compiler/checkIndexConstraintOfJavascriptClassExpression.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2552,
+        7006
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkIndexConstraintOfJavascriptClassExpression(checkorder=typesfirst).errors.txt",
+        "sha256": "35c4d340609e38a1a82a7b898c1687b6c5ae942c37078a0e28633c7a4e17be57",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/weird.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "outDir": "/.src/out",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderAwaitedCycle.ts#checkorder=isolated",
+      "source": "compiler/checkOrderAwaitedCycle.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        1062,
+        2322,
+        1062
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderAwaitedCycle(checkorder=isolated).errors.txt",
+        "sha256": "36463323787c988d3ca4ff8fa8596bc787b0b5d3e0299ab50539e450622103f5",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "lib": [
+          "lib.esnext.d.ts"
+        ],
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderAwaitedCycle.ts#checkorder=reverse",
+      "source": "compiler/checkOrderAwaitedCycle.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322,
+        1062
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderAwaitedCycle(checkorder=reverse).errors.txt",
+        "sha256": "056729e5ae7f912b551ad813530763fb59cffcac77bf25516742494c80782ff5",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "lib": [
+          "lib.esnext.d.ts"
+        ],
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderAwaitedCycle.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderAwaitedCycle.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322,
+        1062
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderAwaitedCycle(checkorder=typesfirst).errors.txt",
+        "sha256": "056729e5ae7f912b551ad813530763fb59cffcac77bf25516742494c80782ff5",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "lib": [
+          "lib.esnext.d.ts"
+        ],
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderCircularConstraint.ts#checkorder=isolated",
+      "source": "compiler/checkOrderCircularConstraint.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2313,
+        2339,
+        2351,
+        7053,
+        2349
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderCircularConstraint(checkorder=isolated).errors.txt",
+        "sha256": "5a3334fde874d665d192a61cb7f52baed7ced49dd33b2ddfe4672da9fd4f4ae2",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/checkOrderCircularConstraint.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderCircularConstraint.ts#checkorder=reverse",
+      "source": "compiler/checkOrderCircularConstraint.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2313,
+        2339,
+        2351,
+        7053,
+        2349
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderCircularConstraint(checkorder=reverse).errors.txt",
+        "sha256": "5eb529742461b2273c7253d669e8421ab27363f0445c64a6fa5ed9904e9f9c68",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/checkOrderCircularConstraint.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderCircularConstraint.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderCircularConstraint.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2313,
+        2339,
+        2351,
+        7053,
+        2349
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderCircularConstraint(checkorder=typesfirst).errors.txt",
+        "sha256": "d8862d10847f54549b3e1756e6349d6feb020aaf70be69e99159581dac9ff76a",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/checkOrderCircularConstraint.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderCircularDefaults.ts#checkorder=isolated",
+      "source": "compiler/checkOrderCircularDefaults.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderCircularDefaults.ts#checkorder=reverse",
+      "source": "compiler/checkOrderCircularDefaults.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2716
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderCircularDefaults(checkorder=reverse).errors.txt",
+        "sha256": "f0977f62cd840b18f2687f849af870eba93e16bc6aa3239f9bc8f730d26f739f",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderCircularDefaults.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderCircularDefaults.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2716
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderCircularDefaults(checkorder=typesfirst).errors.txt",
+        "sha256": "39a94fb91ce2772082dee37158af6e021a4c9592fd72d75b90b89ec58fd5cd94",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderEmitBeforeCheck.ts#checkorder=isolated",
+      "source": "compiler/checkOrderEmitBeforeCheck.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2502,
+        2615
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderEmitBeforeCheck(checkorder=isolated).errors.txt",
+        "sha256": "1b5630f36f3088103a8268715f79064766613fb02ab9c5aed9415f5fa421b549",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/checkOrderEmitBeforeCheck.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderEnumComputedMember.ts#checkorder=isolated",
+      "source": "compiler/checkOrderEnumComputedMember.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/checkOrderEnumComputedMember.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderEnumComputedMember.ts#checkorder=reverse",
+      "source": "compiler/checkOrderEnumComputedMember.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/checkOrderEnumComputedMember.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderEnumComputedMember.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderEnumComputedMember.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/checkOrderEnumComputedMember.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderLateBoundMembers.ts#checkorder=isolated",
+      "source": "compiler/checkOrderLateBoundMembers.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2300,
+        2300,
+        2300
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderLateBoundMembers(checkorder=isolated).errors.txt",
+        "sha256": "18d1ecb8c663aaf8a02823d52a88b0c9ab8f1331645319f236526cd10e31c06f",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/checkOrderLateBoundMembers.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderLateBoundMembers.ts#checkorder=reverse",
+      "source": "compiler/checkOrderLateBoundMembers.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2300,
+        2300,
+        2300
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderLateBoundMembers(checkorder=reverse).errors.txt",
+        "sha256": "18d1ecb8c663aaf8a02823d52a88b0c9ab8f1331645319f236526cd10e31c06f",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/checkOrderLateBoundMembers.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderLateBoundMembers.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderLateBoundMembers.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2300,
+        2300,
+        2300
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderLateBoundMembers(checkorder=typesfirst).errors.txt",
+        "sha256": "18d1ecb8c663aaf8a02823d52a88b0c9ab8f1331645319f236526cd10e31c06f",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/checkOrderLateBoundMembers.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderModuleExportsAlias.ts#checkorder=isolated",
+      "source": "compiler/checkOrderModuleExportsAlias.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/out",
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderModuleExportsAlias.ts#checkorder=reverse",
+      "source": "compiler/checkOrderModuleExportsAlias.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/out",
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderModuleExportsAlias.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderModuleExportsAlias.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/index.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/.src/out",
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderParameterInTypeQuery.ts#checkorder=isolated",
+      "source": "compiler/checkOrderParameterInTypeQuery.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/checkOrderParameterInTypeQuery.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderParameterInTypeQuery.ts#checkorder=reverse",
+      "source": "compiler/checkOrderParameterInTypeQuery.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/checkOrderParameterInTypeQuery.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderParameterInTypeQuery.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderParameterInTypeQuery.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/checkOrderParameterInTypeQuery.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderRecursiveIndexedAccess.ts#checkorder=isolated",
+      "source": "compiler/checkOrderRecursiveIndexedAccess.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2536
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderRecursiveIndexedAccess(checkorder=isolated).errors.txt",
+        "sha256": "952d4667b72ede199ae3ee9b631625b0b7d51b17bb66048de3ce98f5a754fa02",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/recur.ts",
+        "/.src/join.ts",
+        "/.src/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderRecursiveIndexedAccess.ts#checkorder=reverse",
+      "source": "compiler/checkOrderRecursiveIndexedAccess.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2536
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderRecursiveIndexedAccess(checkorder=reverse).errors.txt",
+        "sha256": "952d4667b72ede199ae3ee9b631625b0b7d51b17bb66048de3ce98f5a754fa02",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/recur.ts",
+        "/.src/join.ts",
+        "/.src/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderRecursiveIndexedAccess.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderRecursiveIndexedAccess.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2536
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderRecursiveIndexedAccess(checkorder=typesfirst).errors.txt",
+        "sha256": "952d4667b72ede199ae3ee9b631625b0b7d51b17bb66048de3ce98f5a754fa02",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/recur.ts",
+        "/.src/join.ts",
+        "/.src/a.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderSpreadCycle.ts#checkorder=isolated",
+      "source": "compiler/checkOrderSpreadCycle.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/ia.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/out",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/checkOrderSpreadCycle.ts#checkorder=reverse",
+      "source": "compiler/checkOrderSpreadCycle.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/ia.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/out",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderSpreadCycle.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderSpreadCycle.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/ia.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "outDir": "/out",
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 7
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/checkOrderStableInstantiationErrors.ts#checkorder=reverse",
+      "source": "compiler/checkOrderStableInstantiationErrors.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2589
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderStableInstantiationErrors(checkorder=reverse).errors.txt",
+        "sha256": "808f546734f996ec342b9d93fecd9cfbafb4ba40f56d01e09a7836dfde5d4c94",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/lib.ts",
+        "/.src/a.ts",
+        "/.src/b.ts",
+        "/.src/c.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/checkOrderStableInstantiationErrors.ts#checkorder=typesfirst",
+      "source": "compiler/checkOrderStableInstantiationErrors.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2589
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/checkOrderStableInstantiationErrors(checkorder=typesfirst).errors.txt",
+        "sha256": "01362c636144dee3f0cb622d88e8f7226330e138aae74e5995faa57f7fcc4498",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/lib.ts",
+        "/.src/a.ts",
+        "/.src/b.ts",
+        "/.src/c.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/circularAccessorAnnotations.ts#checkorder=typesfirst",
+      "source": "compiler/circularAccessorAnnotations.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2502,
+        2502,
+        2502,
+        2502
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/circularAccessorAnnotations(checkorder=typesfirst).errors.txt",
+        "sha256": "54e93fac7cfdeca4ca95fb7161f40e46051f85e04a49ed72504f4cb45d0e1767",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/.src/circularAccessorAnnotations.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/circularBaseTypesCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/circularBaseTypesCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2339,
+        2310,
+        2310,
+        2310,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/circularBaseTypesCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "60821414197f04bff82891714f340ee42a3a46859a7464fd0f877defefd1b11e",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/circularBaseTypesCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/circularBaseTypesCheckOrder.ts#checkorder=reverse",
+      "source": "compiler/circularBaseTypesCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2339,
+        2339,
+        2310,
+        2310,
+        2310
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/circularBaseTypesCheckOrder(checkorder=reverse).errors.txt",
+        "sha256": "de0a8ab8dcbbce7644efe56fb1882f3b5397183a1782bc7994a6f58dda426bc0",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/circularBaseTypesCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/circularBaseTypesCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/circularBaseTypesCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2339,
+        2310,
+        2310,
+        2310,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/circularBaseTypesCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "60821414197f04bff82891714f340ee42a3a46859a7464fd0f877defefd1b11e",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/circularBaseTypesCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/circularInlineMappedGenericTupleTypeNoCrash.ts#checkorder=typesfirst",
+      "source": "compiler/circularInlineMappedGenericTupleTypeNoCrash.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2589
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/circularInlineMappedGenericTupleTypeNoCrash(checkorder=typesfirst).errors.txt",
+        "sha256": "eb243fdfaf85c2c0b8972faa0d5d4edd568a6ed8a1e9354997e5c9feb3d1bf05",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/circularInlineMappedGenericTupleTypeNoCrash.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/circularReturnThroughThisNarrowingCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/circularReturnThroughThisNarrowingCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7023,
+        7022
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/circularReturnThroughThisNarrowingCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "c389154abda2485e6bf036c13961f70fa61d87d89cd1691fad6f9ddea109f989",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/circularReturnThroughThisNarrowingCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/circularReturnThroughThisNarrowingCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/circularReturnThroughThisNarrowingCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7023,
+        7022
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/circularReturnThroughThisNarrowingCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "c389154abda2485e6bf036c13961f70fa61d87d89cd1691fad6f9ddea109f989",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/circularReturnThroughThisNarrowingCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/circularReturnTypeThroughCallArgumentRelation.ts#checkorder=typesfirst",
+      "source": "compiler/circularReturnTypeThroughCallArgumentRelation.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/circularReturnTypeThroughCallArgumentRelation.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/circularReturnTypeThroughUncontextualCallbackArgument.ts#checkorder=typesfirst",
+      "source": "compiler/circularReturnTypeThroughUncontextualCallbackArgument.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/circularReturnTypeThroughUncontextualCallbackArgument.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/circularScopeThunkReverseMapped.ts#checkorder=typesfirst",
+      "source": "compiler/circularScopeThunkReverseMapped.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/circularScopeThunkReverseMapped.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/clonedTypeParameterUnionOrder.ts#checkorder=reverse",
+      "source": "compiler/clonedTypeParameterUnionOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/clonedTypeParameterUnionOrder.ts#checkorder=typesfirst",
+      "source": "compiler/clonedTypeParameterUnionOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/a.ts",
+        "/.src/b.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/constAssertionBindingPatternQueryOrder.ts#checkorder=typesfirst",
+      "source": "compiler/constAssertionBindingPatternQueryOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/constAssertionBindingPatternQueryOrder.ts"
+      ],
+      "compilerOptions": {
+        "lib": [
+          "lib.esnext.d.ts"
+        ],
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/contextualOuterTypeParameters.ts#checkorder=typesfirst",
+      "source": "compiler/contextualOuterTypeParameters.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/contextualOuterTypeParameters.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/contextualParameterDefaultReferenceCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/contextualParameterDefaultReferenceCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/contextualParameterDefaultReferenceCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/contextualParameterInCircularVariableInitializer.ts#checkorder=typesfirst",
+      "source": "compiler/contextualParameterInCircularVariableInitializer.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/contextualParameterInCircularVariableInitializer.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/contextualParameterInReturnTypeCycleOfGenericCall.ts#checkorder=typesfirst",
+      "source": "compiler/contextualParameterInReturnTypeCycleOfGenericCall.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/contextualParameterInReturnTypeCycleOfGenericCall.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/contextualReturnArrayPatternCallback.ts#checkorder=typesfirst",
+      "source": "compiler/contextualReturnArrayPatternCallback.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/contextualReturnArrayPatternCallback.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/contextualThisAssertionCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/contextualThisAssertionCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7027
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contextualThisAssertionCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "c04a4b57a0ade89a9c5c06104df1a372d7db6216825215a78d6fb6f45c8567f9",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/contextualThisAssertionCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "allowUnreachableCode": false,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/contextualThisAssertionCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/contextualThisAssertionCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2775,
+        2322,
+        7027
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/contextualThisAssertionCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "dde499a7acc0f95907112426a7410140fddc78441a9c17f834283ba6ecf63dbd",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/contextualThisAssertionCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "allowUnreachableCode": false,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/cycleYieldThroughVarianceCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/cycleYieldThroughVarianceCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/cycleYieldThroughVarianceCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/deepIndexedAccessChainConstraintCheckOrder.ts#checkorder=isolated",
+      "source": "compiler/deepIndexedAccessChainConstraintCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/deepIndexedAccessChainConstraintCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/deepIndexedAccessChainConstraintCheckOrder.ts#checkorder=reverse",
+      "source": "compiler/deepIndexedAccessChainConstraintCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/deepIndexedAccessChainConstraintCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/deepIndexedAccessChainConstraintCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/deepIndexedAccessChainConstraintCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/deepIndexedAccessChainConstraintCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/deleteExpressionMustBeOptional.ts#checkorder=typesfirst,strict=false",
+      "source": "compiler/deleteExpressionMustBeOptional.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deleteExpressionMustBeOptional(checkorder=typesfirst,strict=false).errors.txt",
+        "sha256": "28bea1a7dfdad3cbcdfadb0371e809546b139473836282915a5dc3e01d7a66b8",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/deleteExpressionMustBeOptional.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/deleteExpressionMustBeOptional.ts#checkorder=typesfirst,strict=true",
+      "source": "compiler/deleteExpressionMustBeOptional.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2790,
+        2790,
+        2339,
+        2790,
+        2790
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/deleteExpressionMustBeOptional(checkorder=typesfirst,strict=true).errors.txt",
+        "sha256": "e39258cb1d03649405685dc558c6e9b484219798a2481db01c1e0a63850fc563",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/deleteExpressionMustBeOptional.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/dependentDestructuringBindingElementInitializer.ts#checkorder=typesfirst",
+      "source": "compiler/dependentDestructuringBindingElementInitializer.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/dependentDestructuringBindingElementInitializer.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/excessivelyLargeTupleSpread.ts#checkorder=typesfirst",
+      "source": "compiler/excessivelyLargeTupleSpread.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2800
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/excessivelyLargeTupleSpread(checkorder=typesfirst).errors.txt",
+        "sha256": "8f73a1d0d0135cc6b0cafd622e1bf0dd8636b9105a0e3a15a3fef3af3e725309",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/excessivelyLargeTupleSpread.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/exhaustiveSwitchCheckCircularity.ts#checkorder=typesfirst",
+      "source": "compiler/exhaustiveSwitchCheckCircularity.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/exhaustiveSwitchCheckCircularity(checkorder=typesfirst).errors.txt",
+        "sha256": "254b8a5880b64309fb6dc67c9c7d7c8033661291b2d7d2713a80d825ef3ef6c8",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/exhaustiveSwitchCheckCircularity.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/exportAssignmentNestedVisibilityQueryOrder.ts#checkorder=editorfirst",
+      "source": "compiler/exportAssignmentNestedVisibilityQueryOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/exportAssignmentNestedVisibilityQueryOrder.ts"
+      ],
+      "compilerOptions": {
+        "declaration": true,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/fallbackToBindingPatternForTypeInference.ts#checkorder=typesfirst",
+      "source": "compiler/fallbackToBindingPatternForTypeInference.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345,
+        2339,
+        2345,
+        2345,
+        2345,
+        2345,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/fallbackToBindingPatternForTypeInference(checkorder=typesfirst).errors.txt",
+        "sha256": "98783eb744ad9839d18756b053cc2250a94ae1e313b8b4534d26872c15e74287",
+        "runnerDiagnosticCount": 7
+      },
+      "rootFiles": [
+        "/.src/fallbackToBindingPatternForTypeInference.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/fixingTypeParametersRepeatedly2.ts#checkorder=typesfirst",
+      "source": "compiler/fixingTypeParametersRepeatedly2.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2741,
+        2403,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/fixingTypeParametersRepeatedly2(checkorder=typesfirst).errors.txt",
+        "sha256": "66a7ac3afe988303930396bef0bc5df11063fc5427567d9e7d8f930bb801a1ae",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/fixingTypeParametersRepeatedly2.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/flowLoopDepthCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/flowLoopDepthCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2563
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/flowLoopDepthCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "508ac21c49d2221e3c955e9e78ada5e27fdd1f580a6ade3cc3e4575cd2fbf250",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/flowLoopDepthCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/flowLoopTooDeepCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/flowLoopTooDeepCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2563
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/flowLoopTooDeepCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "ad5d772f117851bacfad2bc068eebd437584ecbf3821e1c764920f368edcdcf2",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/flowLoopTooDeepCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/genericCallReturnedFunctionParameterDefault.ts#checkorder=typesfirst",
+      "source": "compiler/genericCallReturnedFunctionParameterDefault.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/genericCallReturnedFunctionParameterDefault(checkorder=typesfirst).errors.txt",
+        "sha256": "b8b08f9c71c1339aa2925f9f22153d1638e1df09f75bde3255e13d6a6196c4d1",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/genericCallReturnedFunctionParameterDefault.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/getterReturnTypeQueryOrder.ts#checkorder=editorfirst",
+      "source": "compiler/getterReturnTypeQueryOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7023
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/getterReturnTypeQueryOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "3bde50d6f7e404f9845676651fd0760305795841ab6685c7960b0ef9c6bd37f6",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/getterReturnTypeQueryOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/importAttributeValueCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/importAttributeValueCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2307,
+        2322,
+        2858
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/importAttributeValueCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "2eec51e7f2ca4e7bb6e9e5df8007465ff1cb28fb8512151f34e1b05ce6fbe2d0",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/importAttributeValueCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/indexedAccessAccessFlagsUnionOrder.ts#checkorder=typesfirst",
+      "source": "compiler/indexedAccessAccessFlagsUnionOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/indexedAccessAccessFlagsUnionOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "noUncheckedIndexedAccess": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/inferTypeParameterConstraintFromMappedIntersectionCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/inferTypeParameterConstraintFromMappedIntersectionCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/inferTypeParameterConstraintFromMappedIntersectionCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/instantiationCouldContainTypeVariablesAfterCycle.ts#checkorder=typesfirst",
+      "source": "compiler/instantiationCouldContainTypeVariablesAfterCycle.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/instantiationCouldContainTypeVariablesAfterCycle.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/instantiationCountSharedCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/instantiationCountSharedCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2589
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/instantiationCountSharedCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "9ea89106ea139b697cbb566673eff2f1ed558cbae577c1acc78822a547868941",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/instantiationCountSharedCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/instantiationDepthSharedCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/instantiationDepthSharedCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        5114
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/instantiationDepthSharedCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "b22423f265dfe5564a36f6eadd7e3a4d9b5f6b3c7458a4ee1c1487e1eb501973",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/instantiationDepthSharedCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/instantiationExpressionConstraintCycleCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/instantiationExpressionConstraintCycleCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2344,
+        2344
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/instantiationExpressionConstraintCycleCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "0d07aa28bbe255788f18fa54ba06e370b4aea62a0e98dfa46101c16fadb5f8b5",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/instantiationExpressionConstraintCycleCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/instantiationStackLimitCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/instantiationStackLimitCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        5114,
+        5114
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/instantiationStackLimitCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "de08bb853da93bd6a2ef97ab3e143b7fbd89d95847e1fae2cd559cc3687fc6c5",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/instantiationStackLimitCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/intersectionBaseConstructorCycleCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/intersectionBaseConstructorCycleCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2502,
+        2310,
+        2506
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/intersectionBaseConstructorCycleCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "4961c222c25886f5f334729d9ef2119d4a90835d9aeec704ee847d91922e7565",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/intersectionBaseConstructorCycleCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/jsElementAccessAssignmentChainCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/jsElementAccessAssignmentChainCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7022,
+        7053,
+        7053
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/jsElementAccessAssignmentChainCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "da68c8ea09f6ac61e7c0d5702c1a6618675c5aaa3df5fa80c21fba9c94804d7f",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/bubble.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/jsElementAccessAssignmentChainCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/jsElementAccessAssignmentChainCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7022,
+        7053,
+        7053,
+        7053
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/jsElementAccessAssignmentChainCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "91dbc2f306ed65cb391c82421d0cc7093aabca9bb61a2f9f5647f4a04f9f0c11",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/.src/bubble.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/jsdocLinkImportElisionQueryOrder.ts#checkorder=editorfirst",
+      "source": "compiler/jsdocLinkImportElisionQueryOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/a.ts",
+        "/b.ts"
+      ],
+      "compilerOptions": {
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/jsdocLinkToTypeCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/jsdocLinkToTypeCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2693,
+        2708
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/jsdocLinkToTypeCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "58e8bf706c66c6ca4c58320e5c9355f2f2e676c87c1eca85d0a32c59ed7edcf3",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/jsdocLinkToTypeCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/jsdocLinkToTypeCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/jsdocLinkToTypeCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/jsdocLinkToTypeCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/jsxImportSourceNonPragmaComment.tsx#checkorder=typesfirst",
+      "source": "compiler/jsxImportSourceNonPragmaComment.tsx",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2307,
+        2875,
+        7026,
+        2552
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/jsxImportSourceNonPragmaComment(checkorder=typesfirst).errors.txt",
+        "sha256": "b3f52e0a61c3c33c839da5a551c35ada8a664253f2dc667bb306fde16b40055f",
+        "runnerDiagnosticCount": 4
+      },
+      "rootFiles": [
+        "/.src/jsxImportSourceNonPragmaComment.tsx"
+      ],
+      "compilerOptions": {
+        "jsx": 1,
+        "module": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/jsxIntrinsicElementsExtendsRecord.tsx#checkorder=typesfirst",
+      "source": "compiler/jsxIntrinsicElementsExtendsRecord.tsx",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2304
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/jsxIntrinsicElementsExtendsRecord(checkorder=typesfirst).errors.txt",
+        "sha256": "7d9317c5c4f0c6da615a53b69aa425a2ef1174fe6bbab707a59362057059de29",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/index.tsx"
+      ],
+      "compilerOptions": {
+        "jsx": 1,
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/keyofIndexSignatureCycleCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/keyofIndexSignatureCycleCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2456
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/keyofIndexSignatureCycleCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "1a78a7e9ccaecb98be05b1d407503a06101ea0a3491356b0c86b150dc2331f04",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/keyofIndexSignatureCycleCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/keyofSelfReferentialIndexSignatureCheckOrder.ts#checkorder=isolated",
+      "source": "compiler/keyofSelfReferentialIndexSignatureCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322,
+        2322,
+        2322,
+        2322,
+        2339,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/keyofSelfReferentialIndexSignatureCheckOrder(checkorder=isolated).errors.txt",
+        "sha256": "1926d017a4b681afe679dd8961f8330911eae69d4638af8a549700d75af724c9",
+        "runnerDiagnosticCount": 7
+      },
+      "rootFiles": [
+        "/.src/keyofSelfReferentialIndexSignatureCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "isolated"
+    },
+    {
+      "id": "compiler/keyofSelfReferentialIndexSignatureCheckOrder.ts#checkorder=reverse",
+      "source": "compiler/keyofSelfReferentialIndexSignatureCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322,
+        2322,
+        2322,
+        2322,
+        2339,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/keyofSelfReferentialIndexSignatureCheckOrder(checkorder=reverse).errors.txt",
+        "sha256": "1926d017a4b681afe679dd8961f8330911eae69d4638af8a549700d75af724c9",
+        "runnerDiagnosticCount": 7
+      },
+      "rootFiles": [
+        "/.src/keyofSelfReferentialIndexSignatureCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "reverse"
+    },
+    {
+      "id": "compiler/keyofSelfReferentialIndexSignatureCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/keyofSelfReferentialIndexSignatureCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/keyofSelfReferentialIndexSignatureCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "1ded91afa5b81c83830d84a2527e525f97ad8888bbee56164f3675552b2e0e87",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/keyofSelfReferentialIndexSignatureCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/limitDeepInstantiations.ts#checkorder=typesfirst",
+      "source": "compiler/limitDeepInstantiations.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        5114,
+        2344
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/limitDeepInstantiations(checkorder=typesfirst).errors.txt",
+        "sha256": "531e53a08110005e799447794350bce38e73551fe254302a1dd56026390ef9d5",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/limitDeepInstantiations.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/mappedTypeConstraintErrorsCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/mappedTypeConstraintErrorsCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2589
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/mappedTypeConstraintErrorsCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "4fa0be75f64320c56666d02bd9e5d0afe4d4aa454d835b43d8a4af942586128a",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/mappedTypeConstraintErrorsCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/methodOfObjectLiteralInGenericCallCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/methodOfObjectLiteralInGenericCallCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/methodOfObjectLiteralInGenericCallCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/methodOfObjectLiteralInGenericCallCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/methodOfObjectLiteralInGenericCallCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/methodOfObjectLiteralInGenericCallCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/mixinMethodsReferringToAppliedClassCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/mixinMethodsReferringToAppliedClassCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2417
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/mixinMethodsReferringToAppliedClassCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "eec4caabfdc1a93317436134b565689a0c57c1c855e8f1daa685444ab77d13a1",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/mixinMethodsReferringToAppliedClassCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/mixinMethodsReferringToAppliedClassCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/mixinMethodsReferringToAppliedClassCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2507
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/mixinMethodsReferringToAppliedClassCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "fda9e4aa899de426149623ba8f834e34e7aef85a8b4a92fa1b7545ec540d21eb",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/mixinMethodsReferringToAppliedClassCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/nestedCallContextualTypeCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/nestedCallContextualTypeCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345,
+        2345,
+        7006,
+        2345,
+        2345,
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/nestedCallContextualTypeCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "90d72629b1aeb55e5f4c2e53f3584e23fc5c9d2da9d1b6db3efbc8ac4cac51af",
+        "runnerDiagnosticCount": 6
+      },
+      "rootFiles": [
+        "/.src/nestedCallContextualTypeCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/nestedCallContextualTypeCheckOrderJsx.tsx#checkorder=typesfirst",
+      "source": "compiler/nestedCallContextualTypeCheckOrderJsx.tsx",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/nestedCallContextualTypeCheckOrderJsx(checkorder=typesfirst).errors.txt",
+        "sha256": "b5d34e273b28a8652275ebe452eb3ee6bd22270dac17d30d27d47aca5a0b2d3c",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/nestedCallContextualTypeCheckOrderJsx.tsx"
+      ],
+      "compilerOptions": {
+        "jsx": 1,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/objectLiteralRegularAndWidenedCopyOrder.ts#checkorder=typesfirst",
+      "source": "compiler/objectLiteralRegularAndWidenedCopyOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/objectLiteralRegularAndWidenedCopyOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/objectRestUnionInstantiationOrder.ts#checkorder=typesfirst",
+      "source": "compiler/objectRestUnionInstantiationOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/objectRestUnionInstantiationOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/overloadresolutionWithConstraintCheckingDeferred.ts#checkorder=typesfirst",
+      "source": "compiler/overloadresolutionWithConstraintCheckingDeferred.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2769,
+        2741,
+        2769,
+        2741,
+        2769,
+        2741
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/overloadresolutionWithConstraintCheckingDeferred(checkorder=typesfirst).errors.txt",
+        "sha256": "da2c609dd0609288b545b2decbd7c159b9935f67829f937cd73052213166d3e3",
+        "runnerDiagnosticCount": 6
+      },
+      "rootFiles": [
+        "/.src/overloadresolutionWithConstraintCheckingDeferred.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/parameterBindingDefaultReferencesSiblingThroughCall.ts#checkorder=typesfirst",
+      "source": "compiler/parameterBindingDefaultReferencesSiblingThroughCall.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7022,
+        2322,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/parameterBindingDefaultReferencesSiblingThroughCall(checkorder=typesfirst).errors.txt",
+        "sha256": "eba7731cf01aa2e723d770efbd7b2ca286a59a42ad0ff1cf4bb9aa464ca34de7",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/parameterBindingDefaultReferencesSiblingThroughCall.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/pipeCallbackInferenceCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/pipeCallbackInferenceCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/pipeCallbackInferenceCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "fea7cc19659e7cef8a2719be1e309ea359cbdd879f42a9bd23ad6146ce3192b3",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/pipeCallbackInferenceCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "lib": [
+          "lib.esnext.d.ts"
+        ],
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/pipeCallbackInferenceCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/pipeCallbackInferenceCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/pipeCallbackInferenceCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "lib": [
+          "lib.esnext.d.ts"
+        ],
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/qualifiedNameCycleErrorCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/qualifiedNameCycleErrorCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2502,
+        2694
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/qualifiedNameCycleErrorCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "2a862f6c49edb6a049dc6503e216883acd9abc54d4d5af2a447f912a455f1abb",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/qualifiedNameCycleErrorCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/relationComplexityError.ts#checkorder=typesfirst",
+      "source": "compiler/relationComplexityError.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2859,
+        2859,
+        2859,
+        2859
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/relationComplexityError(checkorder=typesfirst).errors.txt",
+        "sha256": "ecd2046007ae75883cd720d61fb1ff37fd2eb9352daaeb7ef7655cf7231b1a42",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/relationComplexityError.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/relationComplexitySharedCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/relationComplexitySharedCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2859,
+        2859,
+        2859
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/relationComplexitySharedCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "9ef0e6089c03256eae1e8ad647e9c456c75d85063a6316acc459799742508a8c",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/.src/relationComplexitySharedCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/relationCycleNonMonotoneCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/relationCycleNonMonotoneCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2353
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/relationCycleNonMonotoneCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "06cecf79e90b10d70283a977ea73cd40ebaf19d8f3c65a8c788c83362e1b9721",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/relationCycleNonMonotoneCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "strictFunctionTypes": false,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/relationCycleNonMonotoneCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/relationCycleNonMonotoneCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2353
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/relationCycleNonMonotoneCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "06cecf79e90b10d70283a977ea73cd40ebaf19d8f3c65a8c788c83362e1b9721",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/relationCycleNonMonotoneCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "strictFunctionTypes": false,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/relationDepthSharedCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/relationDepthSharedCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/relationDepthSharedCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/relationNestingSharedCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/relationNestingSharedCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/relationNestingSharedCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/relationTruncatedCacheCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/relationTruncatedCacheCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/relationTruncatedCacheCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "68867fbf235a2423432f9353031f4055456952b58e954af3678b58c489fc3a59",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/relationTruncatedCacheCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/returnTypeInferenceNotTooBroad.ts#checkorder=typesfirst",
+      "source": "compiler/returnTypeInferenceNotTooBroad.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/returnTypeInferenceNotTooBroad.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/sharedMemberLayoutThisIntersectionBase.ts#checkorder=typesfirst",
+      "source": "compiler/sharedMemberLayoutThisIntersectionBase.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2339,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/sharedMemberLayoutThisIntersectionBase(checkorder=typesfirst).errors.txt",
+        "sha256": "7a2b6ba0eb0c9ff9aeed8ae3007997d6a1c008767915efaca6195d82fdeaa2bb",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/sharedMemberLayoutThisIntersectionBase.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/signatureHelpForCallInLoopCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/signatureHelpForCallInLoopCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7022,
+        2769
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/signatureHelpForCallInLoopCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "5da40f29aeb3049b1c22d66b8127c688cd4f778819f72a014c85b9cca985ea87",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/signatureHelpForCallInLoopCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/signatureHelpForCallInLoopCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/signatureHelpForCallInLoopCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        7022,
+        2769
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/signatureHelpForCallInLoopCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "5da40f29aeb3049b1c22d66b8127c688cd4f778819f72a014c85b9cca985ea87",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/signatureHelpForCallInLoopCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/signatureHelpInNestedCallbackCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/signatureHelpInNestedCallbackCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2719,
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/signatureHelpInNestedCallbackCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "b66ddae1748a849bcc5621ce8169bd93898c50744baf7dbb12e2fb284107c393",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/signatureHelpInNestedCallbackCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/signatureHelpInNestedCallbackCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/signatureHelpInNestedCallbackCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/signatureHelpInNestedCallbackCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "b659985310f697551b330cd0c75ea5b5c53d179e6075bdd1b361aecd4a7a6d55",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/signatureHelpInNestedCallbackCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/signatureHelpInferenceQueryOrder.ts#checkorder=editorfirst",
+      "source": "compiler/signatureHelpInferenceQueryOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/signatureHelpInferenceQueryOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/signatureHelpReverseMappedArgumentCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/signatureHelpReverseMappedArgumentCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/signatureHelpReverseMappedArgumentCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "139a483956de41df641066f223200629aad5512cadab2262d239b50acd39fed4",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/signatureHelpReverseMappedArgumentCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/signatureHelpReverseMappedArgumentCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/signatureHelpReverseMappedArgumentCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/signatureHelpReverseMappedArgumentCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "aeec72c2d7500461c152deb1098280341ccec2e7e7f2d060bd7764fd34a1f8f9",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/signatureHelpReverseMappedArgumentCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/typeParameterHasSelfAsConstraint.ts#checkorder=typesfirst",
+      "source": "compiler/typeParameterHasSelfAsConstraint.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2313,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/typeParameterHasSelfAsConstraint(checkorder=typesfirst).errors.txt",
+        "sha256": "cc0d68d8b9c08c6da57d58013ebd4958e935855fb63d78c1a42033ad1562a319",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/typeParameterHasSelfAsConstraint.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/typeReferenceRecursionIdentityCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/typeReferenceRecursionIdentityCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2322
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/typeReferenceRecursionIdentityCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "2e57d081d1fb86aba5af6f784110aca3b6ec77aa14ef1ab1055d62a7cd98bb5f",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/typeReferenceRecursionIdentityCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/unusedLocalsOnFunctionDeclarationWithinFunctionDeclaration1.ts#checkorder=typesfirst",
+      "source": "compiler/unusedLocalsOnFunctionDeclarationWithinFunctionDeclaration1.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        6133,
+        6133,
+        6133,
+        6133,
+        6133
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/unusedLocalsOnFunctionDeclarationWithinFunctionDeclaration1(checkorder=typesfirst).errors.txt",
+        "sha256": "f2282bd9422ea8fb2f7142ea185f98cc4778d77218bffbd869db6cd846fb137f",
+        "runnerDiagnosticCount": 5
+      },
+      "rootFiles": [
+        "/.src/unusedLocalsOnFunctionDeclarationWithinFunctionDeclaration1.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/unusedTypeParameterQueryOrder.ts#checkorder=editorfirst",
+      "source": "compiler/unusedTypeParameterQueryOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/unusedTypeParameterQueryOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/varianceCircularityEnteredByInference.ts#checkorder=typesfirst",
+      "source": "compiler/varianceCircularityEnteredByInference.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/varianceCircularityEnteredByInference(checkorder=typesfirst).errors.txt",
+        "sha256": "9d1b80f1d64bb1cb5a448a81fec7eae6e4ebd288f212756336b6eee23a979999",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/varianceCircularityEnteredByInference.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/varianceCircularityHidesInvariance.ts#checkorder=typesfirst",
+      "source": "compiler/varianceCircularityHidesInvariance.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/varianceCircularityHidesInvariance.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/varianceCycleEnteredAfterCanonicalEntry.ts#checkorder=typesfirst",
+      "source": "compiler/varianceCycleEnteredAfterCanonicalEntry.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/varianceCycleEnteredAfterCanonicalEntry.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/varianceCycleMeasuredFromAliasCheckOrder.ts#checkorder=editorfirst",
+      "source": "compiler/varianceCycleMeasuredFromAliasCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/varianceCycleMeasuredFromAliasCheckOrder(checkorder=editorfirst).errors.txt",
+        "sha256": "8e8da74c7c20cdacfa7e1a93e4f0f70ddf6fa5082a946496348b6999eb01fe95",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/varianceCycleMeasuredFromAliasCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "editorfirst"
+    },
+    {
+      "id": "compiler/varianceCycleMeasuredFromAliasCheckOrder.ts#checkorder=typesfirst",
+      "source": "compiler/varianceCycleMeasuredFromAliasCheckOrder.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2345
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "compiler/varianceCycleMeasuredFromAliasCheckOrder(checkorder=typesfirst).errors.txt",
+        "sha256": "8e8da74c7c20cdacfa7e1a93e4f0f70ddf6fa5082a946496348b6999eb01fe95",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/varianceCycleMeasuredFromAliasCheckOrder.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "compiler/varianceSupersededMeasurementKeepsOtherComparisons.ts#checkorder=typesfirst",
+      "source": "compiler/varianceSupersededMeasurementKeepsOtherComparisons.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [],
+      "reference": {
+        "status": "official-run-zero",
+        "path": null,
+        "sha256": null,
+        "runnerDiagnosticCount": 0
+      },
+      "rootFiles": [
+        "/.src/varianceSupersededMeasurementKeepsOtherComparisons.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "conformance/classes/members/privateNames/privateNameNestedClassFieldShadowing.ts#checkorder=typesfirst",
+      "source": "conformance/classes/members/privateNames/privateNameNestedClassFieldShadowing.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        18014
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/privateNameNestedClassFieldShadowing(checkorder=typesfirst).errors.txt",
+        "sha256": "a78cf336a20e79677f2ed3e3ea71eae40be70b898b1a66e8da7759cccda40dbe",
+        "runnerDiagnosticCount": 1
+      },
+      "rootFiles": [
+        "/.src/privateNameNestedClassFieldShadowing.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "conformance/controlFlow/dependentDestructuredVariablesReferenceInDeclaration1.ts#checkorder=typesfirst",
+      "source": "conformance/controlFlow/dependentDestructuredVariablesReferenceInDeclaration1.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2322,
+        2339,
+        2339,
+        7022,
+        2448,
+        2322,
+        2339,
+        2339,
+        2322,
+        2339,
+        2339,
+        2339,
+        2322,
+        2339,
+        2339,
+        2451,
+        2339,
+        2451,
+        2322,
+        2339,
+        2339,
+        2339,
+        7022,
+        2448,
+        7022,
+        2451,
+        2451
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/dependentDestructuredVariablesReferenceInDeclaration1(checkorder=typesfirst).errors.txt",
+        "sha256": "17c2a64cb5c2099fccd3424116e037692328d3f38a4b8c67971d6b902bf879f8",
+        "runnerDiagnosticCount": 27
+      },
+      "rootFiles": [
+        "/.src/dependentDestructuredVariablesReferenceInDeclaration1.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "strict": true,
+        "skipDefaultLibCheck": true,
+        "target": 99
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "conformance/es6/destructuring/destructuringWithLiteralInitializers.ts#checkorder=typesfirst",
+      "source": "conformance/es6/destructuring/destructuringWithLiteralInitializers.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        2339,
+        2339
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/destructuringWithLiteralInitializers(checkorder=typesfirst).errors.txt",
+        "sha256": "c8ee7dacec2878fdc8c75f87d012a482fa0e5f57be331a93464b14ead1583ebe",
+        "runnerDiagnosticCount": 2
+      },
+      "rootFiles": [
+        "/.src/destructuringWithLiteralInitializers.ts"
+      ],
+      "compilerOptions": {
+        "newLine": 1,
+        "noErrorTruncation": true,
+        "strict": false,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols",
+        "js"
+      ],
+      "checkOrder": "typesfirst"
+    },
+    {
+      "id": "conformance/jsdoc/importTag13.ts#checkorder=typesfirst",
+      "source": "conformance/jsdoc/importTag13.ts",
+      "status": "uncovered",
+      "reason": "non-default official checkOrder requires faithful execution order",
+      "officialDiagnosticCodes": [
+        1005,
+        1141,
+        2307
+      ],
+      "reference": {
+        "status": "baseline-file",
+        "path": "conformance/importTag13(checkorder=typesfirst).errors.txt",
+        "sha256": "c7bef92c232223e46dc8710ef941ba3b9dfb852e20417148867032b6a13e88e5",
+        "runnerDiagnosticCount": 3
+      },
+      "rootFiles": [
+        "/foo.js"
+      ],
+      "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "newLine": 1,
+        "noEmit": true,
+        "noErrorTruncation": true,
+        "skipDefaultLibCheck": true,
+        "target": 2
+      },
+      "caseSensitive": true,
+      "captureSuggestions": false,
+      "officialBaselineKinds": [
+        "errors.txt",
+        "types",
+        "symbols"
+      ],
+      "checkOrder": "typesfirst"
+    }
+  ]
+}
