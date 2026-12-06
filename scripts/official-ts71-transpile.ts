@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { sha256 } from "../src/provenance.ts";
+import { TS71_RELEASES } from "../src/ts71-release.ts";
 
-const commit = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a";
 const sourcePath = "tsc/internal/testrunner/transpile_runner.go";
 const sourceSha = "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2";
 const prefix = "TSC_COMPA_TRANSPILE ";
@@ -161,10 +161,22 @@ export function reconcileTs71Transpile(planLog: string, runLog: string, corpusRo
 }
 
 function main(args: string[]) {
-  if (args.length !== 2) throw new Error("Usage: official-ts71-transpile.ts <pinned checkout> <output.json>");
-  const root = realpathSync.native(resolve(args[0]!)), output = resolve(args[1]!);
+  let release: keyof typeof TS71_RELEASES = "beta";
+  const positional: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--release") {
+      const value = args[++index] ?? "";
+      if (value !== "beta" && value !== "rc") throw new Error(`Unknown TS7 release: ${value}`);
+      release = value;
+    } else if (arg.startsWith("--")) throw new Error(`Unknown option: ${arg}`);
+    else positional.push(arg);
+  }
+  if (positional.length !== 2) throw new Error("Usage: official-ts71-transpile.ts <pinned checkout> <output.json> [--release beta|rc]");
+  const pinned = TS71_RELEASES[release], commit = pinned.officialCorpusCommit;
+  const root = realpathSync.native(resolve(positional[0]!)), output = resolve(positional[1]!);
   const pin = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000 });
-  if (pin.status !== 0 || pin.stdout.trim() !== commit) throw new Error(`Expected pinned runner checkout ${commit}`);
+  if (pin.status !== 0 || pin.stdout.trim() !== commit) throw new Error(`Expected pinned ${release} runner checkout ${commit}`);
   const scratch = mkdtempSync(join(tmpdir(), "tsc-ts71-transpile-"));
   try {
     const source = join(root, sourcePath), patched = join(scratch, "transpile_runner.go"), overlay = join(scratch, "overlay.json");
@@ -191,7 +203,7 @@ function main(args: string[]) {
       baselineSha256: record.referenceCheck === "passed" ? sha256(readFileSync(join(root, "tsc/testdata/baselines/reference", record.baseline))) : null,
     }));
     writeFileSync(output, `${JSON.stringify({ schema: "tsc-compa-official-ts71-transpile", version: 1,
-      authority: { category: "transpile", version: "7.1.0-beta", commit, sourceSha },
+      authority: { category: "transpile", version: pinned.npmVersion, commit, sourceSha },
       coverage: { sources: new Set(records.map(({ source }) => source)).size, official: records.length,
         restored: 0, executed: 0, compared: 0, uncovered: records.length }, ...result, records,
     }, null, 2)}\n`);

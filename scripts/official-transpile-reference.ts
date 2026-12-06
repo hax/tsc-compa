@@ -34,6 +34,17 @@ export const OFFICIAL_TRANSPILE_REFERENCE = {
       artifactZipSha256: "b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f",
     }),
   },
+  "7.1.1-rc": {
+    instances: 41,
+    sources: 25,
+    idsSha256: "74f93a794798efc258c8a42bfd23cf6bea61fcad316d4fcbdc28617708127ff7",
+    inventorySha256: "e5665e333e4a22f8bd17643f6a04799a5cd03ae8a76345770633d040d53b7b0a",
+    release: null,
+    local: Object.freeze({
+      sourceBlob: "config/evidence/ts71rc/transpile/inventory.json.gz",
+      sourceSha256: "b67c8bae397d5f9813df695d1d103d85948f138e0f21f7a2dfe18fa5526119e2",
+    }),
+  },
 } as const;
 
 export type OfficialTranspileReferenceVersion = keyof typeof OFFICIAL_TRANSPILE_REFERENCE;
@@ -161,6 +172,49 @@ export const OFFICIAL_TRANSPILE_IDS: Record<OfficialTranspileReferenceVersion, r
     "transpile/nodeModulesSelfImport.ts#nodeModulesSelfImport:js",
     "transpile/syntheticImports.tsx#syntheticImports:js",
   ],
+  "7.1.1-rc": [
+    "transpile/declarationAsyncAndGeneratorFunctions.ts#declarationAsyncAndGeneratorFunctions:declaration",
+    "transpile/declarationAsyncAndGeneratorFunctions.ts#declarationAsyncAndGeneratorFunctions:js",
+    "transpile/declarationBasicSyntax.ts#declarationBasicSyntax(declarationMap=false):declaration",
+    "transpile/declarationBasicSyntax.ts#declarationBasicSyntax(declarationMap=false):js",
+    "transpile/declarationBasicSyntax.ts#declarationBasicSyntax(declarationMap=true):declaration",
+    "transpile/declarationBasicSyntax.ts#declarationBasicSyntax(declarationMap=true):js",
+    "transpile/declarationComputedPropertyNames.ts#declarationComputedPropertyNames:declaration",
+    "transpile/declarationCrossFileInferences.ts#declarationCrossFileInferences:declaration",
+    "transpile/declarationCrossFileInferences.ts#declarationCrossFileInferences:js",
+    "transpile/declarationEmitPartialNodeReuse.ts#declarationEmitPartialNodeReuse:declaration",
+    "transpile/declarationFunctionDeclarations.ts#declarationFunctionDeclarations:declaration",
+    "transpile/declarationFunctionDeclarations.ts#declarationFunctionDeclarations:js",
+    "transpile/declarationLinkedAliases.ts#declarationLinkedAliases:declaration",
+    "transpile/declarationLinkedAliases.ts#declarationLinkedAliases:js",
+    "transpile/declarationLocalAliasOfImportAlias.ts#declarationLocalAliasOfImportAlias:declaration",
+    "transpile/declarationLocalAliasOfImportAlias.ts#declarationLocalAliasOfImportAlias:js",
+    "transpile/declarationNotInScopeTypes.ts#declarationNotInScopeTypes:declaration",
+    "transpile/declarationNotInScopeTypes.ts#declarationNotInScopeTypes:js",
+    "transpile/declarationPartialNodeReuseTypeOf.ts#declarationPartialNodeReuseTypeOf:declaration",
+    "transpile/declarationRestParameters.ts#declarationRestParameters:declaration",
+    "transpile/declarationSelfReferentialConstraint.ts#declarationSelfReferentialConstraint:declaration",
+    "transpile/declarationSingleFileHasErrors.ts#declarationSingleFileHasErrors:declaration",
+    "transpile/declarationSingleFileHasErrors.ts#declarationSingleFileHasErrors:js",
+    "transpile/declarationSingleFileHasErrorsReported.ts#declarationSingleFileHasErrorsReported:declaration",
+    "transpile/declarationSingleFileHasErrorsReported.ts#declarationSingleFileHasErrorsReported:js",
+    "transpile/declarationTypeParameterConstraint.ts#declarationTypeParameterConstraint:declaration",
+    "transpile/declarationTypeParameterConstraint.ts#declarationTypeParameterConstraint:js",
+    "transpile/declarationTypeWithComputedName.ts#declarationTypeWithComputedName:declaration",
+    "transpile/declarationUnresolvedGlobalReferencesNoErrors.ts#declarationUnresolvedGlobalReferencesNoErrors:declaration",
+    "transpile/declarationUnresolvedTypeReference.ts#declarationUnresolvedTypeReference:declaration",
+    "transpile/declarationUnresolvedTypeReference2.ts#declarationUnresolvedTypeReference2:declaration",
+    "transpile/declarationsSimple.ts#declarationsSimple:declaration",
+    "transpile/declarationsSimple.ts#declarationsSimple:js",
+    "transpile/jsWithInlineSourceMapBasic.ts#jsWithInlineSourceMapBasic(inlineSourceMap=false):js",
+    "transpile/jsWithInlineSourceMapBasic.ts#jsWithInlineSourceMapBasic(inlineSourceMap=true):js",
+    "transpile/jsWithSourceMapBasic.ts#jsWithSourceMapBasic(sourceMap=false):js",
+    "transpile/jsWithSourceMapBasic.ts#jsWithSourceMapBasic(sourceMap=true):js",
+    "transpile/noModuleResolution.ts#noModuleResolution:declaration",
+    "transpile/noModuleResolution.ts#noModuleResolution:js",
+    "transpile/nodeModulesSelfImport.ts#nodeModulesSelfImport:js",
+    "transpile/syntheticImports.tsx#syntheticImports:js",
+  ],
 };
 
 export function transpileIdsSha256(ids: readonly string[]): string {
@@ -199,22 +253,29 @@ export function transpileProjectionSha256(rows: readonly Row[]): string {
   return createHash("sha256").update(JSON.stringify(projectTranspileRows(rows))).digest("hex");
 }
 
-let lockedProjection: string | undefined;
+const lockedProjections = new Map<string, string>();
 
-/** Hash the exact projection recovered from the in-repo cached reference blob.
- * The compressed bytes are pinned by the release lock and the decompressed
- * member is checked by the caller against inventorySha256. */
-export function lockedTranspileProjectionSha256(): string {
-  if (lockedProjection !== undefined) return lockedProjection;
-  const release = OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].release;
-  const bytes = readFileSync(new URL("../config/evidence/ts71/transpile.json.gz", import.meta.url));
-  if (createHash("sha256").update(bytes).digest("hex") !== release.sourceSha256) {
+/** Hash the exact projection recovered from an in-repo cached reference blob.
+ * Beta defaults preserve the publisher API; RC selects its independent local lock. */
+export function lockedTranspileProjectionSha256(version: "7.1.0-beta" | "7.1.1-rc" = "7.1.0-beta"): string {
+  const cached = lockedProjections.get(version);
+  if (cached !== undefined) return cached;
+  const pin = OFFICIAL_TRANSPILE_REFERENCE[version];
+  const source = version === "7.1.1-rc" ? OFFICIAL_TRANSPILE_REFERENCE["7.1.1-rc"].local
+    : OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].release;
+  const bytes = readFileSync(new URL(`../${source.sourceBlob}`, import.meta.url));
+  if (createHash("sha256").update(bytes).digest("hex") !== source.sourceSha256) {
     throw new Error("cached TS7 reference blob SHA-256 differs from the lock");
   }
-  const raw = JSON.parse(gunzipSync(bytes).toString("utf8")) as Row;
+  const inventoryBytes = gunzipSync(bytes);
+  if (createHash("sha256").update(inventoryBytes).digest("hex") !== pin.inventorySha256) {
+    throw new Error("cached TS7 reference inventory SHA-256 differs from the lock");
+  }
+  const raw = JSON.parse(inventoryBytes.toString("utf8")) as Row;
   if (raw.authority === undefined || !Array.isArray(raw.records)) throw new Error("cached TS7 reference shape is invalid");
-  lockedProjection = transpileProjectionSha256(raw.records as Row[]);
-  return lockedProjection;
+  const projection = transpileProjectionSha256(raw.records as Row[]);
+  lockedProjections.set(version, projection);
+  return projection;
 }
 
 export function verifyOfficialTranspileDenominator(
