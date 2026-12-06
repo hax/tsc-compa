@@ -1,0 +1,400 @@
+{
+  "schemaVersion": 1,
+  "snapshots": [
+    {
+      "kind": "ts7-program-local-rc",
+      "version": "7.1.1-rc",
+      "label": "TypeScript 7.1.1-rc · 官方 Program（macOS arm64 本地自校准）",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "75280642094620aaa7fa01077be1f456d0178655",
+        "tag": null,
+        "runnerSha256": null,
+        "workflow": "local-ts71rc-program-replay"
+      },
+      "candidate": {
+        "adapter": "ts7-api",
+        "version": "7.1.1-rc",
+        "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "sdkSha256": "08b62e5c36ffacbd4bd0ff52174e99bbf00e75d7eff0deb76934c632b132cb8d",
+        "nativeSha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469"
+      },
+      "categories": [
+        {
+          "name": "compiler",
+          "instances": 8110
+        },
+        {
+          "name": "conformance",
+          "instances": 7729
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 15839,
+        "executionGatedInstances": 1721,
+        "plannedInstances": 14118,
+        "restoredInstances": 13984,
+        "executedInstances": 13843,
+        "comparedInstances": 13843,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 275,
+        "uncoveredByStage": {
+          "input": 134,
+          "invocation": 141,
+          "reference": 0,
+          "diagnostics": 0
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 13838,
+        "fail": 5,
+        "otherFailures": [],
+        "differences": [
+          {
+            "id": "compiler/checkOrderAwaitedCycle.ts#checkorder=default"
+          },
+          {
+            "id": "compiler/checkOrderCircularDefaults.ts#checkorder=default"
+          },
+          {
+            "id": "compiler/checkOrderEmitBeforeCheck.ts#checkorder=default"
+          },
+          {
+            "id": "compiler/selfReferencingObjectLiteralErrorSharedChecker.ts#default"
+          },
+          {
+            "id": "conformance/types/mapped/recursiveMappedTypes.ts#default"
+          }
+        ]
+      },
+      "fixture": null,
+      "executableCategories": [
+        {
+          "name": "compiler",
+          "instances": 7459
+        },
+        {
+          "name": "conformance",
+          "instances": 6659
+        }
+      ],
+      "runnerExclusions": {
+        "sources": 42,
+        "configurations": 1721
+      },
+      "producer": null,
+      "id": "ts7-program-local-rc",
+      "generatedAt": "2026-12-06T19:07:32Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/ts7-program-local-rc.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 148079,
+        "records": 15881,
+        "sha256": "edb641f1ca22d13836c977ca57e3de912b4d3050217338bfa339f39bfbab3596"
+      }
+    },
+    {
+      "kind": "ts7-cli-rc",
+      "version": "7.1.1-rc",
+      "label": "TypeScript 7.1.1-rc · 真实 CLI 校准与完整调用清单",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "75280642094620aaa7fa01077be1f456d0178655",
+        "tag": null,
+        "runnerSha256": null,
+        "workflow": "local-ts71rc-cli-replay"
+      },
+      "candidate": {
+        "adapter": "tsc-cli",
+        "version": "7.1.1-rc",
+        "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "sdkSha256": null,
+        "nativeSha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469"
+      },
+      "categories": [
+        {
+          "name": "check",
+          "instances": 365
+        },
+        {
+          "name": "build",
+          "instances": 300
+        },
+        {
+          "name": "watch",
+          "instances": 107
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 772,
+        "executionGatedInstances": 0,
+        "plannedInstances": 772,
+        "restoredInstances": 85,
+        "executedInstances": 84,
+        "comparedInstances": 83,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 689,
+        "uncoveredByStage": {
+          "input": 687,
+          "invocation": 1,
+          "reference": 0,
+          "diagnostics": 1
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 83,
+        "fail": 0,
+        "otherFailures": [],
+        "differences": []
+      },
+      "fixture": null,
+      "cliLayers": {
+        "records": 772,
+        "restored": 85,
+        "executed": 84,
+        "diagnosticCompared": 83,
+        "diagnosticPass": 83,
+        "diagnosticFail": 0,
+        "typecheckCompared": 76,
+        "typecheckPass": 76,
+        "typecheckFail": 0,
+        "commandOnly": 457,
+        "commandDiagnosticCompared": 7,
+        "runnerOnly": 13,
+        "publicInterfaceGap": 226,
+        "dispositionsSha256": "72732e26ef524cf791d2d9b4541c01c520f375cbd620b84b6304cf29e4df26fd",
+        "detailsSha256": "7f3fb7dc5904922ac1bd90e3cecfe8d6ce330e1ee3c197905e342d49d230b45f",
+        "fixtureManifestSha256": "528713e1a50f5fb581066521daa1b37801635b4aa022a3cf9416200293919f5e"
+      },
+      "producer": null,
+      "id": "ts7-cli-rc",
+      "generatedAt": "2026-12-06T19:07:32Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/ts7-cli-rc.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 11002,
+        "records": 772,
+        "sha256": "cf95dfc1b991194c233a20858e093ba6a68e0427863661efb69856f4feb6aa67"
+      }
+    },
+    {
+      "kind": "ts7-build-rc",
+      "version": "7.1.1-rc",
+      "label": "TypeScript 7.1.1-rc · Build 诊断、产物与序列回放",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "75280642094620aaa7fa01077be1f456d0178655",
+        "tag": null,
+        "runnerSha256": null,
+        "workflow": "local-ts71rc-build-replay"
+      },
+      "candidate": {
+        "adapter": "tsc-cli",
+        "version": "7.1.1-rc",
+        "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "sdkSha256": null,
+        "nativeSha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469"
+      },
+      "categories": [
+        {
+          "name": "build",
+          "instances": 300
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 300,
+        "executionGatedInstances": 0,
+        "plannedInstances": 300,
+        "restoredInstances": 68,
+        "executedInstances": 68,
+        "comparedInstances": 53,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 247,
+        "uncoveredByStage": {
+          "input": 232,
+          "invocation": 0,
+          "reference": 0,
+          "diagnostics": 15
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 51,
+        "fail": 2,
+        "otherFailures": [],
+        "differences": [
+          {
+            "id": "TestBuildSample/tsbuild/reports_error_if_input_file_is_missing"
+          },
+          {
+            "id": "TestBuildSample/tsbuild/reports_error_if_input_file_is_missing_with_force"
+          }
+        ]
+      },
+      "fixture": null,
+      "buildLayers": {
+        "rawEvidenceSha256": "58f3698ffd23b9133a0471ef23831579b4bc04b51084955cf96687b1023e179b",
+        "compressedSha256": "a48a1f47a3d80f57ad78a45caf02b6e5760c29b074bc4ee0e870ea8570c25da8",
+        "executed": 68,
+        "diagnosticsAndEmit": 53,
+        "partial": 15,
+        "inputGap": 232,
+        "buildSequencesExecuted": 2,
+        "buildSequencesMatchingObservedPhases": 2,
+        "diagnosticsCompared": 54,
+        "diagnosticsEqual": 52,
+        "scopedEmitEqual": 53,
+        "coherentScopedMatches": 51
+      },
+      "producer": null,
+      "id": "ts7-build-rc",
+      "generatedAt": "2026-12-06T19:07:32Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/ts7-build-rc.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 4728,
+        "records": 300,
+        "sha256": "1988fc8d36add0f3fd781767bd9ce526c67e29db293cfb6403639ea0dcfc96f8"
+      }
+    },
+    {
+      "kind": "ts7-watch-rc",
+      "version": "7.1.1-rc",
+      "label": "TypeScript 7.1.1-rc · Watch 参考阶段与启动前命令",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "75280642094620aaa7fa01077be1f456d0178655",
+        "tag": null,
+        "runnerSha256": "c1e42441d9acab02e9ce5dad8ac7cbeac9003c4fe903ba07202b3f0fe0975ff1",
+        "workflow": "local-ts71rc-watch-replay"
+      },
+      "candidate": {
+        "adapter": "tsc-cli",
+        "version": "7.1.1-rc",
+        "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+        "sdkSha256": null,
+        "nativeSha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469"
+      },
+      "categories": [
+        {
+          "name": "watch",
+          "instances": 107
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 107,
+        "executionGatedInstances": 0,
+        "plannedInstances": 107,
+        "restoredInstances": 3,
+        "executedInstances": 3,
+        "comparedInstances": 3,
+        "configurationRejectedInstances": 0,
+        "crashedInstances": 0,
+        "timedOutInstances": 0,
+        "uncoveredInstances": 104,
+        "uncoveredByStage": {
+          "input": 0,
+          "invocation": 104,
+          "reference": 0,
+          "diagnostics": 0
+        }
+      },
+      "referenceChecks": null,
+      "selfCalibration": {
+        "status": "verified",
+        "pass": 3,
+        "fail": 0,
+        "otherFailures": [],
+        "differences": []
+      },
+      "fixture": null,
+      "watchLayers": {
+        "referenceMatched": 107,
+        "referencePhases": 399,
+        "lifecycleCompared": 0,
+        "startupCompared": 3,
+        "uncovered": 104,
+        "referenceEvidenceSha256": "3db3d8c366de0fcc280f4b5ee8a6f876ebb6b513336c36eaddbeff4bbe515e7c",
+        "startupEvidenceSha256": "78fc6535670fe54b6f1d3d25c01db847246bf6d37197bbba0643c2b9cb230ec9"
+      },
+      "producer": null,
+      "id": "ts7-watch-rc",
+      "generatedAt": "2026-12-06T19:07:32Z",
+      "referenceOutcomes": null,
+      "transpileSourceSha256": null,
+      "evidence": {
+        "file": "evidence/ts7-watch-rc.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 2159,
+        "records": 107,
+        "sha256": "1e7a2fc0d6041bdd8a8c7b6a6179de6177a4d8d3395fbda7bda2e0b6e73df0e8"
+      }
+    },
+    {
+      "kind": "transpile-reference",
+      "version": "7.1.1-rc",
+      "label": "TypeScript 7.1.1-rc · 官方 TranspileRunner 输出基线（参考）",
+      "source": {
+        "repository": "microsoft/TypeScript",
+        "commit": "75280642094620aaa7fa01077be1f456d0178655",
+        "tag": null,
+        "runnerSha256": null,
+        "workflow": "local-ts71rc-transpile"
+      },
+      "categories": [
+        {
+          "name": "transpile",
+          "instances": 41
+        }
+      ],
+      "counts": {
+        "enumeratedInstances": 41,
+        "comparedInstances": 0,
+        "uncoveredInstances": 41
+      },
+      "referenceOutcomes": {
+        "passed": 41,
+        "failed": 0,
+        "notRun": 0
+      },
+      "referenceChecks": null,
+      "selfCalibration": null,
+      "candidate": null,
+      "fixture": null,
+      "release": null,
+      "localRelease": {
+        "sourceBlob": "config/evidence/ts71rc/transpile/inventory.json.gz",
+        "sourceSha256": "b67c8bae397d5f9813df695d1d103d85948f138e0f21f7a2dfe18fa5526119e2"
+      },
+      "producer": null,
+      "id": "transpile-7.1.1-rc",
+      "generatedAt": "2026-12-06T19:07:32Z",
+      "transpileSourceSha256": "d273f976c9a84a7796d227ba98f75745ce71530a0262dc6885ea442cfafdaae2",
+      "evidence": {
+        "file": "evidence/transpile-7.1.1-rc.jsonl.gz",
+        "format": "jsonl+gzip",
+        "bytes": 3917,
+        "records": 41,
+        "sha256": "40d09cfb2a89507923f95ebd017e45962920838a614e941e3772e5d178d299cc"
+      }
+    }
+  ],
+  "gaps": []
+}

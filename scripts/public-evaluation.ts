@@ -2,7 +2,8 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { baseline, aggregate, buildPlan, buildPlanForIds, runShard, shardTargets, verifyShard, verifyVersion, type Candidate, type Plan } from "./full-compatibility.ts";
+import { baseline, rcBaseline, publicReferences, publicReferenceId, aggregate, buildPlan, buildPlanForIds, runShard, shardTargets,
+  verifyShard, verifyVersion, type Candidate, type Plan, type PublicReferenceId } from "./full-compatibility.ts";
 import { corpusRefOf, findBaseline, loadBaselines, REPO_ROOT, resolveBaselineTsc } from "../src/baselines.ts";
 import { configuredRecordId } from "../src/case-targets.ts";
 import type { Metrics, ToolIdentity } from "../src/compare.ts";
@@ -22,19 +23,25 @@ const legacyCandidates = {
   "bun-1.4.5": { id: "bun", name: "Bun", version: "1.4.5" },
   tsrs: { id: "tsrs", name: "tsrs", version: "0.25.0-ts7.1.0-beta" },
 } as const;
-const candidates = { ...legacyCandidates, "ts-rust": activePolicies["ts-rust"].candidate, tsz: activePolicies.tsz.candidate } satisfies Record<Candidate, { id: string; name: string; version: string }>;
+const rcCandidates = {
+  "typescript-rc": { id: "typescript", name: "TypeScript", version: "7.1.1-rc" },
+  "bun-1.4.4": legacyCandidates["bun-1.4.4"],
+  "bun-1.4.5": legacyCandidates["bun-1.4.5"],
+  tsrs: legacyCandidates.tsrs,
+} as const;
+const candidates = { ...legacyCandidates, ...rcCandidates,
+  "ts-rust": activePolicies["ts-rust"].candidate, tsz: activePolicies.tsz.candidate } satisfies Record<Candidate, { id: string; name: string; version: string }>;
 const historicalSuites = {
   "fixed-120": { id: "fixed-120", label: "固定诊断样本（120 例）" },
   full: { id: "full", label: "全量类型检查测试集（compiler / conformance）" },
 } as const;
 const suites = { ...historicalSuites, [curatedSuite.id]: curatedSuite } as const;
 const manifest = "config/official-baseline-cases-ts71.json";
-const reference = { id: baseline, label: "TypeScript 7.1.0-beta 官方 .errors.txt" };
 const expectedRepository = "microsoft/TypeScript";
 const source = "official-baseline" as const;
-const configuration = () => {
+const configuration = (referenceId: PublicReferenceId = baseline) => {
   const config = loadBaselines();
-  const definition = findBaseline(config, baseline);
+  const definition = findBaseline(config, referenceId);
   const { repo, ref } = config.corpora[definition.corpus]!;
   if (repo !== expectedRepository || !/^[a-f0-9]{40}$/.test(ref)) throw new Error("Public evaluation requires a pinned official corpus");
   return { definition, config, repo, ref };
@@ -66,7 +73,7 @@ const command = (program: string, args: string[]): string => {
 };
 
 export function semanticFingerprint(root = REPO_ROOT): string {
-  const files = [manifest, "config/baselines.json", "config/implementations.json", "package.json", "bun.lock",
+  const files = [manifest, "config/baselines.json", "config/implementations.json", "config/official-ts71-reference.json", "package.json", "bun.lock",
     "scripts/full-compatibility.ts", "scripts/public-evaluation.ts", "scripts/public-evaluation-failures.ts", "scripts/public-evaluation-inputs.ts", "scripts/public-evaluation-tools.ts", "scripts/public-evaluation-policy.ts", "scripts/public-evaluation-curated.ts", "scripts/install-impl.ts", ".npmrc", ".github/workflows/public-evaluation.yml"];
   const list = (dir: string) => {
     for (const item of readdirSync(join(root, dir), { withFileTypes: true })) {
@@ -79,16 +86,26 @@ export function semanticFingerprint(root = REPO_ROOT): string {
   return hash(files.sort().map((path) => [path, sha256(readFileSync(join(root, path)))]));
 }
 
-const supportsSuite = (candidate: Candidate, suite: keyof typeof suites) => !isAddedCandidate(candidate) || suite !== "fixed-120";
+const supportsSuite = (candidate: Candidate, suite: keyof typeof suites) => candidate !== "typescript-rc" && (!isAddedCandidate(candidate) || suite !== "fixed-120");
 const legacyCatalog = () => ({ schemaVersion: 1, combinations: Object.values(legacyCandidates).flatMap((candidate) =>
-  Object.values(historicalSuites).map((suite) => ({ candidate, reference, suite }))) });
-const catalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1, combinations: [...legacyCatalog().combinations,
-  ...addedCandidates.map((id) => ({ candidate: policies[id].candidate, reference, suite: suites.full }))] });
-const curatedCatalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1, combinations: [...catalogFor(policies).combinations,
-  ...[...Object.values(legacyCandidates), ...addedCandidates.map((id) => policies[id].candidate)].map((candidate) =>
-    ({ candidate, reference, suite: curatedSuite }))] });
+  Object.values(historicalSuites).map((suite) => ({ candidate, reference: publicReferences[baseline], suite }))) });
+const betaCatalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1, combinations: [...legacyCatalog().combinations,
+  ...addedCandidates.map((id) => ({ candidate: policies[id].candidate, reference: publicReferences[baseline], suite: suites.full }))] });
+const rcCatalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1, combinations: [
+  ...Object.values(rcCandidates).map((candidate) => ({ candidate, reference: publicReferences[rcBaseline], suite: suites.full })),
+  ...addedCandidates.map((id) => ({ candidate: policies[id].candidate, reference: publicReferences[rcBaseline], suite: suites.full })),
+] });
+const catalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1,
+  combinations: [...betaCatalogFor(policies).combinations, ...rcCatalogFor(policies).combinations] });
+const curatedCombinations = (policies: typeof activePolicies) => [...Object.values(legacyCandidates), ...addedCandidates.map((id) => policies[id].candidate)]
+  .map((candidate) => ({ candidate, reference: publicReferences[baseline], suite: curatedSuite }));
+const curatedCatalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1,
+  combinations: [...catalogFor(policies).combinations, ...curatedCombinations(policies)] });
+const betaCuratedCatalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1,
+  combinations: [...betaCatalogFor(policies).combinations, ...curatedCombinations(policies)] });
 export const publicCatalog = () => curatedCatalogFor(activePolicies);
-const supportedCatalogs = [legacyCatalog(), ...policyGenerations.flatMap(({ policies }) => [catalogFor(policies), curatedCatalogFor(policies)])];
+const supportedCatalogs = [legacyCatalog(), ...policyGenerations.flatMap(({ policies }) =>
+  [betaCatalogFor(policies), betaCuratedCatalogFor(policies), curatedCatalogFor(policies)])];
 
 const equalRecord = (records: string[], id: string) => records.length === 1 && records[0] === id;
 
@@ -115,17 +132,22 @@ type Tools = {
   distributions: { reference: string; candidate: string | null };
 } & ({ prepared: PreparedEvidence; cliArgs: string[] } | { prepared?: undefined; cliArgs?: undefined });
 
-function installTools(candidate: Candidate, dest: string, requestDir: string, request?: Request): Tools {
+function installTools(candidate: Candidate, dest: string, requestDir: string, request?: Request, referenceId: PublicReferenceId = request?.reference ?? baseline): Tools {
   // Never use local or environment-selected binaries in the public workflow.
   for (const key of Object.keys(process.env)) {
     if (/^(?:TSRS_|TSGO_|TSZ_|TS_RUST_|TSC_RS_|TYPESCRIPT_|TSC_COMPA_|LD_|DYLD_)/.test(key) || ["TSC_BIN", "BUN_CHECK_BIN", "NODE_OPTIONS", "NODE_PATH", "RUST_MIN_STACK", "RAYON_NUM_THREADS"].includes(key)) delete process.env[key];
   }
-  const wrapper = resolveBaselineTsc(configuration().definition);
-  const tsc = identifyTool(wrapper, "7.1.0-beta")?.native?.path;
+  const officialCandidate = referenceId === rcBaseline ? "typescript-rc" : "typescript";
+  if ((candidate === "typescript" || candidate === "typescript-rc") && candidate !== officialCandidate) {
+    throw new Error("Official TypeScript candidate and reference versions differ");
+  }
+  const referenceVersion = referenceId === rcBaseline ? "7.1.1-rc" : "7.1.0-beta";
+  const wrapper = resolveBaselineTsc(configuration(referenceId).definition);
+  const tsc = identifyTool(wrapper, referenceVersion)?.native?.path;
   if (!tsc) throw new Error("Official TS7 native executable was not resolved");
-  verifyVersion("typescript", tsc);
+  verifyVersion(officialCandidate, tsc);
   const officialDist = distributionSha256([dirname(dirname(tsc))]);
-  const referenceTool = toolEvidence(identifyTool(tsc, "7.1.0-beta"));
+  const referenceTool = toolEvidence(identifyTool(tsc, referenceVersion));
   if (isAddedCandidate(candidate)) {
     const dir = resolve(requestDir, "compiler");
     if (request && (request.version !== 3 || !validPrepared(candidate, request.candidateVersion, request.prepared, request.options.candidateEnvArgs, request.candidateTool) || !request.distributions.candidate)) {
@@ -142,7 +164,7 @@ function installTools(candidate: Candidate, dest: string, requestDir: string, re
       distributions: { reference: officialDist, candidate: compiler.distribution }, prepared: compiler.prepared, cliArgs: compiler.cliArgs };
   }
   const isBun = candidate.startsWith("bun-");
-  const bin = candidate === "typescript" ? tsc : command(process.execPath, ["scripts/install-impl.ts", "--name",
+  const bin = candidate === "typescript" || candidate === "typescript-rc" ? tsc : command(process.execPath, ["scripts/install-impl.ts", "--name",
     isBun ? `bun-check-${candidates[candidate].version}` : "tsrs", "--source", isBun ? "release" : "npm", "--dest", dest]).split(/\r?\n/).at(-1)!;
   if (candidate !== "typescript") verifyVersion(candidate, bin);
   const tsrs = candidate === "tsrs" ? identifyTool(bin) : null;
@@ -173,9 +195,11 @@ export const resultPolicy = "candidate-execution-failures-v1" as const;
 function makeRequest(plan: Plan, suiteId: keyof typeof suites, tools: Tools, inputs: ShardInputEvidence[]) {
   const candidate = plan.candidates[0]!;
   validateSuitePlan(suiteId, plan);
-  const { definition } = configuration();
+  const referenceId = plan.reference ?? baseline;
+  const { definition, config } = configuration(referenceId);
+  if (plan.corpusRef !== corpusRefOf(config, definition)) throw new Error("Evaluation corpus does not match its reference");
   const common = {
-    resultPolicy, candidate, candidateVersion: candidates[candidate].version, reference: baseline, source,
+    resultPolicy, candidate, candidateVersion: candidates[candidate].version, reference: referenceId, source,
     suite: suiteId, corpus: plan.corpusRef, planSha256: hash(plan), planCounts: planCounts(plan),
     manifestSha256: suiteId === "fixed-120" ? sha256(readFileSync(join(REPO_ROOT, manifest)))
       : suiteId === curatedSuite.id ? curatedTargetHash : null,
@@ -224,7 +248,8 @@ export function shardReceipt(request: Request, id: string, shard: string) {
 
 export function makeReport(request: Request, plan: Plan, root: string, runUrl: string, generatedAt = new Date().toISOString(), workflowRun?: WorkflowRun) {
   if (request.resultPolicy !== resultPolicy || !runUrlPattern.test(runUrl) || !Number.isFinite(Date.parse(generatedAt)) || request.planSha256 !== hash(plan) ||
-      hash(request.planCounts) !== hash(planCounts(plan)) || plan.candidates.length !== 1 || request.candidate !== plan.candidates[0] || plan.source !== source || request.corpus !== plan.corpusRef) {
+      hash(request.planCounts) !== hash(planCounts(plan)) || plan.candidates.length !== 1 || request.candidate !== plan.candidates[0] || plan.source !== source || request.corpus !== plan.corpusRef ||
+      (plan.reference ?? baseline) !== request.reference) {
     throw new Error("Invalid public evaluation plan or run provenance");
   }
   validateSuitePlan(request.suite, plan);
@@ -245,7 +270,7 @@ export function makeReport(request: Request, plan: Plan, root: string, runUrl: s
     verifyRunIdentity(request, metrics.meta.tools, metrics.meta.options, metrics.meta.mode);
     evidence.push(verifyShardInputs(request, shard.id, metrics.meta.manifest));
   }
-  return { schemaVersion: 2 as const, id, request, candidate: candidates[request.candidate], reference, suite: suites[request.suite],
+  return { schemaVersion: 2 as const, id, request, candidate: candidates[request.candidate], reference: publicReferences[request.reference], suite: suites[request.suite],
     generatedAt, reportPath: `reports/${id}.html`, runUrl, ...(workflowRun && { workflowRun }),
     summary: { complete: true as const, shards: summary.shards, sourceFiles, records, ran, skipped, coverage, hits, expected, fp, missed, misanchor,
       compatibility, strict, executionFailures }, evidence, differences, candidateFailures };
@@ -271,8 +296,8 @@ function preparedHtml(tool: PreparedEvidence, request: Extract<Request, { versio
 <li>发行目录 SHA-256：<code>${request.distributions.candidate}</code></li><li>动态库 SHA-256 清单摘要：<code>${tool.runtimeLibrariesSha256}</code></li>`;
 }
 
-export function publicCoverageNotice(summary: FullCoverageSummary): string {
-  return `覆盖不完整｜${formatFullCoverageNotice(summary)}`;
+export function publicCoverageNotice(summary: FullCoverageSummary, reference: Report["reference"] = publicReferences[baseline]): string {
+  return `覆盖不完整｜${formatFullCoverageNotice(summary, reference)}`;
 }
 
 export function reportHtml(r: Report, options: { showCoverage?: boolean } = {}): string {
@@ -284,7 +309,7 @@ export function reportHtml(r: Report, options: { showCoverage?: boolean } = {}):
     : `完成 ${s.ran}，跳过 ${s.skipped}。`;
   const title = escapeHtml(`${candidate.name} ${candidate.version} · ${suite.label}`);
   const curated = suite.id === curatedSuite.id;
-  const notice = options.showCoverage && suite.id === "full" ? `\n<p><strong>${escapeHtml(publicCoverageNotice(s))}</strong></p>` : "";
+  const notice = options.showCoverage && suite.id === "full" ? `\n<p><strong>${escapeHtml(publicCoverageNotice(s, reference))}</strong></p>` : "";
   return `<!doctype html>
 <html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>${title} · tsc-compa</title></head>
@@ -334,9 +359,17 @@ const validTool = (t: Request["candidateTool"]) => exactKeys(t, "version sha256 
   (t.embeddedTypeScript === null || (isString(t.embeddedTypeScript) && /^[\w.-]{1,32}$/.test(t.embeddedTypeScript)));
 const validInputEvidence = (e: ShardInputEvidence) => exactKeys(e, "shard parsedInputsSha256 officialInputsSha256") &&
   isString(e.shard) && /^\d{2}$/.test(e.shard) && isHash(e.parsedInputsSha256) && isHash(e.officialInputsSha256);
+const sameReference = (actual: IndexEntry["reference"], expected: IndexEntry["reference"]) => {
+  const metadata = "officialProgram" in expected ? expected.officialProgram : undefined;
+  if (!exactKeys(actual, metadata ? "id label officialProgram" : "id label") || actual.id !== expected.id || actual.label !== expected.label) return false;
+  if (!metadata) return true;
+  const actualMetadata = "officialProgram" in actual ? actual.officialProgram : undefined;
+  return actualMetadata !== undefined && exactKeys(actualMetadata, "executableInstances inventorySha256") &&
+    actualMetadata.executableInstances === metadata.executableInstances && actualMetadata.inventorySha256 === metadata.inventorySha256;
+};
 const sameCombination = (row: IndexEntry, candidate: IndexEntry["candidate"], ref: IndexEntry["reference"], suite: IndexEntry["suite"]) =>
   exactKeys(row.candidate, "id name version") && row.candidate.id === candidate.id && row.candidate.name === candidate.name && row.candidate.version === candidate.version &&
-  exactKeys(row.reference, "id label") && row.reference.id === ref.id && row.reference.label === ref.label &&
+  sameReference(row.reference, ref) &&
   exactKeys(row.suite, "id label") && row.suite.id === suite.id && row.suite.label === suite.label;
 const validEntry = (entry: IndexEntry) => exactKeys(entry, "id candidate reference suite generatedAt reportPath runUrl summary") &&
   isHash(entry.id) && entry.reportPath === `reports/${entry.id}.html` && isString(entry.runUrl) && runUrlPattern.test(entry.runUrl) &&
@@ -369,6 +402,11 @@ export function verifyReport(value: unknown, id: string): asserts value is Repor
   const prepared = q?.version === 3;
   const current = r?.schemaVersion === 2;
   const hasWorkflowRun = r != null && Object.hasOwn(r, "workflowRun");
+  const expectedReference = q && Object.hasOwn(publicReferences, q.reference) ? publicReferences[q.reference as PublicReferenceId] : undefined;
+  const candidateSet: Record<string, IndexEntry["candidate"]> = q?.reference === rcBaseline ? rcCandidates : legacyCandidates;
+  const expectedCandidate = typeof q?.candidate === "string" ? candidateSet[q.candidate] : undefined;
+  const expectedCorpus = expectedReference === undefined ? null : corpusRefOf(configuration(q.reference as PublicReferenceId).config,
+    configuration(q.reference as PublicReferenceId).definition);
   if (!exactKeys(r, `schemaVersion id request candidate reference suite generatedAt reportPath runUrl summary evidence differences${current ? " candidateFailures" : ""}${hasWorkflowRun ? " workflowRun" : ""}`) ||
       (hasWorkflowRun && !validWorkflowRun(r.workflowRun!)) ||
       (!current && r.schemaVersion !== 1) || r.id !== id || !validEntry(indexEntry(r)) ||
@@ -377,10 +415,10 @@ export function verifyReport(value: unknown, id: string): asserts value is Repor
       (current && q.resultPolicy !== resultPolicy) ||
       (q.version !== 2 && q.version !== 3) || !isString(q.candidate) || !Object.hasOwn(candidates, q.candidate) ||
       prepared !== isAddedCandidate(q.candidate) || q.candidateVersion !== r.candidate.version ||
-      q.source !== source || q.reference !== baseline || q.suite !== r.suite.id ||
+      q.source !== source || expectedReference === undefined || q.suite !== r.suite.id ||
       (isAddedCandidate(q.candidate) ? !supportsSuite(q.candidate, q.suite) || q.candidate !== r.candidate.id
-        : !sameCombination(indexEntry(r), legacyCandidates[q.candidate], reference, suites[q.suite])) ||
-      !isString(q.corpus) || !/^microsoft\/TypeScript@[a-f0-9]{40}$/.test(q.corpus) || !isHash(q.planSha256) || !isHash(q.harnessSha256) ||
+        : expectedCandidate === undefined || !sameCombination(indexEntry(r), expectedCandidate, expectedReference, suites[q.suite])) ||
+      !isString(q.corpus) || !/^microsoft\/TypeScript@[a-f0-9]{40}$/.test(q.corpus) || q.corpus !== expectedCorpus || !isHash(q.planSha256) || !isHash(q.harnessSha256) ||
       !(q.suite === "fixed-120" ? isHash(q.manifestSha256) : q.suite === curatedSuite.id ? q.manifestSha256 === curatedTargetHash : q.manifestSha256 === null) ||
       (q.suite === curatedSuite.id && (q.corpus !== curatedCorpus || r.summary.sourceFiles !== curatedTargetCount ||
         r.summary.records !== curatedTargetCount || r.summary.shards !== 1)) ||
@@ -501,23 +539,32 @@ export function saveReport(data: string, bundle: string, id: string, force = fal
 
 function main() {
   const [cmd, ...args] = process.argv.slice(2);
-  if (cmd === "pin" && args.length === 0) {
-    const { repo, ref } = configuration();
+  if (cmd === "pin" && args.length <= 1) {
+    const referenceId = args[0] === undefined ? baseline : publicReferenceId(args[0].replace(/^--reference=/, ""));
+    const { repo, ref } = configuration(referenceId);
     output({ repo, ref });
-  } else if (cmd === "plan" && (args.length === 6 || (args.length === 7 && args[6] === "--force"))) {
-    const [candidateArg, suiteArg, checkout, dest, dir, data, force] = args as [string, string, string, string, string, string, "--force"?];
+  } else if (cmd === "plan" && args.length >= 6 && args.length <= 8) {
+    const referenceFlag = args.find((arg) => arg.startsWith("--reference="));
+    const referenceId = referenceFlag === undefined ? baseline : publicReferenceId(referenceFlag.slice("--reference=".length));
+    const positional = args.filter((arg) => !arg.startsWith("--reference="));
+    const force = positional.length === 7 ? positional[6] : undefined;
+    if (positional.length !== 6 && positional.length !== 7 || force !== undefined && force !== "--force") throw new Error("Invalid public evaluation plan arguments");
+    const [candidateArg, suiteArg, checkout, dest, dir, data] = positional as [string, string, string, string, string, string];
     const candidate = asCandidate(candidateArg);
     const suite = asSuite(suiteArg);
-    if (!supportsSuite(candidate, suite)) throw new Error(`${candidate} is not selectable with ${suite}; choose full or ${curatedSuite.id}`);
-    const { config, definition, ref } = configuration();
+    if (!supportsSuite(candidate, suite) || suite !== "full" && referenceId !== baseline) {
+      throw new Error(`${candidate} is not selectable with ${suite} and ${referenceId}`);
+    }
+    const { config, definition, ref } = configuration(referenceId);
     const corpus = verifyCorpus(checkout, ref);
     const corpusRef = corpusRefOf(config, definition)!;
     const exact = suite === curatedSuite.id ? curatedTargets() : undefined;
     const ids = exact?.map((target) => target.source) ?? (suite === "fixed-120" ? loadManifest(join(REPO_ROOT, manifest)) : null);
     if (suite === "fixed-120" && ids?.length !== 120) throw new Error("The fixed 120 sample must have exactly 120 source files");
-    const plan = ids === null ? buildPlan(corpus, corpusRef, 8, source, [candidate]) : buildPlanForIds(corpus, corpusRef, 1, source, [candidate], ids, exact);
+    const plan = ids === null ? buildPlan(corpus, corpusRef, 8, source, [candidate], referenceId)
+      : buildPlanForIds(corpus, corpusRef, 1, source, [candidate], ids, exact, referenceId);
     const inputs = plan.shards.map((shard) => shardInputEvidence(corpus, shard.id, shard.units.map((unit) => unit.id), shardTargets(shard)));
-    const request = makeRequest(plan, suite, installTools(candidate, resolve(dest), dir), inputs);
+    const request = makeRequest(plan, suite, installTools(candidate, resolve(dest), dir, undefined, referenceId), inputs);
     const id = hash(request);
     mkdirSync(dir, { recursive: true });
     writeJson(join(dir, "request.json"), request);
@@ -531,7 +578,7 @@ function main() {
     const shard = plan.shards.find((item) => item.id === shardId);
     if (!shard || hash(request) !== id || plan.candidates.length !== 1 || request.planSha256 !== hash(plan)) throw new Error("Invalid evaluation shard request");
     const tools = installTools(asCandidate(request.candidate), resolve(dest), dir, request);
-    const corpus = verifyCorpus(checkout, configuration().ref);
+    const corpus = verifyCorpus(checkout, configuration(request.reference).ref);
     if (hash(makeRequest(plan, asSuite(request.suite), tools, request.inputs)) !== id) throw new Error("Evaluation inputs changed after planning");
     verifyShardInputs(request, shard.id, shardInputEvidence(corpus, shard.id, shard.units.map((unit) => unit.id), shardTargets(shard)));
     runShard(plan, shard, request.candidate, corpus, resolve(out), tools.bin, tools.cliArgs, tools.prepared?.environment);
@@ -555,7 +602,7 @@ function main() {
     mkdirSync(bundle, { recursive: true });
     writeJson(join(bundle, `${id}.json`), report);
     writeFileSync(join(bundle, `${id}.html`), reportHtml(report));
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### 公开评测 · 分片已核对\n\n${report.suite.id === "full" ? `**${publicCoverageNotice(report.summary)}**\n\n` : ""}- 请求：\`${id}\`\n- 已比较 ${report.summary.ran}/${report.summary.records}；测试器未覆盖 ${report.summary.skipped}；候选崩溃 ${report.summary.executionFailures.crash}、超时 ${report.summary.executionFailures.timeout}。\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### 公开评测 · 分片已核对\n\n${report.suite.id === "full" ? `**${publicCoverageNotice(report.summary, report.reference)}**\n\n` : ""}- 请求：\`${id}\`\n- 已比较 ${report.summary.ran}/${report.summary.records}；测试器未覆盖 ${report.summary.skipped}；候选崩溃 ${report.summary.executionFailures.crash}、超时 ${report.summary.executionFailures.timeout}。\n`);
   } else if (cmd === "save" && (args.length === 3 || (args.length === 4 && args[3] === "--force"))) {
     console.log(saveReport(args[0]!, args[1]!, args[2]!, args[3] === "--force"));
   } else if (cmd === "verify-public" && args.length === 1) {
@@ -563,7 +610,7 @@ function main() {
   } else if (cmd === "verify-cache" && args.length === 2) {
     if (!cached(args[0]!, args[1]!)) throw new Error("Public evaluation cache entry missing or incomplete");
   } else {
-    throw new Error("Expected pin | plan <candidate> <suite> <checkout> <tools> <out> <public-data> [--force] | run <plan-dir> <id> <shard> <checkout> <tools> <out> | report <plan-dir> <id> <shard-artifacts> <bundle> <run-url> [<run-number> <run-attempt>] | save <public-data> <bundle> <id> [--force] | verify-cache <public-data> <id> | verify-public <public-data>");
+    throw new Error("Expected pin [--reference=<baseline>] | plan <candidate> <suite> <checkout> <tools> <out> <public-data> [--force] [--reference=<baseline>] | run <plan-dir> <id> <shard> <checkout> <tools> <out> | report <plan-dir> <id> <shard-artifacts> <bundle> <run-url> [<run-number> <run-attempt>] | save <public-data> <bundle> <id> [--force] | verify-cache <public-data> <id> | verify-public <public-data>");
   }
 }
 

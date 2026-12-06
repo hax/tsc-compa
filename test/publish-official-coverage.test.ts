@@ -15,6 +15,11 @@ import { JS_PROJECT_CALIBRATION_PINS } from "../scripts/official-js-project-cali
 
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 const HASH = "a".repeat(64);
+const rcPublication = JSON.parse(readFileSync(new URL("../config/evidence/ts71rc/publication/index.json", import.meta.url), "utf8")) as {
+  snapshots: { evidence: { records: number } }[];
+};
+const withRc = (snapshots: number, records: number) => ({ snapshots: snapshots + rcPublication.snapshots.length,
+  records: records + rcPublication.snapshots.reduce((total, snapshot) => total + snapshot.evidence.records, 0) });
 const pins = {
   "5.9.3": { commit: "c63de15a992d37f0d6cec03ac7631872838602cb", tag: "v5.9.3" },
   "6.0.3": { commit: "050880ce59e30b356b686bd3144efe24f875ebc8", tag: "v6.0.3" },
@@ -166,7 +171,7 @@ test("writes a fresh evidence directory and stages it for Pages", () => withRoot
   writeFileSync(join(root, "data", "reports", "catalog.json"), "{}");
   writeFileSync(join(root, "data", "reports", "index.json"), JSON.stringify({ schemaVersion: 1, reports: [] }));
   const staged = stagePublicOfficialCoverage(join(root, "data"), join(root, "site"));
-  expect(staged).toEqual({ snapshots: 6, records: 13 });
+  expect(staged).toEqual(withRc(6, 13));
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("外部候选比较：无");
   expect(html).toContain("通过一项检查不表示该配置为零诊断");
@@ -351,7 +356,7 @@ test.skipIf(!Object.values(transpileFixtures).every(existsSync))(
     }
     writeOfficialCoverage(join(root, "data", "official-coverage"), built);
     expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site")))
-      .toEqual({ snapshots: 3, records: 115 });
+      .toEqual(withRc(3, 115));
     const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
     expect(html).toContain("官方 TranspileRunner 的输出基线核对");
     expect(html).toContain("实际候选已比较 0 条");
@@ -536,7 +541,7 @@ test("replays the cached TS7 worker output through publisher and Pages with rele
   expect(built.index.snapshots[0]).toMatchObject({ id: "transpile-7.1.0-beta",
     release: { runId: 46288892782, artifactId: 15321232046 } });
   writeOfficialCoverage(join(root, "data", "official-coverage"), built);
-  expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site"))).toEqual({ snapshots: 1, records: 41 });
+  expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site"))).toEqual(withRc(1, 41));
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("原 Actions run 46288892782");
   expect(html).toContain("b37a3983bedbf75397b56af29ea7cc3ddf7f4f31c53dde7902bb5291a4aede4f");
@@ -674,7 +679,7 @@ test.skipIf(!projectReplays)("stages both real fixed ProjectRunner diagnostic re
       ["js-projects-calibration", 634, 0, 634], ["js-projects-calibration", 632, 0, 632],
   ]);
   writeOfficialCoverage(join(root, "data", "official-coverage"), built);
-  expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site"))).toEqual({ snapshots: 2, records: 1266 });
+  expect(stagePublicOfficialCoverage(join(root, "data"), join(root, "site"))).toEqual(withRc(2, 1266));
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("覆盖不完整");
   expect(html).toContain("不包括模块解析、产物或声明断言");
@@ -710,7 +715,7 @@ test.skipIf(!projectReplays)("rejects fabricated comparisons and rehashed Pages 
   expect(() => stage([{ ...rows[0], verdict: "fail" }, ...rows.slice(1)],
     { ...calibration, pass: calibration.pass - 1, fail: 1, differences: [{ id: rows[0].id }] }))
     .toThrow("does not match the pinned published projection");
-  expect(stage(rows.toReversed(), calibration)).toEqual({ snapshots: 1, records: 634 });
+  expect(stage(rows.toReversed(), calibration)).toEqual(withRc(1, 634));
 }));
 
 test("publishes the fixed official Program exclusions separately from executable coverage", () => withRoot((root) => {
@@ -796,7 +801,7 @@ test.skipIf(!ts71LocalAggregate)("publishes the fixed local TS7 Program beside t
   const coverage = join(data, "official-coverage");
   writeOfficialCoverage(coverage, built);
   const stage = () => stagePublicOfficialCoverage(data, join(root, "site"));
-  expect(stage()).toEqual({ snapshots: 2, records: 15494 });
+  expect(stage()).toEqual(withRc(2, 15494));
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("macOS arm64 本地重放；不是 CI 工件，不替换 Linux/x64 快照");
   expect(html).toContain("覆盖不完整");
@@ -813,4 +818,36 @@ test.skipIf(!ts71LocalAggregate)("publishes the fixed local TS7 Program beside t
   writeFileSync(file, bytes);
   writeIndex({ ...snap, evidence: { ...snap.evidence, bytes: bytes.length, sha256: sha256(bytes) } });
   expect(stage).toThrow("does not match the fixed local Program replay");
+}));
+
+test("builds and re-verifies Beta and all five RC evidence lanes additively", () => withRoot((root) => {
+  const built = buildOfficialCoverage({ generatedAt: "2026-12-07T00:00:00Z",
+    program: { version: "7.1.0-beta", summary: program(root) },
+    rcLocal: { version: "7.1.1-rc", directory: new URL("../config/evidence/ts71rc/", import.meta.url).pathname },
+  });
+  expect(built.index.snapshots.map((snapshot) => snapshot.id)).toEqual([
+    "ts7-program", "ts7-program-local-rc", "ts7-cli-rc", "ts7-build-rc", "ts7-watch-rc", "transpile-7.1.1-rc",
+  ]);
+  const rcProgram = built.index.snapshots.find((snapshot) => snapshot.id === "ts7-program-local-rc")!;
+  expect(rcProgram.counts).toMatchObject({ enumeratedInstances: 15839, executionGatedInstances: 1721, plannedInstances: 14118,
+    restoredInstances: 13984, executedInstances: 13843, comparedInstances: 13843, crashedInstances: 0, timedOutInstances: 0,
+    uncoveredInstances: 275, uncoveredByStage: { input: 134, invocation: 141, reference: 0, diagnostics: 0 } });
+  expect(rcProgram.selfCalibration).toMatchObject({ pass: 13838, fail: 5, otherFailures: [] });
+  expect(built.index.snapshots.find((snapshot) => snapshot.id === "ts7-cli-rc")?.cliLayers)
+    .toMatchObject({ records: 772, diagnosticCompared: 83, typecheckCompared: 76, commandDiagnosticCompared: 7,
+      commandOnly: 457, runnerOnly: 13, publicInterfaceGap: 226 });
+  expect(built.index.snapshots.find((snapshot) => snapshot.id === "ts7-build-rc"))
+    .toMatchObject({ counts: { comparedInstances: 53, uncoveredInstances: 247 }, selfCalibration: { pass: 51, fail: 2 },
+      buildLayers: { partial: 15, inputGap: 232 } });
+  expect(built.index.snapshots.find((snapshot) => snapshot.id === "ts7-watch-rc"))
+    .toMatchObject({ counts: { comparedInstances: 3, uncoveredInstances: 104 }, watchLayers: { referenceMatched: 107, lifecycleCompared: 0 } });
+  const data = join(root, "data");
+  writeOfficialCoverage(join(data, "official-coverage"), built);
+  mkdirSync(join(data, "reports"), { recursive: true });
+  writeFileSync(join(data, "reports", "index.json"), JSON.stringify({ schemaVersion: 1, reports: [] }));
+  expect(stagePublicOfficialCoverage(data, join(root, "site"))).toEqual(withRc(1, 4));
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("TypeScript 7.1.0-beta");
+  expect(html).toContain("TypeScript 7.1.1-rc");
+  expect(html).toContain("RC 三层公开口径");
 }));

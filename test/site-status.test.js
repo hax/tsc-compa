@@ -14,7 +14,7 @@ test('the public homepage leads with category status instead of an issue or cand
   expect(html).not.toContain('issues/37');
   expect(read('site/candidate-overview.js')).toContain('不是官方类别通过率');
   const app = read('site/app.js');
-  expect(app).toContain('formatFullCoverageNotice(report.summary)');
+  expect(app).toContain('formatFullCoverageNotice(report.summary, report.reference)');
   expect(app).not.toContain('官方实例总数尚未核实');
 });
 

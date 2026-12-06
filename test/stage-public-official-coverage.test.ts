@@ -8,10 +8,17 @@ import { join } from "node:path";
 import { buildOfficialCoverageStatus, mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage,
   thirdPartyCandidateStatus, writeMergedOfficialCoverage, type ThirdPartyCandidateReport } from "../scripts/stage-public-reports-official.ts";
 import { readFourSlashPublication } from "../scripts/official-fourslash-public.ts";
-import { overlayPublication, verifyOverlayLedger } from "../scripts/official-ts71-overlay-public.ts";
+import { overlayPublication, rcOverlayPublication, verifyOverlayLedger, verifyRcOverlayLedger } from "../scripts/official-ts71-overlay-public.ts";
 import { OFFICIAL_TRANSPILE_IDS, projectTranspileRows, transpileProjectionSha256 } from "../scripts/official-transpile-reference.ts";
 
 const sha256 = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
+const rcPublication = JSON.parse(readFileSync(new URL("../config/evidence/ts71rc/publication/index.json", import.meta.url), "utf8")) as {
+  snapshots: { id: string; evidence: { records: number } }[];
+};
+const rcSnapshotCount = rcPublication.snapshots.length;
+const rcRecordCount = rcPublication.snapshots.reduce((total, snapshot) => total + snapshot.evidence.records, 0);
+const withRc = (snapshots: number, records: number) => ({ snapshots: snapshots + rcSnapshotCount, records: records + rcRecordCount });
+const rcStagedIds = ["transpile-7.1.1-rc", "ts7-program-local-rc", "ts7-cli-rc", "ts7-build-rc", "ts7-watch-rc"];
 const pin = {
   "5.9.3": { commit: "c63de15a992d37f0d6cec03ac7631872838602cb", tag: "v5.9.3" },
   "6.0.3": { commit: "050880ce59e30b356b686bd3144efe24f875ebc8", tag: "v6.0.3" },
@@ -66,20 +73,62 @@ const jsRows: Row[] = [
 ];
 const jsCounts = { enumeratedInstances: 3, executedInstances: 3, referenceZero: 2, referenceNonzero: 1 };
 
-test("empty or absent official-coverage data stages a real, explainable empty page", () => withData((root) => {
-  stagePublicOfficialCoverage(root, join(root, "site"));
-  expect(readdirSync(join(root, "site", "official-coverage")).sort()).toEqual(["evidence", "index.html", "index.json", "js-fourslash-local-replay.json.gz", "js-fourslash-registration.json.gz", "ts71-cli-typecheck-scope.json", "ts71-fourslash-official-reference.json.gz", "ts71-program-embedded-config-gaps.json", "ts71-program-embedded-config-overlay.json"]);
-  expect(readdirSync(join(root, "site", "official-coverage", "evidence"))).toEqual([]);
+test("absent data-branch coverage still stages the verified RC publication and all scope downloads", () => withData((root) => {
+  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual(withRc(0, 0));
+  expect(readdirSync(join(root, "site", "official-coverage")).sort()).toEqual([
+    "evidence", "index.html", "index.json", "js-fourslash-local-replay.json.gz", "js-fourslash-registration.json.gz",
+    "ts71-cli-typecheck-scope.json", "ts71-fourslash-official-reference.json.gz", "ts71-program-embedded-config-gaps.json",
+    "ts71-program-embedded-config-overlay.json", "ts71rc-cli-dispositions.json",
+    "ts71rc-fourslash-lsp-observations.json", "ts71rc-fourslash-official-reference.json.gz", "ts71rc-program-check-order-gaps.json",
+    "ts71rc-program-content-mapper-gaps.json", "ts71rc-program-embedded-config-gaps.json", "ts71rc-program-embedded-config-overlay.json",
+    "ts71rc-watch-reference.json.gz", "ts71rc-watch-startup.json",
+  ]);
+  expect(readdirSync(join(root, "site", "official-coverage", "evidence")).sort()).toEqual(rcPublication.snapshots.map((snapshot) => `${snapshot.id}.jsonl.gz`).sort());
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
-  expect(html).toContain("尚未发布固定版本官方覆盖快照");
+  expect(html).toContain("RC 三层公开口径");
+  expect(html).toContain("实际比较 13,843／14,118 条");
   expect(html).toContain("第三方候选尚未在任何类别形成完整结论");
   expect(html).toContain("整体：部分完成");
-  expect(JSON.parse(readFileSync(join(root, "site", "official-coverage", "index.json"), "utf8"))).toEqual({ schemaVersion: 1, snapshots: [], gaps: [] });
+  expect(JSON.parse(readFileSync(join(root, "site", "official-coverage", "index.json"), "utf8")).snapshots).toHaveLength(rcSnapshotCount);
+}));
+
+test("real RC evidence renders three layers and dynamic Step Summary counts without hiding failures", () => withData((root) => {
+  mkdirSync(join(root, "reports"), { recursive: true });
+  writeFileSync(join(root, "reports", "index.json"), JSON.stringify({ schemaVersion: 1, reports: [] }));
+  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual(withRc(0, 0));
+  const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
+  expect(html).toContain("实际比较 13,843／14,118 条；通过 13838，差异 5，崩溃 0，超时 0");
+  expect(html).toContain("诊断比较 83 条，其中类型检查 76 条、命令诊断 7 条");
+  expect(html).toContain("command-only 457 条");
+  expect(html).toContain("完整诊断与 emit 比较 53 条，通过 51、差异 2");
+  expect(html).toContain("15 条已执行但缺少完整 Program／产物证据，232 条输入阶段未还原");
+  expect(html).toContain("只有 3 条进入 Watch 前的命令");
+  expect(html).toContain("生命周期比较仍为 0");
+  expect(html).toContain("候选比较 0 条，未把官方输出基线当作候选结果");
+  expect(html).toContain("RC 转译比较 0 条；41 条仅参考记录不缩减");
+  const cliRows = JSON.parse(gunzipSync(readFileSync(join(root, "site", "official-coverage", "evidence", "ts7-cli-rc.jsonl.gz"))).toString("utf8")
+    .trim().split("\n").find((line) => line.includes("TestTscListFilesOnly/tsc/loose_file"))!);
+  expect(cliRows.coverage.reason).toContain("含 2 行无法分类的输出");
+  expect(cliRows.coverage.reason).toContain("[local path]");
+  expect(cliRows.coverage.reason).not.toMatch(/\/Users\/|\/private\/|\/tmp\/|wt-\d+/);
+  const dispositions = JSON.parse(readFileSync(join(root, "site", "official-coverage", "ts71rc-cli-dispositions.json"), "utf8"));
+  expect(dispositions.cases).toHaveLength(772);
+  expect(JSON.stringify(dispositions)).not.toMatch(/\/Users\/|\/private\/|\/tmp\/|wt-\d+/);
+  const step = join(root, "step.md");
+  const result = spawnSync(process.execPath, [new URL("../scripts/stage-public-reports-official.ts", import.meta.url).pathname,
+    root, join(root, "cli-site")], { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: step } });
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe("");
+  const summary = readFileSync(step, "utf8");
+  expect(summary).toContain("ts7-program-local-rc：计划 14,118，已比较 13,843，未覆盖 275，崩溃 0，超时 0");
+  expect(summary).toContain("ts7-cli-rc：计划 772，已比较 83，未覆盖 689，崩溃 0，超时 0");
+  expect(summary).toContain("ts7-build-rc：计划 300，已比较 53，未覆盖 247，崩溃 0，超时 0");
+  expect(summary).toContain("ts7-watch-rc：计划 107，已比较 3，未覆盖 104，崩溃 0，超时 0");
 }));
 
 test("Pages publishes scope annotations separately from official coverage snapshots", () => withData((root) => {
   const output = join(root, "site", "official-coverage");
-  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual({ snapshots: 0, records: 0 });
+  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual(withRc(0, 0));
   const html = readFileSync(join(output, "index.html"), "utf8");
   const range = JSON.parse(readFileSync(join(output, "ts71-cli-typecheck-scope.json"), "utf8")) as {
     cases: { id: string; status: string; reason: string; revisit: string }[];
@@ -109,11 +158,18 @@ test("Pages publishes scope annotations separately from official coverage snapsh
   expect(range.cases.filter(({ status }) => status === "typecheck")).toHaveLength(16);
   expect(blocked.cases).toHaveLength(97);
   expect(blocked.cases.every(({ status }) => status === "uncovered")).toBe(true);
+  expect(html).toContain("TS 7.1.1-rc：独立清单与待补用例");
+  expect(html).toContain("嵌入原始配置 100 条、内容映射 41 条、非默认 checkOrder 134 条");
+  expect(html).toContain("RC 虚拟继承配置：29/100 条官方断言已核对");
+  const { publication: rcPublicationMeta, ...rcOverlay } = JSON.parse(readFileSync(join(output, "ts71rc-program-embedded-config-overlay.json"), "utf8"));
+  expect(rcPublicationMeta).toEqual(rcOverlayPublication);
+  expect(verifyRcOverlayLedger(Buffer.from(JSON.stringify(rcOverlay, null, 2) + "\n")).summary)
+    .toEqual({ total: 100, verified: 29, diagnosticsOnly: 49, diagnosticsDifferent: 9, beforeDiagnostics: 13 });
 }));
 
 test("FourSlash registration, replay, and TS 7.1 official-only reference are independent downloads", () => withData((root) => {
   const output = join(root, "site", "official-coverage");
-  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual({ snapshots: 0, records: 0 });
+  expect(stagePublicOfficialCoverage(root, join(root, "site"))).toEqual(withRc(0, 0));
   const html = readFileSync(join(output, "index.html"), "utf8");
   expect(html).toContain("登记数不是类型诊断分母");
   expect(html).toContain("候选执行和比较均为 0");
@@ -130,13 +186,21 @@ test("FourSlash registration, replay, and TS 7.1 official-only reference are ind
   expect(reference.totals).toMatchObject({ registered: 4562, subtests: 76, skipped: 413, diagnosticCases: 688, diagnosticRequests: 924,
     candidateExecuted: 0, compared: 0 });
   expect(new Set(reference.records.map(({ id }: { id: string }) => id)).size).toBe(4638);
+  const rcReference = read("ts71rc-fourslash-official-reference.json.gz");
+  expect(rcReference.totals).toMatchObject({ registered: 4623, subtests: 93, skipped: 408, diagnosticCases: 705, diagnosticRequests: 966,
+    candidateExecuted: 0, compared: 0 });
+  expect(new Set(rcReference.records.map(({ id }: { id: string }) => id)).size).toBe(4716);
+  const rcLsp = JSON.parse(readFileSync(join(output, "ts71rc-fourslash-lsp-observations.json"), "utf8"));
+  expect(rcLsp.rows).toHaveLength(2);
+  expect(rcLsp.fullCasesCompared).toBe(0);
+  expect(html).toContain("2 条发布版 LSP 局部观察，不能抵扣整案覆盖");
   expect(() => readFourSlashPublication(Buffer.from("false"))).toThrow("replay SHA-256 differs");
 }));
 
 test("a pinned TS 5.9 reference snapshot validates every row and exposes a gzip download", () => withData((root) => {
   writeSnapshot(root, snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts), jsRows);
   const result = stagePublicOfficialCoverage(root, join(root, "site"));
-  expect(result).toEqual({ snapshots: 1, records: 3 });
+  expect(result).toEqual(withRc(1, 3));
   const output = join(root, "site", "official-coverage");
   expect(readFileSync(join(output, "evidence", "js-5.9.3.jsonl.gz"))).toEqual(readFileSync(join(root, "official-coverage", "evidence", "js-5.9.3.jsonl.gz")));
   const index = JSON.parse(readFileSync(join(output, "index.json"), "utf8"));
@@ -216,7 +280,7 @@ test("category status separates evidence tracks, accepts differences after full 
   const model = buildOfficialCoverageStatus({ schemaVersion: 1,
     snapshots: [reference, calibration, ci, local] as never, gaps: [] }, readFourSlashPublication());
   expect(model.overall).toBe("partial");
-  expect(model.categories).toHaveLength(12);
+  expect(model.categories).toHaveLength(18);
   expect(model.categories.find((entry) => entry.id === "program-5.9.3")).toMatchObject({
     reference: { status: "complete", completed: 3, total: 3 },
     calibration: { status: "complete", completed: 3, total: 3 },
@@ -309,7 +373,7 @@ test("snapshot ordering is deterministic by kind, version and ID", () => withDat
   writeFileSync(join(source, "index.json"), JSON.stringify(index));
   stagePublicOfficialCoverage(root, join(root, "site"));
   const staged = JSON.parse(readFileSync(join(root, "site", "official-coverage", "index.json"), "utf8"));
-  expect(staged.snapshots.map((value: { id: string }) => value.id)).toEqual(["js-6.0.3", "js-projects-6.0.3"]);
+  expect(staged.snapshots.map((value: { id: string }) => value.id)).toEqual(["js-6.0.3", "js-projects-6.0.3", ...rcStagedIds]);
   const html = renderOfficialCoveragePage(staged);
   expect(html.indexOf("js-6.0.3")).toBeLessThan(html.indexOf("js-projects-6.0.3"));
 }));
@@ -530,7 +594,7 @@ test("the real data-branch merge output can be read and staged twice", () => {
       expect(output.stderr).toBe("");
       expect(output.status).toBe(0);
       expect(readdirSync(join(target, "official-coverage")).sort()).toEqual(["evidence", "index.json"]);
-      expect(stagePublicOfficialCoverage(target, join(target, "site"))).toEqual({ snapshots: 1, records: jsRows.length });
+      expect(stagePublicOfficialCoverage(target, join(target, "site"))).toEqual(withRc(1, jsRows.length));
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -639,12 +703,12 @@ test("omitted optional transpile evidence is reported as a gap, not a zero-case 
     artifact: "official-ts71-transpile", reason: "可选官方转译工件未随本次可信运行提供" }] };
   writeFileSync(indexPath, JSON.stringify(index));
   const output = join(root, "again");
-  expect(stagePublicOfficialCoverage(root, output)).toEqual({ snapshots: 0, records: 0 });
+  expect(stagePublicOfficialCoverage(root, output)).toEqual(withRc(0, 0));
   const html = readFileSync(join(output, "official-coverage", "index.html"), "utf8");
   expect(html).toContain("本次缺失的可选输入");
   expect(html).toContain("不表示 0 条通过");
   const staged = JSON.parse(readFileSync(join(output, "official-coverage", "index.json"), "utf8"));
-  expect(staged.snapshots).toEqual([]);
+  expect(staged.snapshots.map((value: { id: string }) => value.id)).toEqual(rcStagedIds);
   expect(staged.gaps).toHaveLength(1);
 }));
 
@@ -735,5 +799,5 @@ test("same-producer JS reference and TranspileRunner snapshots must agree on the
     writeFileSync(indexPath, JSON.stringify(index));
     return root;
   });
-  expect(stagePublicOfficialCoverage(mixedGenerations, join(tmpDir(), "mixed-site"))).toEqual({ snapshots: 2, records: jsRows.length + OFFICIAL_TRANSPILE_IDS["5.9.3"].length });
+  expect(stagePublicOfficialCoverage(mixedGenerations, join(tmpDir(), "mixed-site"))).toEqual(withRc(2, jsRows.length + OFFICIAL_TRANSPILE_IDS["5.9.3"].length));
 }));

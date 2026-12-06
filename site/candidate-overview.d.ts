@@ -5,4 +5,11 @@ export interface FullCoverageSummary {
   executionFailures?: { crash: number; timeout: number };
 }
 
-export function formatFullCoverageNotice(summary: FullCoverageSummary | null | undefined): string;
+export interface PublicReferenceScope {
+  id: string;
+  label?: string;
+  officialProgram?: { executableInstances: number; inventorySha256: string };
+}
+
+export function formatFullCoverageNotice(summary: FullCoverageSummary | null | undefined,
+  reference?: PublicReferenceScope | string): string;

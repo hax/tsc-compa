@@ -29,16 +29,33 @@ export function formatCompatibilityCounts(counts) {
   return `兼容通过 ${count('pass')} / 不兼容 ${count('fail')}${execution} / 跳过 ${count('skipped')}${unknown}`;
 }
 
-export function formatFullCoverageNotice(summary) {
+function officialProgramScope(reference) {
+  const metadata = reference?.officialProgram;
+  if (metadata && Number.isSafeInteger(metadata.executableInstances) && metadata.executableInstances > 0 &&
+      typeof metadata.inventorySha256 === 'string' && /^[a-f0-9]{64}$/.test(metadata.inventorySha256)) {
+    return { total: metadata.executableInstances, label: `TypeScript ${reference.id.replace(/-official$/, '')} 官方` };
+  }
+  const id = typeof reference === 'string' ? reference : reference?.id;
+  // Schema-v1 Beta reports predate embedded scope metadata. Never apply this
+  // historical fallback to another reference or to an unknown report.
+  if (reference === undefined || id === '7.1.0-beta-official') return { total: 13728, label: '官方' };
+  return null;
+}
+
+export function formatFullCoverageNotice(summary, reference) {
   const { records, ran, skipped } = summary ?? {};
   const { crash = 0, timeout = 0 } = summary?.executionFailures ?? {};
   const valid = (value) => Number.isSafeInteger(value) && value >= 0;
+  const scope = officialProgramScope(reference);
+  const prefix = scope
+    ? `${scope.label} Program 可执行清单已核实为 ${numberFormat.format(scope.total)} 个配置`
+    : '该报告没有携带可核验的官方 Program 可执行清单分母';
   if (![records, ran, skipped, crash, timeout].every(valid) || records === 0 || records !== ran + skipped + crash + timeout) {
-    return '官方 Program 可执行清单已核实为 13,728 个配置；该评测的计划记录尚未与官方清单逐案对齐，摘要计数暂不可用。';
+    return `${prefix}；该评测的计划记录尚未与官方清单逐案对齐，摘要计数暂不可用。`;
   }
   const count = (value) => numberFormat.format(value);
   const uncompared = skipped + crash + timeout;
-  return `官方 Program 可执行清单已核实为 13,728 个配置；该评测的 ${count(records)} 条计划记录尚未与官方清单逐案对齐。已比较 ${count(ran)} 条；跳过 ${count(skipped)} 条、崩溃 ${count(crash)} 条、超时 ${count(timeout)} 条，合计未比较 ${count(uncompared)} 条。`;
+  return `${prefix}；该评测的 ${count(records)} 条计划记录尚未与官方清单逐案对齐。已比较 ${count(ran)} 条；跳过 ${count(skipped)} 条、崩溃 ${count(crash)} 条、超时 ${count(timeout)} 条，合计未比较 ${count(uncompared)} 条。`;
 }
 
 function element(tag, text) {
@@ -106,17 +123,29 @@ function headLine(repo, head) {
   return line;
 }
 
-function reportLine(report, candidateName, version, root, indexAvailable) {
+function reportLine(report, candidateName, version, root, indexAvailable, reference) {
   const line = element('p');
   line.className = 'candidate-result';
+  const prefix = reference ? `参考 ${reference.id} · ` : '';
   if (!report) {
-    line.textContent = indexAvailable ? '尚无此组合的公开全量报告。' : '报告索引暂不可用。';
+    line.textContent = `${prefix}${indexAvailable ? '尚无此组合的公开全量报告。' : '报告索引暂不可用。'}`;
     return line;
   }
+  if (reference) line.append(prefix);
   const fullLink = link('大范围评测报告（覆盖不完整）', reportHref(report.reportPath, root));
   fullLink.setAttribute('aria-label', `查看 ${candidateName} ${version} 大范围评测报告`);
   line.append('只计实际比较子集，不是官方类别通过率 · ', fullLink, ` · ${formatCompatibilityCounts(compatibilityCounts(report))}`);
   return line;
+}
+
+function referencesFor(snapshot, version) {
+  const available = snapshot.references ?? [snapshot.reference];
+  const ids = version.references ?? [snapshot.reference.id];
+  return ids.map((id) => {
+    const reference = available.find((entry) => entry.id === id);
+    if (!reference) throw new Error(`Unknown candidate overview reference: ${id}`);
+    return reference;
+  });
 }
 
 export function renderCandidateOverview(snapshot, reports, root) {
@@ -137,9 +166,11 @@ export function renderCandidateOverview(snapshot, reports, root) {
     for (const version of versions) {
       const row = element('div');
       row.className = 'candidate-version';
-      const report = latestFullReport(reports ?? [], id, version.version, snapshot.reference.id);
-      row.append(element('h4', version.version), dates(repo, version),
-        reportLine(report, name, version.version, root, Boolean(reports)));
+      row.append(element('h4', version.version), dates(repo, version));
+      for (const reference of referencesFor(snapshot, version)) {
+        const report = latestFullReport(reports ?? [], id, version.version, reference.id);
+        row.append(reportLine(report, name, version.version, root, Boolean(reports), reference));
+      }
       family.append(row);
     }
     grid.append(family);
@@ -163,8 +194,12 @@ export function renderCandidateOverview(snapshot, reports, root) {
   const scope = element('p');
   scope.className = 'note';
   const versions = snapshot.families.reduce((total, family) => total + family.versions.length, 0);
-  scope.append(`${snapshot.families.length} 个家族、${versions} 个候选配置。下方计数来自各配置最近发布的全量报告，参考为 `,
-    link(snapshot.reference.label, `${repoUrl(snapshot.reference.repo)}/commit/${snapshot.reference.commit}`),
-    '。跳过和候选执行失败的配置不参与诊断比较。');
+  scope.append(`${snapshot.families.length} 个家族、${versions} 个候选版本。下方计数来自各候选版本与 reference 精确组合最近发布的全量报告，参考分别为 `);
+  const overviewReferences = snapshot.references ?? [snapshot.reference];
+  overviewReferences.forEach((reference, index) => {
+    if (index) scope.append('、');
+    scope.append(link(reference.label, `${repoUrl(reference.repo)}/commit/${reference.commit}`));
+  });
+  scope.append('。跳过和候选执行失败的配置不参与诊断比较。');
   return [scope, asOf, grid, internal];
 }

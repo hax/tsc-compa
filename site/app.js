@@ -92,7 +92,7 @@ function renderLatest(report) {
   }
   if (report.suite.id === 'full') {
     const notice = element('p');
-    notice.append(element('strong', '覆盖不完整'), `：${formatFullCoverageNotice(report.summary)}`);
+    notice.append(element('strong', '覆盖不完整'), `：${formatFullCoverageNotice(report.summary, report.reference)}`);
     latest.replaceChildren(notice, reportLink, provenance);
   } else latest.replaceChildren(reportLink, provenance);
 }
