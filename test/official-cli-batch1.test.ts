@@ -9,7 +9,7 @@ interface BatchCase { id: string; baselineId: string; test: string; cwd: "."; so
 interface BatchFixture { schema: string; version: 1; authority: { runnerCommit: string; inventorySha256: string; inventoryScope: string }; cases: readonly BatchCase[] }
 
 const batch = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "official-cli-batch1", "batch1.json"), "utf8")) as BatchFixture;
-const TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
+const TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1-beta/bin/tsc");
 const hasRealTsc = lstatSync(TSC, { throwIfNoEntry: false }) !== undefined;
 
 test("batch one contains only captured clean one-shot checks, not build/watch or inferred cases", () => {

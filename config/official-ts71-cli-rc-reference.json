@@ -1,0 +1,222 @@
+{
+  "schema": "tsc-compa-official-cli-rc-reference",
+  "version": 1,
+  "release": "rc",
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "typescriptVersion": "7.1.1-rc",
+  "provenance": {
+    "kind": "local-official-go-runner",
+    "goVersion": "go1.27.4 darwin/arm64",
+    "platform": "darwin/arm64",
+    "actionsRun": null
+  },
+  "inventory": {
+    "path": "config/evidence/ts71rc/cli/inventory.json.gz",
+    "rawSha256": "c0180517a4a13b87457ab41a39ae35c6c5ee1b49bda8b80faad6c16a2d78186f",
+    "compressedSha256": "cd62232a0ab47d652c37d9de96e818d3059c26b6dd3f2465bb8041be9c2cf6d4",
+    "probeSha256": "76f26db80c9054d253ba6be76d127051ed5364cb383afc1f4f0af61bf48bbee3",
+    "probeTemplateSha256": "835b9207b33b10fa10207ace170ce87b3fbd11566a947227ba66ca172a046bbe",
+    "sources": [
+      {
+        "path": "tsc/internal/execute/tsctests/runner.go",
+        "sha256": "c1e42441d9acab02e9ce5dad8ac7cbeac9003c4fe903ba07202b3f0fe0975ff1"
+      },
+      {
+        "path": "tsc/internal/execute/tsctests/testmain_test.go",
+        "sha256": "694444dc408d736fc316a6a182b44b1c2b37c51582e6dd6088d7e72f12c78800"
+      },
+      {
+        "path": "tsc/internal/execute/tsc.go",
+        "sha256": "8ab3abd5e48c600df143b7aba2ed1ea5e6fb7f9f7584a0559bad9bc33ff668a4"
+      },
+      {
+        "path": "tsc/internal/execute/build/buildtask.go",
+        "sha256": "784e4d8f1844a43cabc43809f3aa0f65a2f1c3cdc3c96af856f12fe7d0786b01"
+      },
+      {
+        "path": "scripts/fixtures/official-cli-inventory-probe_test.go.txt",
+        "sha256": "835b9207b33b10fa10207ace170ce87b3fbd11566a947227ba66ca172a046bbe"
+      }
+    ],
+    "summary": {
+      "records": 772,
+      "baselineIds": 747,
+      "sharedBaselineIds": 13,
+      "sharedInvocationDelta": 25,
+      "restorable": 217,
+      "captured": 217,
+      "programs": 3235,
+      "programsWithDefaultLibs": 3120,
+      "programsNotCreated": 50,
+      "capturePolicies": {
+        "restorable-now": 21,
+        "needs-project-root-rebase": 49,
+        "no-pre-execution-vfs": 29,
+        "help-or-version-output": 19,
+        "failed-promise-check": 97,
+        "unsupported-command": 2
+      },
+      "byKind": {
+        "check": 365,
+        "build": 300,
+        "watch": 107
+      },
+      "byRestoration": {
+        "one-shot-check-candidate": 150,
+        "one-shot-build-candidate": 67,
+        "not-supported": 555
+      },
+      "byUnrestoredReason": {
+        "build case has edits or runner host controls; not replayable as one invocation": 233,
+        "watch lifecycle is not a one-shot CLI invocation": 107,
+        "case has edits; incremental replay is outside the one-shot CLI prototype": 194,
+        "case requests case-insensitive host; not represented by the initial one-shot fixture": 6,
+        "case sets environment variables; not represented by the initial one-shot fixture": 15
+      },
+      "notable": [
+        {
+          "test": "TestBuildClean",
+          "id": "TestBuildClean/tsbuild/tsx_with_dts_emit",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/different_options",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/different_options_with_incremental",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/emitDeclarationOnly_false_on_commandline",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/emitDeclarationOnly_false_on_commandline_with_declaration",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/emitDeclarationOnly_false_on_commandline_with_declaration_and_incremental",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/emitDeclarationOnly_on_commandline",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/emitDeclarationOnly_on_commandline_with_declaration",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildCommandLine",
+          "id": "TestBuildCommandLine/tsbuild/emitDeclarationOnly_on_commandline_with_declaration_and_incremental",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildConfigFileErrors",
+          "id": "TestBuildConfigFileErrors/tsbuild/reports_syntax_errors_in_config_file",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        },
+        {
+          "test": "TestBuildConfigFileErrors",
+          "id": "TestBuildConfigFileErrors/tsbuildWatch/reports_syntax_errors_in_config_file",
+          "kind": "watch",
+          "reason": "watch lifecycle is not a one-shot CLI invocation"
+        },
+        {
+          "test": "TestBuildContentMapperIdentity",
+          "id": "TestBuildContentMapperIdentity/tsbuild/content_mapper_identity_change_forces_rebuild",
+          "kind": "build",
+          "reason": "build case has edits or runner host controls; not replayable as one invocation"
+        }
+      ]
+    }
+  },
+  "coldIncremental": {
+    "path": "config/official-ts71-cli-rc-cold-incremental.json",
+    "sha256": "a8a267cf8621cbde295032639de182fa48312ec8749de3f8a97a7c83ba56c27e",
+    "pins": 25
+  },
+  "replay": {
+    "dispositions": {
+      "path": "config/evidence/ts71rc/cli/dispositions.json",
+      "sha256": "72732e26ef524cf791d2d9b4541c01c520f375cbd620b84b6304cf29e4df26fd"
+    },
+    "coldReceipts": {
+      "path": "config/evidence/ts71rc/cli/cold-incremental-receipts.json",
+      "sha256": "15973c220b589cd8737a088b59ab67f8aa2e6209313156e938db7cbcb2fe95a3",
+      "count": 22
+    },
+    "notComparable": {
+      "path": "config/evidence/ts71rc/cli/not-comparable.json",
+      "sha256": "4e6b6c8348f65efb62f5f97dbfa85a61a15edba41f5f4405f3eb5f07feef3857",
+      "count": 0
+    },
+    "details": {
+      "path": "config/evidence/ts71rc/cli/details.json.gz",
+      "rawSha256": "7f3fb7dc5904922ac1bd90e3cecfe8d6ce330e1ee3c197905e342d49d230b45f",
+      "compressedSha256": "e8232294ae9ce56f309f4fe592ccc0909c224c35e27628773ab18453bf5a9131"
+    },
+    "summary": {
+      "records": 772,
+      "restored": 85,
+      "executed": 84,
+      "diagnosticCompared": 83,
+      "diagnosticPass": 83,
+      "diagnosticFail": 0,
+      "typecheckCompared": 76,
+      "typecheckPass": 76,
+      "typecheckFail": 0,
+      "commandOnly": 457,
+      "commandDiagnosticCompared": 7,
+      "runnerOnly": 13,
+      "publicInterfaceGap": 226
+    },
+    "comparison": {
+      "compatibility": {
+        "pass": 83,
+        "fail": 0,
+        "unknown": 0
+      },
+      "strict": {
+        "pass": 29,
+        "fail": 3,
+        "unknown": 51
+      }
+    },
+    "observedOutput": {
+      "path": "config/evidence/ts71rc/cli/observed-output.json",
+      "sha256": "cabc3510e86beb1b3e95dbb29e1684c3d22cc75fb5af3f8646585800551aa4fe",
+      "count": 45
+    },
+    "resolutionTrace": {
+      "path": "config/evidence/ts71rc/cli/resolution-trace.json",
+      "sha256": "fd6ebcb683a5092364459dc92e085415b9e214d897ecc48756f924e24e6347b3",
+      "count": 4,
+      "matched": 4
+    },
+    "candidate": {
+      "version": "7.1.1-rc",
+      "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+      "nativeSha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469",
+      "fixtureManifestSha256": "528713e1a50f5fb581066521daa1b37801635b4aa022a3cf9416200293919f5e"
+    }
+  }
+}

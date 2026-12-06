@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "../src/provenance.ts";
+import type { OfficialCliRelease } from "../src/official-cli-fixture.ts";
 import type { CliCaptureCase, CliCaptureFile, CliInventoryRecord } from "./official-cli-inventory.ts";
 
 const baselines = new Map([
@@ -35,8 +36,10 @@ const baselines = new Map([
 ]);
 
 /** Match every regular file byte, the runner cwd, and the original call before accepting any links. */
-export function recoverHistoricalCliLinks(record: CliInventoryRecord, capture: CliCaptureCase, checkout?: string):
+export function recoverHistoricalCliLinks(record: CliInventoryRecord, capture: CliCaptureCase, checkout?: string,
+  release: OfficialCliRelease = "beta"):
   { status: "ok"; files: readonly CliCaptureFile[] } | { status: "uncovered"; reason: string } {
+  if (release !== "beta") return { status: "ok", files: capture.files };
   const spec = baselines.get(record.id);
   if (spec === undefined) return { status: "ok", files: capture.files };
   const gap = (detail: string) => ({ status: "uncovered" as const, reason: `historical capture omits required official symlink inputs: ${detail}` });

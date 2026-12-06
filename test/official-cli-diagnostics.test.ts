@@ -10,7 +10,7 @@ import {
 
 const fixturePath = join(import.meta.dir, "fixtures", "official-cli-diagnostics.json");
 const fixture = verifyCapturedDiagnosticFixture(JSON.parse(readFileSync(fixturePath, "utf8")));
-const TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1/bin/tsc");
+const TSC = join(import.meta.dir, "..", "node_modules/typescript-7-1-beta/bin/tsc");
 const hasRealTsc = lstatSync(TSC, { throwIfNoEntry: false }) !== undefined;
 
 test("captured diagnostic fixture keeps only complete plaintext checks", () => {

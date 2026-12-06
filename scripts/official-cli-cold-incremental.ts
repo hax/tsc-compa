@@ -1,8 +1,18 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
-import pins from "../config/official-ts71-cli-cold-incremental.json";
+import betaPins from "../config/official-ts71-cli-cold-incremental.json";
+import rcPins from "../config/official-ts71-cli-rc-cold-incremental.json";
 import { sha256 } from "../src/provenance.ts";
+import type { OfficialCliRelease } from "../src/official-cli-fixture.ts";
 import type { CliCaptureCase, CliCaptureFile, CliInventoryRecord } from "./official-cli-inventory.ts";
+
+interface ColdIncrementalPin {
+  baseline: string;
+  sha256: string;
+  buildInfoPath: string;
+  captureSha256: string;
+}
+const pins: Record<OfficialCliRelease, Readonly<Record<string, ColdIncrementalPin>>> = { beta: betaPins, rc: rcPins };
 
 /** True when `path` is lexically inside `root` and is not the root itself. */
 function insideRoot(root: string, path: string): boolean {
@@ -71,28 +81,43 @@ export function verifyColdIncrementalReceipt(root: string, path: string, expecte
   return { path: relative, sha256: sha256(bytes), version: content.version, resolvedPath: resolved };
 }
 
+export function coldIncrementalCaptureSha256(capture: CliCaptureCase): string {
+  const capturedRegular = [...capture.files].filter(({ symlink }) => symlink === undefined).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  if (capturedRegular.some(({ content }) => content === undefined)) throw new Error("invalid captured regular file");
+  return sha256(JSON.stringify([capture.baselineId, capture.cwd, capture.args, capture.status, sha256(capture.output),
+    capturedRegular.map(({ path, content }) => [path, sha256(content!)])]));
+}
+
+export function coldIncrementalBaselinePath(record: CliInventoryRecord): string {
+  const prefix = `${record.baseline}/`;
+  if (!record.baselineId.startsWith(prefix) || record.scenario.length === 0) throw new Error("invocation has no official baseline path");
+  return `${record.scenario}/${record.baselineId.slice(prefix.length).replaceAll(" ", "-")}.js`;
+}
+
 /** A released CLI uses the incremental path itself when the original config calls
  * for it. A new build-info file in the initial official run proves that the same
  * path wasn't populated by a previous invocation. No flags or config are changed. */
 export function coldIncrementalBuildInfo(record: CliInventoryRecord, capture: CliCaptureCase, files: readonly CliCaptureFile[],
-  virtualRoot: string, checkout?: string): { path: string } | { reason: string } {
+  virtualRoot: string, checkout?: string, release: OfficialCliRelease = "beta"): { path: string } | { reason: string } {
   const gap = (detail: string) => ({ reason: `incremental Program: ${detail}` });
-  const pin = Object.hasOwn(pins, record.id) ? pins[record.id as keyof typeof pins] : undefined;
-  if (!pin || !checkout) return gap("no pinned initial-run baseline");
+  const pin = pins[release][record.id];
+  if (!pin || !checkout) return gap(`no pinned ${release} initial-run baseline`);
   if (record.kind !== "check" || record.edits !== 0 || record.ignoreCase || record.outputIsTTY || record.envKeys.length ||
       record.windowsStyleRoot || record.id !== capture.id || record.baselineId !== capture.baselineId ||
       JSON.stringify(record.args) !== JSON.stringify(capture.args)) return gap("not the pinned one-shot call");
-  const capturedRegular = [...capture.files].filter(({ symlink }) => symlink === undefined).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  if (capturedRegular.some(({ content }) => content === undefined)) return gap("invalid captured regular file");
-  const captureSha256 = sha256(JSON.stringify([capture.baselineId, capture.cwd, capture.args, capture.status, sha256(capture.output),
-    capturedRegular.map(({ path, content }) => [path, sha256(content!)])]));
+  let captureSha256: string;
+  try {
+    captureSha256 = coldIncrementalCaptureSha256(capture);
+  } catch {
+    return gap("invalid captured regular file");
+  }
   if (captureSha256 !== pin.captureSha256) return gap("structured invocation, tree or diagnostics differ from the pinned capture");
   try {
     const bytes = readFileSync(join(checkout, "tsc/testdata/baselines/reference/tsc", pin.baseline));
     if (sha256(bytes) !== pin.sha256) return gap("pinned initial-run baseline SHA-256 differs");
     const text = bytes.toString("utf8");
     const header = `currentDirectory::${capture.cwd}\nuseCaseSensitiveFileNames::true\nInput::\n`;
-    const command = `\n\ntsgo ${(capture.args ?? []).join(" ")}\n`;
+    const command = `\n\n${release === "rc" ? "tsc" : "tsgo"} ${(capture.args ?? []).join(" ")}\n`;
     const end = text.indexOf(command, header.length);
     if (!text.startsWith(header) || end < 0) return gap("cwd or argv differs from the baseline");
     const links: string[] = [];
