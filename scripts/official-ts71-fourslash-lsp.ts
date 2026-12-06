@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { identifyProjectAdapter, sha256 } from "../src/provenance.ts";
-import { readPinnedFourSlashReference } from "./official-ts71-fourslash.ts";
-import { TS71_LOCAL_PROGRAM } from "./official-ts71-local-program-pins.ts";
+import { identifyProjectAdapter, identifyTool, sha256 } from "../src/provenance.ts";
+import lock from "../config/official-ts71-fourslash-reference.json" with { type: "json" };
+import { readPinnedFourSlashReference, type FourSlashRelease } from "./official-ts71-fourslash.ts";
+import { TS71_LOCAL_PROGRAM, TS71RC_PROGRAM_CANDIDATE } from "./official-ts71-local-program-pins.ts";
 
 type JsonObject = Record<string, unknown>;
 type Request = { id: number; method: string; params: JsonObject };
@@ -115,13 +116,21 @@ export function compareReleasedLspObservations(expected: readonly { id: number; 
     candidateExecution, candidateReason: observed.reason, exitCode: observed.exitCode, stderr: observed.stderr };
 }
 
-function releasedBinary() {
-  const tool = identifyProjectAdapter("ts7-api");
+function releasedBinary(release: FourSlashRelease) {
+  const tool = release === "rc" ? identifyProjectAdapter("ts7-api")
+    : identifyTool(fileURLToPath(new URL("../node_modules/typescript-7-1-beta/bin/tsc", import.meta.url)), "7.1.0-beta");
   const native = tool?.native;
-  const digest = process.platform === "darwin" && process.arch === "arm64" ? TS71_LOCAL_PROGRAM.candidate.nativeSha256 :
-    process.platform === "linux" && process.arch === "x64" ? "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70" : null;
-  if (!digest || !native || tool?.version !== "7.1.0-beta" || native.sha256 !== digest) throw new Error("Unverified TS 7.1 release LSP binary");
-  return { path: native.path, nativeSha256: native.sha256 };
+  const pin = release === "rc" ? {
+    version: "7.1.1-rc", darwinArm64: TS71RC_PROGRAM_CANDIDATE.nativeSha256,
+    linuxX64: "b34bea8d87f300167c81ea51a689e2dba95ffd2a381fbc7b6c4c0f187514eaea",
+  } : {
+    version: "7.1.0-beta", darwinArm64: TS71_LOCAL_PROGRAM.candidate.nativeSha256,
+    linuxX64: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70",
+  };
+  const digest = process.platform === "darwin" && process.arch === "arm64" ? pin.darwinArm64 :
+    process.platform === "linux" && process.arch === "x64" ? pin.linuxX64 : null;
+  if (!digest || !native || tool?.version !== pin.version || native.sha256 !== digest) throw new Error(`Unverified TS 7.1 ${release} LSP binary`);
+  return { path: native.path, nativeSha256: native.sha256, version: pin.version };
 }
 
 function runCase(checkout: string, id: CaseId, official: Official, binary: string) {
@@ -146,36 +155,64 @@ function runCase(checkout: string, id: CaseId, official: Official, binary: strin
           workspace: { configuration: true },
         } } }) });
     if (response.error || response.status !== 0) throw new Error(`LSP driver failed: ${response.error?.message ?? response.stderr.trim()}`);
-    const observed = compareReleasedLspObservations(plan.expected, object(JSON.parse(response.stdout)));
+    const rawObserved = object(JSON.parse(response.stdout));
+    if (!rawObserved.initialization || !Array.isArray(rawObserved.serverRequests) ||
+        !rawObserved.serverRequests.every((value) => typeof value === "string")) throw new Error("Missing LSP initialization or lifecycle evidence");
+    const observed = compareReleasedLspObservations(plan.expected, rawObserved);
     return { id, input: [...fixture.files].map(([name, text]) => ({ name, sha256: sha256(text) })),
       sourceSha256: audited[id].sha256, requestCount: plan.expected.length, ...observed,
       actionOrder: plan.actions.map(({ method }) => method),
+      initialization: rawObserved.initialization, serverRequests: rawObserved.serverRequests,
       originalSession: false, fullCaseCompared: false,
       gap: "工作区已重定位；使用发布版 LSP 和精简客户端，未还原官方进程内虚拟宿主、完整能力、推断项目设置与会话关闭。" };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-export function runReleasedFourSlashObservations(checkout: string) {
-  const reference = readPinnedFourSlashReference();
+export function runReleasedFourSlashObservations(checkout: string, release: FourSlashRelease = "beta") {
+  const reference = readPinnedFourSlashReference(release);
   if (execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== reference.runnerCommit) {
-    throw new Error("Expected the pinned TS 7.1 source checkout");
+    throw new Error(`Expected the pinned TS 7.1 ${release} source checkout`);
   }
-  const binary = releasedBinary();
+  const binary = releasedBinary(release);
   const byId = new Map(reference.records.map((row) => [row.id, row]));
   const rows = (Object.keys(audited) as CaseId[]).map((id) => {
     try { return runCase(checkout, id, byId.get(id)!, binary.path); }
     catch (error) { return { id, originalSession: false, fullCaseCompared: false, observations: "incomplete",
       gap: error instanceof Error ? error.message : String(error) }; }
   });
-  return { schema: "tsc-compa-ts71-fourslash-lsp-observations", version: 1, candidateVersion: "7.1.0-beta", platform: `${process.platform}/${process.arch}`,
+  return { schema: "tsc-compa-ts71-fourslash-lsp-observations", version: 1, candidateVersion: binary.version, platform: `${process.platform}/${process.arch}`,
     nativeSha256: binary.nativeSha256, runnerCommit: reference.runnerCommit, coverageComplete: false,
     officialInstances: reference.records.length, fullCasesCompared: 0, rows };
 }
 
+export function readPinnedRcFourSlashLspObservations(): ReturnType<typeof runReleasedFourSlashObservations> {
+  const pin = lock.rc.lspObservations;
+  const bytes = readFileSync(new URL(`../config/evidence/ts71rc/fourslash/${pin.member}`, import.meta.url));
+  if (bytes.length !== pin.bytes || sha256(bytes) !== pin.sha256) throw new Error("RC FourSlash LSP observation bytes differ");
+  const report = object(JSON.parse(bytes.toString("utf8")));
+  const rows = report.rows;
+  if (report.schema !== "tsc-compa-ts71-fourslash-lsp-observations" || report.version !== 1 ||
+      report.candidateVersion !== "7.1.1-rc" || report.platform !== "darwin/arm64" ||
+      report.nativeSha256 !== TS71RC_PROGRAM_CANDIDATE.nativeSha256 || report.runnerCommit !== lock.rc.typescriptCommit ||
+      report.officialInstances !== lock.rc.totals.registered + lock.rc.totals.subtests || report.coverageComplete !== false ||
+      report.fullCasesCompared !== 0 || !Array.isArray(rows) || rows.length !== 2 ||
+      !rows.every((value) => {
+        const row = object(value);
+        return row.originalSession === false && row.fullCaseCompared === false && row.observations === "match" &&
+          row.locallyCompared === true && row.candidateExecution === "returned" && row.exitCode === 0 && row.requestCount === 4 &&
+          Array.isArray(row.checks) && row.checks.length === 4 && row.checks.every((check) => object(check).matched === true) &&
+          Array.isArray(row.serverRequests) && typeof object(object(row.initialization).result).capabilities === "object";
+      })) throw new Error("Invalid RC FourSlash LSP observation scope or lifecycle evidence");
+  return report as ReturnType<typeof runReleasedFourSlashObservations>;
+}
+
 if (import.meta.main) {
-  const [checkout, output, extra] = process.argv.slice(2);
-  if (!checkout || !output || extra !== undefined) throw new Error("用法：bun scripts/official-ts71-fourslash-lsp.ts <固定源码检出> <报告.json>");
-  const report = runReleasedFourSlashObservations(checkout);
+  const [checkout, output, option, extra] = process.argv.slice(2);
+  const release = option === undefined ? "beta" : option === "--release=rc" ? "rc" : option === "--release=beta" ? "beta" : undefined;
+  if (!checkout || !output || release === undefined || extra !== undefined) {
+    throw new Error("用法：bun scripts/official-ts71-fourslash-lsp.ts <固定源码检出> <报告.json> [--release=beta|rc]");
+  }
+  const report = runReleasedFourSlashObservations(checkout, release);
   writeFileSync(output, JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
   console.log(`覆盖不完整｜官方 FourSlash 实例 ${report.officialInstances}；局部会话观察 ${report.rows.length}；整案比较 0`);
   if (report.rows.some((row) => row.observations !== "match" || !("candidateExecution" in row) || row.candidateExecution !== "returned")) process.exitCode = 1;
