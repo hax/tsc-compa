@@ -21,7 +21,8 @@ import { normalizeProjectDiagnosticText, parseProjectPrettyDiagnostics } from ".
 import { materializeProjectInput, type ProjectInput } from "../src/project-input.ts";
 import { processFailure } from "../src/adapters/process-failure.ts";
 import referenceLock from "../config/official-ts71-reference.json" with { type: "json" };
-import { loadFixtureLibDelivery } from "./fixture-lib-candidate.ts";
+import buildLock from "../config/official-ts71-build-inventory.json" with { type: "json" };
+import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
 import { identifyTool } from "../src/provenance.ts";
 import { isRunnerLibraryPath, rebaseCapturedVfs } from "./official-cli-sibling-inputs.ts";
 import { recoverHistoricalBuildLinks } from "./official-build-link-baselines.ts";
@@ -29,27 +30,34 @@ import { buildTraceIdentity, readBuildFileOutput, type BuildFileObservation, typ
 import { separateCliResolutionTrace, type ResolutionTrace } from "./official-cli-resolution-trace.ts";
 import { PROBE_SOURCE, verifyCliInventory, type CliCaptureCase, type CliCaptureFile, type CliInventoryEvidence, type CliInventoryRecord, type CliProgramReceipt } from "./official-cli-inventory.ts";
 
-import { buildSequenceActions, buildSequenceDescriptor, recoverBuildSequence } from "./official-build-sequence.ts";
+import { buildSequenceActions, buildSequenceDescriptor, recoverBuildSequence, type BuildRelease } from "./official-build-sequence.ts";
 
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const defaultLibPrefix = "/home/src/tslibs/TS/Lib/";
 const observerSources = ["tsctests/runner.go", "tsctests/testmain_test.go", "tsc.go", "build/buildtask.go"]
   .map((file) => `tsc/internal/execute/${file}`);
 
-export function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: string, inventoryBytes: Uint8Array): void {
+export function verifyBuildAuthority(inventory: CliInventoryEvidence, corpus: string, inventoryBytes: Uint8Array, release: BuildRelease = "beta"): void {
   const git = (args: string[]) => {
     const result = spawnSync("git", ["-C", corpus, ...args], { timeout: 10_000 });
     if (result.status !== 0) throw new Error(`Cannot verify pinned official source: ${args.join(" ")}`);
     return result.stdout;
   };
-  if (git(["rev-parse", "HEAD"]).toString().trim() !== inventory.runnerCommit || !inventory.observedPasses?.includes("build")) {
+  const expectedCommit = release === "rc" ? buildLock.rc.typescriptCommit : referenceLock.typescriptCommit;
+  if (release === "rc" && (sha256(inventoryBytes) !== buildLock.rc.inventorySha256 ||
+      sha256(readFileSync(new URL("../config/evidence/ts71rc/build-watch/build-inventory-probe_test.go", import.meta.url))) !== buildLock.rc.probeSha256)) {
+    throw new Error("RC build inventory or effective probe differs from the repository lock");
+  }
+  if (inventory.runnerCommit !== expectedCommit || git(["rev-parse", "HEAD"]).toString().trim() !== expectedCommit || !inventory.observedPasses?.includes("build")) {
     throw new Error("The build inventory lacks its pinned runner/observer identity");
   }
   const sources = new Map(inventory.sources?.map(({ path, sha256 }) => [path, sha256]));
   const probeKey = "scripts/fixtures/official-cli-inventory-probe_test.go.txt";
-  const probeSha256 = sha256(inventoryBytes) === referenceLock.build.projectedSha256
+  const probeSha256 = release === "rc" ? buildLock.rc.probeSha256 : sha256(inventoryBytes) === referenceLock.build.projectedSha256
     ? referenceLock.build.probeSha256 : sha256(readFileSync(PROBE_SOURCE));
-  if (sources.get(probeKey) !== probeSha256 || sources.size !== observerSources.length + 1) {
+  const sourceProbeSha256 = release === "rc" ? (inventory as CliInventoryEvidence & { probeTemplateSha256?: string }).probeTemplateSha256 : probeSha256;
+  if (sources.get(probeKey) !== sourceProbeSha256 || sources.size !== observerSources.length + 1 ||
+      (release === "rc" && (inventory as CliInventoryEvidence & { probeSha256?: string }).probeSha256 !== probeSha256)) {
     throw new Error("Build inventory does not identify the exact capture probe");
   }
   for (const path of observerSources) {
@@ -135,8 +143,8 @@ function isAbsolute(value: string): boolean {
   return value.startsWith("/") || value.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(value);
 }
 
-function filesForCapture(capture: CliCaptureCase, corpus?: string) {
-  const recovery = recoverHistoricalBuildLinks(capture, corpus);
+function filesForCapture(capture: CliCaptureCase, corpus?: string, release: BuildRelease = "beta") {
+  const recovery = recoverHistoricalBuildLinks(capture, corpus, release);
   if (recovery.status !== "ok") return recovery;
   const gap = (reason: string) => ({ status: "uncovered" as const, reason });
   const split = splitBuildLibraries(recovery.files);
@@ -363,15 +371,16 @@ interface SequencePhaseResult {
 /** Do not set the one-shot verdict from a sequence. Keeping output/cache
  * state across actual invocations is verified separately; Go-private state
  * in the baseline (signature and diagnostic caches) has no release receipt. */
-export function runBuildSequence(record: CliInventoryRecord, corpus: string, bin: string, fixture: BuildLibraries, timeoutMs: number): BuildCaseResult {
+export function runBuildSequence(record: CliInventoryRecord, corpus: string, bin: string, fixture: BuildLibraries, timeoutMs: number, release: BuildRelease = "beta"): BuildCaseResult {
   let sequence;
   try {
-    sequence = recoverBuildSequence(record, corpus);
+    sequence = recoverBuildSequence(record, corpus, release);
     const lib = sequence.fixtureLibrary;
     if (fixture.libHashes.get(lib.name) !== lib.sha256 || fixture.syntheticLibBytes !== lib.bytes) throw new Error("Published checker fixture libraries disagree with the official build sequence");
   } catch (error) { return { id: record.id, status: "uncovered", reason: String(error) }; }
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "tsc-compa-build-sequence-")));
-  const executable = resolve(bin);
+  const executable = realpathSync.native(resolve(bin));
+  const lastOfficialExit = release === "rc" ? 6 : 5;
   const rows: SequencePhaseResult[] = [];
   const sequenceEvidence = () => ({ baselineSha256: sequence.baselineSha256, expectedPhases: sequence.phases.length, phases: rows,
     internalStateCompared: false as const, observedPhasesEqual: rows.length === sequence.phases.length && rows.every((row) => row.gap === undefined &&
@@ -395,13 +404,13 @@ export function runBuildSequence(record: CliInventoryRecord, corpus: string, bin
       if (!preservedPreviousBuildInfo) throw new Error(`Build sequence state changed before phase ${phase}`);
       const result = spawnSync(executable, [...expected.argv], { cwd: tmp, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL",
         maxBuffer: 16 << 20, env: { ...process.env, PWD: tmp } });
-      const failure = processFailure(result, 5);
+      const failure = processFailure(result, lastOfficialExit);
       executed ||= failure !== undefined || result.error === undefined;
       const output = { stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
       const actualActions = buildSequenceActions(output.stdout, tmp);
       const pending = { phase, argv: expected.argv, expectedExit: expected.status, actualExit: result.status, expectedActions: expected.actions,
         actualActions, output, preservedPreviousBuildInfo, candidateBuildInfoBefore, diagnosticsEqual: null, fileOutputEqual: null, emit: null };
-      if (failure || result.error || result.status === null || result.status > 5) {
+      if (failure || result.error || result.status === null || result.status > lastOfficialExit) {
         rows.push({ ...pending, gap: `构建阶段 ${phase} 未正常完成：${JSON.stringify(failure ?? result.error?.message ?? result.signal ?? result.status)}` });
         return { id: record.id, status: failure ? failure.kind === "deadline" ? "timeout" : "crash" : "partial", restored, executed,
           reason: rows.at(-1)!.gap, pre, buildSequence: sequenceEvidence() };
@@ -465,11 +474,12 @@ export interface BuildCaseResult {
   unobservedPostLinks?: readonly string[];
 }
 
-export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, proof?: { fixture: BuildLibraries; receipts: readonly CliProgramReceipt[]; corpus?: string }): BuildCaseResult {
+export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, proof?: { fixture: BuildLibraries; receipts: readonly CliProgramReceipt[]; corpus?: string; release?: BuildRelease }): BuildCaseResult {
   const id = capture.id;
-  const executable = bin.includes("/") ? resolve(bin) : bin;
+  const release = proof?.release ?? "beta";
+  const executable = bin.includes("/") ? realpathSync.native(resolve(bin)) : bin;
   if (capture.build !== true) return { id, status: "uncovered", reason: "capture is not a build invocation" };
-  const files = filesForCapture(capture, proof?.corpus);
+  const files = filesForCapture(capture, proof?.corpus, release);
   if (files.status !== "ok") return { id, status: "uncovered", reason: files.reason };
   const libraryInputs = [...files.libraries].map(([name, content]) => ({ path: `${defaultLibPrefix}${name}`, sha256: sha256(content), bytes: Buffer.byteLength(content) }));
   const gap = proof === undefined ? "缺少官方构建环境证明" : environmentGap(id, proof.receipts, proof.fixture, files.libraries);
@@ -513,9 +523,9 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
     const stdout = result.stdout ?? "", stderr = result.stderr ?? "";
     const output = { stdout, stderr };
     const errorCode = result.error === undefined ? undefined : (result.error as NodeJS.ErrnoException).code;
-    // TS7 CLI documents 3 (invalid project), 4 (reference cycle) and
-    // 5 (not implemented) as returned outcomes, not process crashes.
-    const lastOfficialExit = 5;
+    // TS7 CLI documents invalid project, reference cycle, not implemented and,
+    // in RC, cancellation as returned outcomes, not process crashes.
+    const lastOfficialExit = release === "rc" ? 6 : 5;
     const failure = processFailure(result, lastOfficialExit);
     const outcome = { officialExit: capture.status, actualExit: result.status, signal: result.signal,
       ...(errorCode === undefined ? {} : { error: errorCode }),
@@ -616,13 +626,8 @@ export function runOne(capture: CliCaptureCase, bin: string, timeoutMs: number, 
   }
 }
 
-async function main(args: string[]): Promise<void> {
-  if (args.length !== 4) throw new Error("用法：bun scripts/official-build-suite.ts <inventory.json> <fixture-libs.json> <pinned checkout> <out.json>");
-  const [path, manifest, corpus, out] = args as [string, string, string, string];
-  const inventoryBytes = readFileSync(path);
-  const inventory: CliInventoryEvidence = verifyCliInventory(JSON.parse(inventoryBytes.toString("utf8")));
-  verifyBuildAuthority(inventory, resolve(corpus), inventoryBytes);
-  const fixture = loadFixtureLibDelivery(manifest, corpus);
+export function runBuildReplay(inventory: CliInventoryEvidence, inventoryBytes: Uint8Array, fixture: FixtureLibDelivery, corpus: string, release: BuildRelease) {
+  verifyBuildAuthority(inventory, corpus, inventoryBytes, release);
   const identity = identifyTool(fixture.bin);
   if (identity?.sha256 !== fixture.manifest.native.copiedSha256) throw new Error("Runtime binary identity disagrees with verified delivery");
   const captures = new Map(inventory.captured.filter(({ build }) => build === true).map((capture) => [capture.id, capture]));
@@ -634,15 +639,16 @@ async function main(args: string[]): Promise<void> {
   }
   const results: BuildCaseResult[] = inventory.records.filter(({ kind }) => kind === "build").map((record): BuildCaseResult => {
     const capture = captures.get(record.id);
-    if (capture === undefined && buildSequenceDescriptor(record.id) !== undefined) return runBuildSequence(record, resolve(corpus), fixture.bin,
-      { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, 120_000);
+    if (capture === undefined && buildSequenceDescriptor(record.id, release) !== undefined) return runBuildSequence(record, corpus, fixture.bin,
+      { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, 120_000, release);
     if (capture === undefined) return { id: record.id, status: "uncovered", reason: record.reason ?? "缺少官方构建输入与结果" };
-    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes, binarySha256: fixture.manifest.native.copiedSha256 }, receipts: programs.get(record.id) ?? [], corpus: resolve(corpus) });
+    return runOne(capture, fixture.bin, 120_000, { fixture: { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes, binarySha256: fixture.manifest.native.copiedSha256 }, receipts: programs.get(record.id) ?? [], corpus, release });
   });
   const cases = results.map(({ restored = false, executed = false, ...row }) => ({ ...row, restored, executed }));
-  const summary = {
+  return {
     schema: "tsc-compa-official-build-replay",
     version: 1,
+    release,
     runnerCommit: inventory.runnerCommit,
     candidate: identity,
     inventorySha256: sha256(inventoryBytes),
@@ -673,6 +679,23 @@ async function main(args: string[]): Promise<void> {
     textEqual: results.filter((result) => result.text?.equal === true).length,
     cases,
   };
+}
+
+async function main(args: string[]): Promise<void> {
+  let release: BuildRelease = "beta";
+  const releaseFlag = args.indexOf("--release");
+  if (releaseFlag >= 0) {
+    const value = args[releaseFlag + 1];
+    if (value !== "beta" && value !== "rc") throw new Error("--release must be beta or rc");
+    release = value;
+    args = [...args.slice(0, releaseFlag), ...args.slice(releaseFlag + 2)];
+  }
+  if (args.length !== 4) throw new Error("用法：bun scripts/official-build-suite.ts <inventory.json> <fixture-libs.json> <pinned checkout> <out.json> [--release beta|rc]");
+  const [path, manifest, corpus, out] = args as [string, string, string, string];
+  const inventoryBytes = readFileSync(path);
+  const inventory = release === "rc" ? JSON.parse(inventoryBytes.toString("utf8")) as CliInventoryEvidence : verifyCliInventory(JSON.parse(inventoryBytes.toString("utf8")));
+  const fixture = loadFixtureLibDelivery(manifest, corpus);
+  const summary = runBuildReplay(inventory, inventoryBytes, fixture, resolve(corpus), release);
   writeFileSync(resolve(out), `${JSON.stringify(summary, null, 2)}\n`);
   const { cases: _cases, ...counts } = summary;
   process.stdout.write(`${JSON.stringify({ out: resolve(out), ...counts }, null, 2)}\n`);

@@ -14,13 +14,18 @@ const firstArgs = ["--b", "project", "-v", "--explainFiles"] as const;
 const cleanArgs = ["-b", "project", "--clean"] as const;
 const solutionArgs = ["--b", "--v"] as const;
 const statusTable = ["Success", "DiagnosticsPresent_OutputsSkipped", "DiagnosticsPresent_OutputsGenerated",
-  "InvalidProject_OutputsSkipped", "ProjectReferenceCycle_OutputsSkipped", "NotImplemented"];
+  "InvalidProject_OutputsSkipped", "ProjectReferenceCycle_OutputsSkipped", "NotImplemented", "Cancelled"];
 const declaration = "/home/src/tslibs/TS/Lib/lib.es2026.full.d.ts";
 const fxHeader = /^\/\/\/\/ \[([^\]\r\n]+)\] (\*new\* |\*Lib\*|\*deleted\*)\n/gm;
 const testSourcePins = [
   { path: "tsc/internal/execute/tsctests/tscbuild_test.go", sha256: "715f8b7ee092c9158bf59c2229f714c55e636b16c4603a8db2d9f702257c1767" },
   { path: "tsc/internal/execute/tsctests/runner.go", sha256: "6ca6f7936e73ea5f22151416ceb9ce9105605387fac05770d53b3b456d3e1eef" },
 ] as const;
+const rcTestSourcePins = [
+  { path: "tsc/internal/execute/tsctests/tscbuild_test.go", sha256: "0f12cf32a9eadfd36cb66400b2c754f0550fbece7e3e4850da0d1f5b06aecba7" },
+  { path: "tsc/internal/execute/tsctests/runner.go", sha256: "c1e42441d9acab02e9ce5dad8ac7cbeac9003c4fe903ba07202b3f0fe0975ff1" },
+] as const;
+export type BuildRelease = "beta" | "rc";
 
 export interface BuildSequencePhaseDescriptor {
   /** Runner edit caption exactly as the Go baseline writes it. */
@@ -38,6 +43,7 @@ export interface BuildSequenceDescriptor {
   baselinePath: string;
   baselineSha256: string;
   cwd: string;
+  command: "tsgo" | "tsc";
   sourcePins: readonly { path: string; sha256: string }[];
   phases: readonly BuildSequencePhaseDescriptor[];
 }
@@ -55,6 +61,7 @@ export const BUILD_SEQUENCE_DESCRIPTORS: readonly BuildSequenceDescriptor[] = [
     baselinePath: "tsc/testdata/baselines/reference/tsbuild/clean/tsx-with-dts-emit.js",
     baselineSha256: "544e54cdfd28cf5bb6a82e2fc0200d3f7ada0be885a5eadb3cf4097e3a43ec3f",
     cwd,
+    command: "tsgo",
     sourcePins: testSourcePins,
     phases: [
       { header: "", argv: firstArgs, kind: "build", cacheProjects: ["project/tsconfig.json"] },
@@ -69,6 +76,7 @@ export const BUILD_SEQUENCE_DESCRIPTORS: readonly BuildSequenceDescriptor[] = [
     baselinePath: "tsc/testdata/baselines/reference/tsbuild/solution/verify-that-subsequent-builds-after-initial-build-doesnt-build-anything.js",
     baselineSha256: "123aa78505f81c127ae3418160c776fab3b569480073d392b7203f958b42403f",
     cwd,
+    command: "tsgo",
     sourcePins: testSourcePins,
     phases: [
       { header: "", argv: solutionArgs, kind: "build",
@@ -78,8 +86,23 @@ export const BUILD_SEQUENCE_DESCRIPTORS: readonly BuildSequenceDescriptor[] = [
   },
 ];
 
-export function buildSequenceDescriptor(id: string): BuildSequenceDescriptor | undefined {
-  return BUILD_SEQUENCE_DESCRIPTORS.find((descriptor) => descriptor.id === id);
+export const RC_BUILD_SEQUENCE_DESCRIPTORS: readonly BuildSequenceDescriptor[] = [
+  {
+    ...BUILD_SEQUENCE_DESCRIPTORS[0]!,
+    command: "tsc",
+    baselineSha256: "af9e36fa59d8288e7915aa8a34d00a57f7fb3194fcc8deb6e3e49453f991179b",
+    sourcePins: rcTestSourcePins,
+  },
+  {
+    ...BUILD_SEQUENCE_DESCRIPTORS[1]!,
+    command: "tsc",
+    baselineSha256: "d08efa3ac275094d45ca3573b9d57a726c8c339be2d71432ae1e9c120cf79b58",
+    sourcePins: rcTestSourcePins,
+  },
+];
+
+export function buildSequenceDescriptor(id: string, release: BuildRelease = "beta"): BuildSequenceDescriptor | undefined {
+  return (release === "rc" ? RC_BUILD_SEQUENCE_DESCRIPTORS : BUILD_SEQUENCE_DESCRIPTORS).find((descriptor) => descriptor.id === id);
 }
 
 export interface Phase {
@@ -142,8 +165,8 @@ function stripCacheSuffix(remainder: string, projects: readonly string[]): strin
   return `${remainder.slice(0, index)}\n`;
 }
 
-export function recoverBuildSequence(record: CliInventoryRecord, corpus: string): BuildSequence {
-  const descriptor = buildSequenceDescriptor(record.id);
+export function recoverBuildSequence(record: CliInventoryRecord, corpus: string, release: BuildRelease = "beta"): BuildSequence {
+  const descriptor = buildSequenceDescriptor(record.id, release);
   if (!descriptor || record.kind !== "build" || record.scenario !== descriptor.scenario || record.baseline !== "tsbuild" ||
       record.edits !== descriptor.phases.length - 1 || record.cwd !== descriptor.cwd ||
       JSON.stringify(record.args) !== JSON.stringify(descriptor.phases[0]!.argv) || record.ignoreCase ||
@@ -160,7 +183,7 @@ export function recoverBuildSequence(record: CliInventoryRecord, corpus: string)
   const baseline = pinned(descriptor.baselinePath, descriptor.baselineSha256);
   const prefix = `currentDirectory::${descriptor.cwd}\nuseCaseSensitiveFileNames::true\nInput::\n`;
   if (!baseline.startsWith(prefix)) throw new Error("Unrecognized initial Build tree framing");
-  const command = (argv: readonly string[]) => `tsgo ${argv.join(" ")}\n`;
+  const command = (argv: readonly string[]) => `${descriptor.command} ${argv.join(" ")}\n`;
   const start = baseline.indexOf(`\n${command(descriptor.phases[0]!.argv)}`, prefix.length);
   const sections = baseline.slice(start + 1).split(/(?=^Edit \[\d+\]::)/m);
   if (start < 0 || sections.length !== descriptor.phases.length) throw new Error("Unrecognized Build edit framing");

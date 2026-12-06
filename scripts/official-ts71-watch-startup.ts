@@ -7,7 +7,7 @@ import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../src/provenance.ts";
 import { loadFixtureLibDelivery, type FixtureLibDelivery } from "./fixture-lib-candidate.ts";
-import { readPinnedWatchEvidence } from "./official-ts71-watch.ts";
+import { readPinnedWatchEvidence, type WatchRelease } from "./official-ts71-watch.ts";
 
 const libraryDir = "/home/src/tslibs/TS/Lib/";
 const safeName = (path: string) => path.split("/").every((part) => part !== "" && part !== "." && part !== ".." && /^[A-Za-z0-9_.@+-]+$/.test(part));
@@ -105,8 +105,8 @@ function replay(plan: Plan, fixture: FixtureLibDelivery) {
   finally { rmSync(cwd, { recursive: true, force: true }); }
 }
 
-export function runWatchStartup(fixture: FixtureLibDelivery) {
-  const reference = readPinnedWatchEvidence();
+export function runWatchStartup(fixture: FixtureLibDelivery, release: WatchRelease = "beta") {
+  const reference = readPinnedWatchEvidence(release);
   const records = reference.records.map((row) => {
     const plan = planWatchStartup(row, reference.contents, fixture.libHashes);
     if (plan.status === "uncovered") return { id: row.id, reference: row.reference, status: plan.status, reason: plan.reason,
@@ -117,7 +117,7 @@ export function runWatchStartup(fixture: FixtureLibDelivery) {
         files: [...initial].map(([path, bytes]) => ({ path, sha256: sha256(bytes) })) },
       expected, ...replay(plan.plan, fixture) };
   });
-  return { schema: "tsc-compa-official-ts71-watch-startup", version: 1, runnerCommit: reference.runnerCommit,
+  return { schema: "tsc-compa-official-ts71-watch-startup", version: 1, release, runnerCommit: reference.runnerCommit,
     official: reference.officialInstances, referencePhases: reference.phases, referenceMatched: reference.referenceMatched,
     coverageComplete: false, lifecycleCompared: 0,
     scope: "exit, raw terminal output and file effects for commands that do not enter Watch; no lifecycle verification",
@@ -132,10 +132,19 @@ export function runWatchStartup(fixture: FixtureLibDelivery) {
 }
 
 if (import.meta.main) {
-  const [manifest, checkout, out, extra] = process.argv.slice(2);
-  if (!manifest || !checkout || !out || extra !== undefined) throw new Error("Usage: official-ts71-watch-startup.ts <fixture-libs.json> <pinned checkout> <out.json>");
-  const report = runWatchStartup(loadFixtureLibDelivery(manifest, checkout));
+  const args = process.argv.slice(2);
+  let release: WatchRelease = "beta";
+  const releaseFlag = args.indexOf("--release");
+  if (releaseFlag >= 0) {
+    const value = args[releaseFlag + 1];
+    if (value !== "beta" && value !== "rc") throw new Error("--release must be beta or rc");
+    release = value;
+    args.splice(releaseFlag, 2);
+  }
+  const [manifest, checkout, out, extra] = args;
+  if (!manifest || !checkout || !out || extra !== undefined) throw new Error("Usage: official-ts71-watch-startup.ts <fixture-libs.json> <pinned checkout> <out.json> [--release beta|rc]");
+  const report = runWatchStartup(loadFixtureLibDelivery(manifest, checkout), release);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
-  console.log(`覆盖不完整｜官方 Watch 调用 ${report.official}｜已还原 ${report.restored}｜执行 ${report.executed}｜比较 ${report.compared}｜相符 ${report.matched}｜崩溃 ${report.crashed}｜超时 ${report.timedOut}｜测试器未覆盖 ${report.uncovered}｜已比较的仅为未进入监听的命令`);
+  console.log(`覆盖不完整｜版本 ${release}｜官方 Watch 调用 ${report.official}｜已还原 ${report.restored}｜执行 ${report.executed}｜比较 ${report.compared}｜相符 ${report.matched}｜崩溃 ${report.crashed}｜超时 ${report.timedOut}｜测试器未覆盖 ${report.uncovered}｜已比较的仅为未进入监听的命令`);
 }

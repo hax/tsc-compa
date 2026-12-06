@@ -1,0 +1,994 @@
+{
+  "schema": "tsc-compa-official-ts71-watch-startup",
+  "version": 1,
+  "release": "rc",
+  "runnerCommit": "75280642094620aaa7fa01077be1f456d0178655",
+  "official": 107,
+  "referencePhases": 399,
+  "referenceMatched": 107,
+  "coverageComplete": false,
+  "lifecycleCompared": 0,
+  "scope": "exit, raw terminal output and file effects for commands that do not enter Watch; no lifecycle verification",
+  "restored": 3,
+  "executed": 3,
+  "compared": 3,
+  "matched": 3,
+  "crashed": 0,
+  "timedOut": 0,
+  "uncovered": 104,
+  "candidate": {
+    "version": "7.1.1-rc",
+    "wrapperSha256": "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
+    "nativeSha256": "3d4f852fc740f1895fcd66602190e5ef202c20d38749a09e5b5e70d237fde469",
+    "fixtureSha256": "d89c485507f7dbfcb9b58ce729ea7ea60e08b57975497c9b8eac986e1e1cfe89"
+  },
+  "records": [
+    {
+      "id": "TestBuildConfigFileErrors/tsbuildWatch/reports_syntax_errors_in_config_file",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildDemoProject/tsbuildWatch/updates_with_bad_reference",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildDemoProject/tsbuildWatch/updates_with_circular_reference",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildDependencyUpdate/tsbuildWatch/watches_absolute_non-root_dependency_updates",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/declarationEmitErrors_introduceError_when_file_with_no_error_changes",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/declarationEmitErrors_introduceError_when_fixing_errors_only_changed_file_is_emitted",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/declarationEmitErrors_when_file_with_no_error_changes",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/declarationEmitErrors_when_fixing_error_files_all_files_are_emitted",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/tsbuildinfo_has_error",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 1 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/when_referenced_project_change_introduces_error_in_the_down_stream_project_and_then_fixes_it",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/works_correctly_when_project_with_extended_config_is_removed",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/works_when_noUnusedParameters_changes_to_false",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProgramUpdates/tsbuildWatch/works_with_extended_source_files",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 8 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_23_projects_in_a_solution",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_23_projects_in_a_solution_with_--builders_3",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_3_projects_in_a_solution",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_3_projects_in_a_solution_with_--builders_1",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_5_projects_in_a_solution",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_5_projects_in_a_solution_with_--builders_2",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_8_projects_in_a_solution",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildProjectsBuilding/tsbuildWatch/when_there_are_8_projects_in_a_solution_with_--builders_3",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildReexport/tsbuildWatch/Reports_errors_correctly",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildRoots/tsbuildWatch/when_root_file_is_from_referenced_project",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 6 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildRoots/tsbuildWatch/when_root_file_is_from_referenced_project_and_shared_is_first",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 6 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/builds_when_new_file_is_added,_and_its_subsequent_updates",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/builds_when_new_file_is_added,_and_its_subsequent_updates_with_circular_references",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/change_builds_changes_and_reports_found_errors_message",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 4 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/change_builds_changes_and_reports_found_errors_message_with_circular_references",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 4 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/incremental_updates_in_verbose_mode",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/non_local_change_does_not_start_build_of_referencing_projects",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/non_local_change_does_not_start_build_of_referencing_projects_with_circular_references",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/reportErrors_when_preserveWatchOutput_is_not_used",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 4 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/reportErrors_when_preserveWatchOutput_is_passed_on_command_line",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 4 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/reportErrors_when_stopBuildOnErrors_is_passed_on_command_line",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 4 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/should_not_trigger_recompilation_because_of_program_emit",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 4 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/should_not_trigger_recompilation_because_of_program_emit_with_outDir_specified",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 4 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/skips_builds_downstream_projects_if_upstream_projects_have_errors_with_stopBuildOnErrors",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/skips_builds_downstream_projects_if_upstream_projects_have_errors_with_stopBuildOnErrors_when_test_does_not_reference_core",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestBuildSample/tsbuildWatch/watches_config_files_that_are_not_present",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscCommandline/tscWatch/Initialized_TSConfig_with_--watch",
+      "reference": "baseline-matched",
+      "baselineSha256": "788318a9c74657bbdc1d4dafea1e7c8c0cfee3ed392b59669d99748e746ad003",
+      "input": {
+        "args": [
+          "--init",
+          "--watch"
+        ],
+        "env": {},
+        "cwd": "/home/src/workspaces/project",
+        "outputIsTTY": true,
+        "files": []
+      },
+      "expected": {
+        "exitCode": 0,
+        "terminal": "CkNyZWF0ZWQgYSBuZXcgdHNjb25maWcuanNvbgoKWW91IGNhbiBsZWFybiBtb3JlIGF0IGh0dHBzOi8vYWthLm1zL3RzY29uZmlnCg==",
+        "files": [
+          {
+            "path": "tsconfig.json",
+            "sha256": "7514d49faf24e84ee7c1b7a7eb3b62974a6d86a81d08f815c06c41c479112d42"
+          }
+        ]
+      },
+      "status": "compared",
+      "restored": true,
+      "executed": true,
+      "equal": true,
+      "sameExit": true,
+      "sameTerminal": true,
+      "sameFiles": true,
+      "candidate": {
+        "exitCode": 0,
+        "terminal": "CkNyZWF0ZWQgYSBuZXcgdHNjb25maWcuanNvbgoKWW91IGNhbiBsZWFybiBtb3JlIGF0IGh0dHBzOi8vYWthLm1zL3RzY29uZmlnCg==",
+        "files": [
+          {
+            "path": "tsconfig.json",
+            "sha256": "7514d49faf24e84ee7c1b7a7eb3b62974a6d86a81d08f815c06c41c479112d42"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TestTscCommandline/tscWatch/Reject_removed_watch_interval_option",
+      "reference": "baseline-matched",
+      "baselineSha256": "169c13a043c656309936cf820d0b857f9b3b0dc3ad85442aa40f8cbd1c8b0aa9",
+      "input": {
+        "args": [
+          "-w",
+          "--watchInterval",
+          "1000"
+        ],
+        "env": {},
+        "cwd": "/home/src/workspaces/project",
+        "outputIsTTY": true,
+        "files": [
+          {
+            "path": "first.ts",
+            "sha256": "1734e144d9674c353a06dd4fa9b4a98aa1ae1b861a854aa30eddd07ca4178550"
+          },
+          {
+            "path": "tsconfig.json",
+            "sha256": "76653219ffe83a7ee11cdd1ad3945d227b0f7d43c0f770bdc68483b5c56550f1"
+          }
+        ]
+      },
+      "expected": {
+        "exitCode": 1,
+        "terminal": "G1s5MW1lcnJvchtbMG0bWzkwbSBUUzUwMjM6IBtbMG1Vbmtub3duIGNvbXBpbGVyIG9wdGlvbiAnLS13YXRjaEludGVydmFsJy4K",
+        "files": [
+          {
+            "path": "first.ts",
+            "sha256": "1734e144d9674c353a06dd4fa9b4a98aa1ae1b861a854aa30eddd07ca4178550"
+          },
+          {
+            "path": "tsconfig.json",
+            "sha256": "76653219ffe83a7ee11cdd1ad3945d227b0f7d43c0f770bdc68483b5c56550f1"
+          }
+        ]
+      },
+      "status": "compared",
+      "restored": true,
+      "executed": true,
+      "equal": true,
+      "sameExit": true,
+      "sameTerminal": true,
+      "sameFiles": true,
+      "candidate": {
+        "exitCode": 1,
+        "terminal": "G1s5MW1lcnJvchtbMG0bWzkwbSBUUzUwMjM6IBtbMG1Vbmtub3duIGNvbXBpbGVyIG9wdGlvbiAnLS13YXRjaEludGVydmFsJy4K",
+        "files": [
+          {
+            "path": "first.ts",
+            "sha256": "1734e144d9674c353a06dd4fa9b4a98aa1ae1b861a854aa30eddd07ca4178550"
+          },
+          {
+            "path": "tsconfig.json",
+            "sha256": "76653219ffe83a7ee11cdd1ad3945d227b0f7d43c0f770bdc68483b5c56550f1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TestTscCommandline/tscWatch/Reject_removed_watch_interval_option_without_tsconfig.json",
+      "reference": "baseline-matched",
+      "baselineSha256": "683efdf6af4cc932cffaddb35ad223cab59915d66d4b028e950547da6d1d7fca",
+      "input": {
+        "args": [
+          "-w",
+          "--watchInterval",
+          "1000"
+        ],
+        "env": {},
+        "cwd": "/home/src/workspaces/project",
+        "outputIsTTY": true,
+        "files": []
+      },
+      "expected": {
+        "exitCode": 1,
+        "terminal": "G1s5MW1lcnJvchtbMG0bWzkwbSBUUzUwMjM6IBtbMG1Vbmtub3duIGNvbXBpbGVyIG9wdGlvbiAnLS13YXRjaEludGVydmFsJy4K",
+        "files": []
+      },
+      "status": "compared",
+      "restored": true,
+      "executed": true,
+      "equal": true,
+      "sameExit": true,
+      "sameTerminal": true,
+      "sameFiles": true,
+      "candidate": {
+        "exitCode": 1,
+        "terminal": "G1s5MW1lcnJvchtbMG0bWzkwbSBUUzUwMjM6IBtbMG1Vbmtub3duIGNvbXBpbGVyIG9wdGlvbiAnLS13YXRjaEludGVydmFsJy4K",
+        "files": []
+      }
+    },
+    {
+      "id": "TestTscExtends/tsbuildWatch/configDir_template",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscLibraryResolution/tsbuildWatch/with_config",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 1 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscLibraryResolution/tsbuildWatch/with_config_with_libReplacement",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 1 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscModuleResolution/tsbuildWatch/build_mode_watches_for_changes_to_package-json_main_fields",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscModuleResolution/tsbuildWatch/build_mode_watches_missing_package-json_lookups",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscModuleResolution/tsbuildWatch/build_mode_watches_package-json_lookups_from_existing_buildinfo",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscModuleResolution/tsbuildWatch/handles_the_cache_correctly_when_two_projects_use_different_module_resolution_settings",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscModuleResolution/tsbuildWatch/resolves_specifier_in_output_declaration_file_from_referenced_project_correctly_with_cts_and_mts_extensions",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 5 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/does_not_go_in_loop_when_watching_when_no_files_are_emitted",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/does_not_go_in_loop_when_watching_when_no_files_are_emitted_with_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/dts_errors",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/dts_errors_with_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/dts_errors_with_incremental_as_modules",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/dts_errors_without_dts_enabled",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/dts_errors_without_dts_enabled_with_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/dts_errors_without_dts_enabled_with_incremental_as_modules",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/semantic_errors",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/semantic_errors_with_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/semantic_errors_with_incremental_as_modules",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/syntax_errors",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/syntax_errors_with_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmit/tsbuildWatch/syntax_errors_with_incremental_as_modules",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitOnError/tsbuildWatch/noEmitOnError",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 12 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitOnError/tsbuildWatch/noEmitOnError_with_declaration",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 12 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitOnError/tsbuildWatch/noEmitOnError_with_declaration_with_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 12 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitOnError/tsbuildWatch/noEmitOnError_with_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 12 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitWatch/tscWatch/dts_errors",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitWatch/tscWatch/dts_errors_without_dts_enabled",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitWatch/tscWatch/semantic_errors",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestTscNoEmitWatch/tscWatch/syntax_errors",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 7 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_at-types_package_installed_later",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_change_in_symlinked_node_modules_file",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_error_across_global_script_files_when_global_decl_removed",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_file_added_in_deeply_nested_non-existent_include_path",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_file_added_in_multiple_new_subdirectories_simultaneously",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_file_added_in_new_nested_subdirectory",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_file_added_to_previously_non-existent_include_path",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_file_deleted_and_new_file_added_simultaneously",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_file_renamed_and_renamed_back",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_import_path_restructured",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_imported_directory_removed",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_imported_file_added_in_new_directory",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_module_going_missing_then_coming_back",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_nested_subdirectory_removed_and_recreated",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_new_file_in_existing_include_directory",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_new_file_resolving_failed_import",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_node_modules_package_added",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_node_modules_package_removed",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_node_modules_reinstalled_after_deletion",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 3 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_package_json_types_field_edited",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_detects_scoped_package_installed",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_handles_file_rapidly_recreated",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_handles_many_bun_dependency_files",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 1 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_handles_tsconfig_deleted",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_handles_tsconfig_with_extends_base_modified",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_rebuilds_when_file_is_modified",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_rebuilds_when_source_file_is_deleted",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_rebuilds_when_tsconfig_include_pattern_adds_file",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_rebuilds_when_tsconfig_is_modified_to_change_strict",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_rebuilds_when_tsconfig_is_touched_but_content_unchanged",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_skips_build_when_no_files_change",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_stability_with_ancestor_directory_fallback",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_with_no_tsconfig",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 1 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_with_tsconfig_and_incremental",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 1 个阶段）",
+      "restored": false,
+      "executed": false
+    },
+    {
+      "id": "TestWatch/tscWatch/watch_with_tsconfig_files_list_entry_deleted",
+      "reference": "baseline-matched",
+      "status": "uncovered",
+      "reason": "候选尚不能原样接收官方模拟文件事件并核对每轮执行及监听注册（官方 2 个阶段）",
+      "restored": false,
+      "executed": false
+    }
+  ]
+}

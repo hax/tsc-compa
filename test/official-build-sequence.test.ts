@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
-import { buildSequenceActions, BUILD_SEQUENCE_ID, BUILD_SEQUENCE_DESCRIPTORS, NO_CHANGE_BUILD_SEQUENCE_ID, recoverBuildSequence } from "../scripts/official-build-sequence.ts";
+import { buildSequenceActions, BUILD_SEQUENCE_ID, BUILD_SEQUENCE_DESCRIPTORS, NO_CHANGE_BUILD_SEQUENCE_ID, RC_BUILD_SEQUENCE_DESCRIPTORS, recoverBuildSequence } from "../scripts/official-build-sequence.ts";
 import { runBuildSequence } from "../scripts/official-build-suite.ts";
 import { verifyCliInventory } from "../scripts/official-cli-inventory.ts";
 import { prepareReference } from "../scripts/reuse-official-ts71-reference.ts";
@@ -92,4 +92,44 @@ test.skipIf(corpus === undefined || manifest === undefined)("published compiler 
   ]);
   expect(next!.candidateBuildInfoBefore).toEqual(first!.candidateBuildInfoAfter!);
   expect(next!.candidateBuildInfoAfter).toEqual(first!.candidateBuildInfoAfter!);
+}, 25_000);
+
+const rcCorpus = process.env.TSC_RC_PINNED_CORPUS;
+const rcInventory = JSON.parse(gunzipSync(readFileSync(new URL("../config/evidence/ts71rc/build-watch/build-inventory.json.gz", import.meta.url))).toString("utf8"));
+const rcRecord = rcInventory.records.find(({ id }: { id: string }) => id === BUILD_SEQUENCE_ID);
+const rcNoChangeRecord = rcInventory.records.find(({ id }: { id: string }) => id === NO_CHANGE_BUILD_SEQUENCE_ID);
+
+test("RC Build sequences use newly pinned tsc baselines instead of Beta bytes", () => {
+  expect(RC_BUILD_SEQUENCE_DESCRIPTORS.map(({ command }) => command)).toEqual(["tsc", "tsc"]);
+  expect(RC_BUILD_SEQUENCE_DESCRIPTORS.map(({ baselineSha256 }) => baselineSha256)).toEqual([
+    "af9e36fa59d8288e7915aa8a34d00a57f7fb3194fcc8deb6e3e49453f991179b",
+    "d08efa3ac275094d45ca3573b9d57a726c8c339be2d71432ae1e9c120cf79b58",
+  ]);
+  expect(RC_BUILD_SEQUENCE_DESCRIPTORS.map(({ baselineSha256 }) => baselineSha256))
+    .not.toEqual(BUILD_SEQUENCE_DESCRIPTORS.map(({ baselineSha256 }) => baselineSha256));
+});
+
+test.skipIf(rcCorpus === undefined)("RC pinned baselines retain both multi-stage build timelines", () => {
+  const clean = recoverBuildSequence(rcRecord, rcCorpus!, "rc");
+  const solution = recoverBuildSequence(rcNoChangeRecord, rcCorpus!, "rc");
+  expect(clean.phases.map(({ argv }) => argv)).toEqual([
+    ["--b", "project", "-v", "--explainFiles"],
+    ["--b", "project", "-v", "--explainFiles"],
+    ["-b", "project", "--clean"],
+  ]);
+  expect([...clean.phases[0]!.post.keys()].filter((path) => !clean.phases[2]!.post.has(path)))
+    .toEqual(["project/src/main.d.ts", "project/src/main.js", "project/tsconfig.tsbuildinfo"]);
+  expect(solution.phases).toHaveLength(2);
+  expect(solution.phases[1]!.post).toEqual(solution.phases[0]!.post);
+});
+
+test.skipIf(rcCorpus === undefined || manifest === undefined)("RC native compiler matches every observed phase in both sequences", () => {
+  const fixture = loadFixtureLibDelivery(manifest!, rcCorpus!);
+  for (const sequenceRecord of [rcRecord, rcNoChangeRecord]) {
+    const result = runBuildSequence(sequenceRecord, rcCorpus!, fixture.bin,
+      { libHashes: fixture.libHashes, syntheticLibBytes: fixture.manifest.source.syntheticLibBytes }, 10_000, "rc");
+    expect(result).toMatchObject({ status: "partial", restored: true, executed: true,
+      buildSequence: { internalStateCompared: false, observedPhasesEqual: true } });
+    expect(result.buildSequence!.phases.every((phase) => phase.preservedPreviousBuildInfo && phase.emit?.scopedEqual)).toBe(true);
+  }
 }, 25_000);
