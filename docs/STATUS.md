@@ -334,7 +334,7 @@ workflow 已存在不等于已验证远端运行成功。
 | `src/tsc.ts`、`src/officialBaseline.ts` | CLI 参考缓存与官方 `.errors.txt` 参考结果 |
 | `src/adapters/ts7-api.ts` | TS7 async API 参考／候选适配器，含结构化字段与完整输出 |
 | `src/comparison.ts`、`src/compare.ts` | 两档判定、字段差异、逐案与聚合指标 |
-| `src/ratchet.ts`、`config/ratchet/` | 回归记录；TS7 官方冒烟记录使用 `config/ratchet-ts71-official.tsv` |
+| `src/ratchet.ts`、`config/ratchet/` | 回归记录；`config/ratchet-ts71-official.tsv` 是 Beta 历史官方冒烟记录，供 `smoke:7.1-beta-official` 历史验证使用，不适用于当前默认 RC |
 | `src/gate.ts` | 门禁条件与结论 |
 | `src/adapters/` | 适配器、批量协议客户端与参考实现 |
 | `src/perf.ts` | 性能样本、参考调用与比值聚合 |
