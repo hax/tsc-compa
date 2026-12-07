@@ -18,17 +18,17 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - name: Assert both pinned TypeScript anchors
-        run: bun run probes:versions
+        run: bun scripts/version-probes.ts --ts7 rc
       - name: Publish summary
         if: always()
         run: |
-          if [ -f .cache/version-probes/official/report.md ]; then
-            cat .cache/version-probes/official/report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f .cache/version-probes-rc/official/report.md ]; then
+            cat .cache/version-probes-rc/official/report.md >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ts-version-probes-official
-          path: .cache/version-probes/official/
+          path: .cache/version-probes-rc/official/
           if-no-files-found: ignore
           retention-days: 14

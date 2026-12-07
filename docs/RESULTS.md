@@ -5,6 +5,20 @@
 能力与待办见 [STATUS.md](STATUS.md)，
 重要演进及历史修正见 [HISTORY.md](HISTORY.md)。
 
+## 2026-12-06：TS 7.1.1-rc 本地校准与版本化公开证据
+
+以下结果来自 macOS arm64、Bun 1.4.5 和 npm `typescript@7.1.1-rc`（官方语料提交 `75280642094620aaa7fa01077be1f456d0178655`）。它们不是 Actions 已运行结论，也不是第三方候选通过率；公开快照及逐案下载由 [`config/evidence/ts71rc/publication`](../config/evidence/ts71rc/publication/index.json) 校验生成。
+
+- 28 例官方结果文件对照完成 28/28，兼容通过 28，严格一致 4 通过、24 无法确认，诊断命中 76/76；RC 没有沿用 Beta ratchet。独立 120 例本地样本也完成 120/120、兼容通过 120、诊断命中 385/385，但公开 `fixed-120` 仍固定 Beta，这次 RC 样本不新增公开套件。
+- Program 官方可执行清单 14,118 条，实际还原 13,984 条、执行并比较 13,843 条；通过 13,838 条、差异 5 条，275 条缺口逐案保留。范围、差异 ID 和复现入口见 [RC 范围说明](TS71RC-TYPECHECK-SCOPE.md)。
+- CLI 清单 772 条，已还原 85、执行 84、诊断比较 83（类型检查 76、命令诊断 7），83 条均通过；command-only 457、runner-only 13、public-interface-gap 226 与未比较记录分别公开，不能合并成「全量 CLI 通过率」。
+- Build 清单 300 条，执行 68 条；完整诊断与 emit 比较 53 条，其中 51 条一致、2 条差异，另有 15 条部分执行和 232 条输入缺口。Watch 的 107 条、399 个官方阶段已核对，只有 3 条启动前命令完成比较，生命周期比较仍为 0。Transpile 的 41 条只完成官方参考核对，候选比较为 0。
+- FourSlash／Server 登记及运行期实例共 4,716 条（官方跳过 408），705 条观察到 966 次诊断请求；发布版 LSP 另有 2 条局部观察，整案候选比较仍为 0。
+
+公开策略按三层呈现：官方清单／参考及其不完整范围、公开 CLI／API 实际可比覆盖、内部 runner／仅参考与公开接口缺口。三层分别对账，不要求上游或候选为关闭这些接口边界另作改造。下文 2026-11 的 Beta 配置、命令和数字原样保留，不能用作 RC 证据。历史命令里的 `typescript-7-1` 是当时安装的 Beta alias；在当前依赖布局复现这些 Beta 命令时，应显式改用 `typescript-7-1-beta`，不能让 RC 主 alias 配 Beta 语料。
+
+---
+
 日期：2026-11-15
 环境：macOS arm64 本机；Bun 1.4.4；测试集为 `microsoft/TypeScript` 的 `tests/cases`
 （6.0 strada 测试集与 5.9 发布 tag `v5.9.3` 两套；6.0 测试集自 2026-11-16 起固定到
@@ -301,7 +315,7 @@ CI 规则复核（本地按 #11 后的 workflow 命令等值运行）：
   卡在实测值上，pin 对齐没有改变它们；
 - 2026-11-16（北京时间），当时的 `ts7-official.yml` 用新提交在 GitHub Actions 手动运行两次，
   均成功（[最后一次运行](https://github.com/hax/tsc-compa/actions/runs/43770932909)）。该工作流已移除，
-  同一组 28 例仍由 `smoke.yml` 的 `7.1.0-beta-official` 档执行。
+  同一组 28 例在该历史批次由 `smoke.yml` 的 `7.1.0-beta-official` 档执行；当前工作流已改用独立 RC 档，不能把这次结果记到 RC。
 
 ## 结论 12：两档比较的固定版本验证（2026-11-27）
 

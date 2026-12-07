@@ -58,6 +58,32 @@ describe("CI trigger budget", () => {
     }
   });
 
+  test("current manual entry points default to RC and pin historical Beta inputs explicitly", () => {
+    const smoke = readFileSync(new URL("smoke.yml", directory), "utf8");
+    expect(smoke).toContain("slug: 7.1.1-rc-self");
+    expect(smoke).toContain("slug: 7.1.1-rc-api-self");
+    expect(smoke).toContain("slug: 7.1.1-rc-official");
+    expect(smoke).not.toContain("slug: 7.1.0-beta");
+    expect(smoke).toContain("bun scripts/version-probes.ts --ts7 rc");
+
+    const publicEvaluation = readFileSync(new URL("public-evaluation.yml", directory), "utf8");
+    expect(publicEvaluation).toContain("default: typescript-rc");
+    expect(publicEvaluation).toContain("default: full");
+    expect(publicEvaluation).toContain("default: 7.1.1-rc-official");
+    expect(publicEvaluation).toContain("inputs.suite == 'full' && inputs.reference || '7.1.0-beta-official'");
+    expect(publicEvaluation).toContain('"--reference=$EVAL_REFERENCE"');
+
+    const native = readFileSync(new URL("native-suite.yml", directory), "utf8");
+    expect(native).toContain('default: "7.1.1-rc"');
+    expect(native).toContain('"7.1.0-beta"');
+    const thirdParty = readFileSync(new URL("third-party.yml", directory), "utf8");
+    expect(thirdParty).toContain('default: "7.1.1-rc-official"');
+    expect(thirdParty).toContain('process.env.IN_BASELINE.endsWith("-official")');
+    const full = readFileSync(new URL("full-compatibility.yml", directory), "utf8");
+    expect(full).toContain("default: 7.1.1-rc-official");
+    expect(full).toContain('"--reference=$REFERENCE_BASELINE"');
+  });
+
   test("the stable gate distinguishes PR validation, a successful manual matrix, and failures", () => {
     const { jobs } = workflows["smoke.yml"]!;
     expect(jobs.detect!.if).toBe("github.event_name == 'workflow_dispatch'");

@@ -17,11 +17,11 @@
 
 [公开项目完成状态](https://johnhax.net/tsc-compa/official-coverage/)是唯一易读的状态入口，按固定版本和官方类别区分「未开始／部分完成／已完成」；[状态文档](docs/STATUS.md)给出同一模型的仓库内摘要。Issue 只用于跟踪任务，不承担项目状态首页的作用。
 
-**整体：部分完成。** 完成状态始终属于一个官方类别和一种证据口径，不合并成总百分比：
+**整体：部分完成；TS7 当前默认 7.1.1-rc。** 完成状态始终属于一个官方类别和一种证据口径，不合并成总百分比：
 
-- TS 5.9.3／6.0.3 的 compiler/conformance Program 和 ProjectRunner 已完成官方参考与同版本诊断校准；三版 TranspileRunner 已完成官方输出基线核对。这些都不是第三方候选通过率。
-- TS 7.1.0-beta Program 的最佳单份同版本校准完成 13,603／13,728 条，仍有 125 条原调用缺口；其中 28 条受发布版公开 API 能力限制，不能承诺仅靠本仓剩余开发关闭。CLI／Build／Watch 和 FourSlash 也尚未完成。
-- TS 7.1 compiler/conformance 已有第三方大范围评测报告，但只覆盖实际比较子集，评测计划尚未与官方 Program 清单对齐；目前没有任何类别的第三方完整结论。
+- TS 5.9.3／6.0.3 的 compiler/conformance Program 和 ProjectRunner 已完成官方参考与同版本诊断校准。TS 7.1.1-rc Program 的官方可执行清单为 14,118 条，公开 API 实际比较 13,843 条，仍有 275 条缺口；CLI、Build、Watch 分别比较 83、53、3 条，均未完成类别覆盖。
+- RC TranspileRunner 的 41 条官方输出基线已核对，但候选转译比较为 0。当前公开证据分三层：官方清单／参考及其不完整范围、公开 CLI／API 可比覆盖、内部 runner／仅参考与接口缺口；后一层不会用来缩小前一层分母，也不要求上游或候选为此改造。
+- TS 7.1.0-beta 的 Program、CLI 和大范围候选报告保留为历史证据：Program 最佳单份校准为 13,603／13,728，125 条缺口中 28 条受发布版公开 API 限制。历史数字不与 RC 合并；RC 第三方 `full` 组合只有在实际生成并核验后才进入公开目录，目前没有任何官方类别的第三方完整结论。
 
 「已完成」表示该类别、该口径的登记实例全部完成核对，不表示零差异。未执行、跳过、超时、崩溃和明确缺口都不算完成；同版本校准不能解释为第三方通过率。历史快照和逐案证据均保留在公开状态页。
 
@@ -41,7 +41,7 @@
 
 ## 查阅公开报告
 
-[公开报告目录](https://johnhax.net/tsc-compa/)可以按「候选检查器和版本 → 参考 TypeScript → 测试集」筛选，也可以分享当前选择。固定的 120 例诊断样本与大范围评测分开列出；28 例冒烟用于校准运行器和候选适配器，不是公开评估选项。
+[公开报告目录](https://johnhax.net/tsc-compa/)可以按「候选检查器和版本 → 参考 TypeScript → 测试集」筛选，也可以分享当前选择。`full` 当前默认 RC；固定的 120 例诊断样本和 curated-v1 保留 Beta 历史参考，与大范围评测分开列出；28 例冒烟用于校准运行器和候选适配器，不是公开评估选项。
 
 目录只展示已发布的报告，未见结果不表示检查器不兼容，也不会自动启动 CI。有仓库写权限的维护者可在 [GitHub Actions 评测工作流](https://github.com/hax/tsc-compa/actions/workflows/public-evaluation.yml)点 **Run workflow**。评测和发布是两个操作，参见 [CI 使用说明](docs/CI.md#公开评测与报告目录public-evaluationyml)。
 
@@ -64,17 +64,16 @@ bun src/run.ts --baseline 6.0.3 \
 # 从官方 .errors.txt 读取参考诊断（筛选后的子集）
 bun src/run.ts --baseline 6.0.3 --corpus "$TSC_COMPA_CORPUS" --expectation-source official-baseline --cases config/official-baseline-cases.json --adapter tsc-cli:node_modules/typescript-6-0/bin/tsc
 
-# TS7 官方结果文件（Go 仓库布局，兼容档回归记录）
-export TSC_COMPA_CORPUS=/path/to/typescript-go/tsc/testdata/tests/cases
-bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TSC_COMPA_CORPUS" \
+# 当前 TS7 RC 官方结果文件（Go 仓库布局，零差异兼容门禁；不套用 Beta ratchet）
+export TSC_COMPA_CORPUS=/path/to/typescript-rc/tsc/testdata/tests/cases
+bun src/run.ts --baseline 7.1.1-rc-official --corpus "$TSC_COMPA_CORPUS" \
   --expectation-source official-baseline \
-  --cases config/smoke-cases-ts71-official.json \
-  --ratchet config/ratchet-ts71-official.tsv --gate \
+  --cases config/smoke-cases-ts71-official.json --gate \
   --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc
 
-# TS7 async API 自比（参考与候选都走 API；严格一致门禁）
+# 当前 RC async API 自比（参考与候选都走 API；严格一致门禁）
 OUT=.cache/run/ts7-api-self
-bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TSC_COMPA_CORPUS" \
+bun src/run.ts --baseline 7.1.1-rc-official --corpus "$TSC_COMPA_CORPUS" \
   --expectation-source ts7-api --adapter ts7-api \
   --option-strategy aligned \
   --cases config/smoke-cases-ts71-official.json \
@@ -107,12 +106,14 @@ tsc-compa smoke — 用例 28：跑 28，完全通过 28，跳过 0
 | --- | --- | --- | --- |
 | `5.9.3` | `typescript-5-9` | `v5.9.3` 标签 | `config/smoke-cases-5.9.json` |
 | `6.0.3` | `typescript-6-0` | strada，v6.0.3 标签 `050880ce` | `config/smoke-cases.json` |
-| `7.1.0-beta` | `typescript-7-1` | strada，v6.0.3 标签 `050880ce` | `config/smoke-cases.json` |
-| `7.1.0-beta-official` | `typescript-7-1` | TS7 Go 测试集，固定提交 `3e92363` | `config/smoke-cases-ts71-official.json` |
+| `7.1.1-rc` | `typescript-7-1` | strada，v6.0.3 标签 `050880ce`（跨版本 smoke，非 RC 官方清单） | `config/smoke-cases.json` |
+| `7.1.1-rc-official` | `typescript-7-1` | TS7 RC Go 测试集，固定提交 `7528064` | `config/smoke-cases-ts71-official.json` |
+| `7.1.0-beta`（历史） | `typescript-7-1-beta` | strada，v6.0.3 标签 `050880ce` | `config/smoke-cases.json` |
+| `7.1.0-beta-official`（历史／curated-v1） | `typescript-7-1-beta` | TS7 Beta Go 测试集，固定提交 `3e92363` | `config/smoke-cases-ts71-official.json` |
 
-两套官方测试集的固定提交均与对应 npm 包（`typescript@6.0.3` /
-`typescript@7.1.0-beta`）的 `gitHead` 一致；`test/baseline-pins.test.ts` 检查这一
-对齐关系，CI workflow 从 `config/baselines.json` 解析测试集引用，不硬编码 SHA。
+官方测试集的固定提交均与对应 npm 包的 `gitHead` 一致；`test/baseline-pins.test.ts` 检查这一
+对齐关系，CI workflow 从 `config/baselines.json` 解析测试集引用。当前 TS7 默认 RC；
+选择 Beta 基线时必须同时使用 `typescript-7-1-beta`，不能把主 alias 的 RC 后端配给 Beta 语料。
 
 每个基线的 `baseArgs` 显式编码**官方测试框架的默认值**（参数顺序见
 [技术参考](docs/REFERENCE.md#13-选项来源与优先级)，这样设计的原因见 `docs/DESIGN.md` §3.3）：
@@ -211,9 +212,9 @@ PR 只运行一份轻量检查：类型检查、单测、版本差异探针和�
 
 | 任务项（slug） | 参考结果来源 | 门禁 |
 | --- | --- | --- |
-| `5.9.3-self` / `6.0.3-self` / `7.1.0-beta-self` | 固定版本 tsc | 完成用例全部兼容；`--option-strategy aligned` |
-| `7.1.0-beta-api-self`，28 例 | 参考与候选均为 TS7 async API | `aligned` + `--gate --gate-profile strict`，无 ratchet |
-| `7.1.0-beta-official`，28 例 | TS7 官方 `.errors.txt` | `config/ratchet-ts71-official.tsv`，默认兼容保护档 |
+| `5.9.3-self` / `6.0.3-self` / `7.1.1-rc-self` | 固定版本 tsc | 完成用例全部兼容；`--option-strategy aligned` |
+| `7.1.1-rc-api-self`，28 例 | 参考与候选均为 RC TS7 async API | `aligned` + `--gate --gate-profile strict`，无 ratchet |
+| `7.1.1-rc-official`，28 例 | RC TS7 官方 `.errors.txt` | 完成用例全部兼容；不复用 `ratchet-ts71-official.tsv` 的 Beta 记录 |
 | `6.0.3-official-subset`，191 例 | strada `.errors.txt` | `config/ratchet/typescript-6.0.3-official.tsv`，另检查多报／漏报／覆盖率阈值 |
 
 
@@ -290,21 +291,20 @@ bun scripts/select-smoke.ts --baseline 6.0.3 --corpus "$TSC_COMPA_CORPUS" --out 
 # 按登记信息获取实现，并打印二进制路径
 BIN=$(bun scripts/install-impl.ts --name tsrs --dest .tools | tail -1)
 
-# 在 TS7 官方结果文件上对该实现运行同一套冒烟测试
+# 在当前 RC 官方结果文件上对该实现运行同一套冒烟测试；候选版本保持原登记
 
-IMPL=tsrs
 TSC_COMPA_ADAPTER_ARGS="--singleThreaded" \
-bun src/run.ts --baseline 7.1.0-beta-official \
-  --corpus /tmp/ts71-corpus/tsc/testdata/tests/cases \
+bun src/run.ts --baseline 7.1.1-rc-official \
+  --corpus /tmp/ts71-rc-corpus/tsc/testdata/tests/cases \
   --adapter "tsc-cli:$BIN" --mode official \
   --expectation-source official-baseline \
-  --option-strategy aligned \
-  --ratchet-impl "$IMPL"
+  --option-strategy aligned
 ```
 
 `--ratchet-impl` 推导 `config/ratchet/<impl>-<baseline>.tsv`；第一次不带
 `--gate` 运行会在本地生成并登记当前结果，审阅后再提交。门禁只读取已入库记录；
-`--limit` 或只跑部分用例时不能把这一次写成完整回归通过。
+`--limit` 或只跑部分用例时不能把这一次写成完整回归通过。既有 `*-7.1.0-beta-official.tsv`
+只保护历史 Beta，RC 必须单独生成和审阅记录，不能改名复用。
 
 `.github/workflows/third-party.yml` 在 CI 中执行相同流程（手动触发，
 按「检查器 × 参考配置」运行）。28 例、120 例和大范围评测是不同范围；任何一档的通过数或
@@ -330,7 +330,7 @@ bun src/run.ts --baseline 7.1.0-beta-official \
 带 `--extendedDiagnostics` 执行固定分层样本（默认 300 例），生成性能比值。
 
 ```bash
-bun src/run.ts --baseline 7.1.0-beta-official --expectation-source official-baseline \
+bun src/run.ts --baseline 7.1.1-rc-official --expectation-source official-baseline \
   --cases config/smoke-cases-ts71-official.json --adapter checker-cli:<bin> --perf-ratio
 ```
 

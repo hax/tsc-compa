@@ -47,9 +47,9 @@
 
 CLI 调用配置只处理入口差异，不改写项目设置。例如对配置项目分别用 `tsc -p` 和 `bun check -p`。
 如果用例指定了源文件或要构建项目引用，则保留那个操作。不能把目录里的所有文件自动追加到项目命令：
-例如，固定版 `tsc` 7.1.0-beta 会拒绝 `-p` 与源文件同传；Bun 1.4.4／1.4.5 则会按指定文件检查，改变入口选择。
+例如，固定版 `tsc` 7.1.1-rc 会拒绝 `-p` 与源文件同传；Bun 1.4.4／1.4.5 则会按指定文件检查，改变入口选择。
 
-**测命令行行为就走 CLI。** TypeScript 7.1 beta 的 `openProjects` 只接收配置路径；
+**测命令行行为就走 CLI。** TypeScript 7.1 RC 的 `openProjects` 只接收配置路径；
 [`parseCommandLine`][ts-parse-argv] 可以解析参数，但不会加载 `-p` 项目并执行 CLI 的完整规则。
 因此，有真实 CLI 覆盖参数的用例交给 CLI 执行。候选只有 API、无法执行原调用时，记为未覆盖，
 不改写 `tsconfig.json` 来模拟参数覆盖。
@@ -107,5 +107,15 @@ API 路径直接保留这些信息；CLI 路径把可解析的文本转成同义
 
 完整覆盖的验收与缺口跟踪见 [P0：完整覆盖官方测试（#37）](https://github.com/hax/tsc-compa/issues/37)。
 
-[ts-cli-tests]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/execute/tsctests/tsc_test.go#L438-L457
-[ts-parse-argv]: https://github.com/microsoft/TypeScript/blob/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc/internal/api/session.go#L1989-L1992
+## 5. 公开证据分三层，不隐藏接口边界
+
+公开页按三层分别对账，不能用后一层的数字改写前一层的分母：
+
+1. **官方清单与参考**：保留官方枚举、排除项、可执行分母和已有参考结果，并醒目标出尚未执行或比较的类别。清单完整登记不等于候选覆盖完成。
+2. **公开 CLI／API 可比较覆盖**：只报告发布版公开接口实际还原、执行和比较的实例，同时给出差异、崩溃、超时及未覆盖数。
+3. **内部 runner、仅参考和公开接口缺口**：需要官方进程内宿主、runner 私有声明库或生命周期的实例单列原因；只有官方参考而没有候选比较的类别也保留在这一层。
+
+这一公开策略不要求上游 TypeScript 或第三方候选为测试器增加入口，也不用源码构建、通用外部命令或合成配置冒充原调用。当前 RC 的实测数字见[实现状态](STATUS.md)，清单和逐案边界见 [RC 范围说明](TS71RC-TYPECHECK-SCOPE.md)。
+
+[ts-cli-tests]: https://github.com/microsoft/TypeScript/blob/75280642094620aaa7fa01077be1f456d0178655/tsc/internal/execute/tsctests/tsc_test.go#L438-L457
+[ts-parse-argv]: https://github.com/microsoft/TypeScript/blob/75280642094620aaa7fa01077be1f456d0178655/tsc/internal/api/session.go#L1989-L1992

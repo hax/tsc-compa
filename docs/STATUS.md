@@ -1,6 +1,6 @@
 # tsc-compa 实现状态
 
-整理日期：2026-12-06。能力以 `main` 为准；实测注明 CI 或本地快照。
+整理日期：2026-12-07。能力以 `main` 为准；TS7 当前默认 7.1.1-rc，实测注明 CI 或本地快照，Beta 数字只作历史证据。
 
 [公开项目完成状态](https://johnhax.net/tsc-compa/official-coverage/)是唯一易读的状态入口，本文提供「未开始／部分完成／已完成」同一模型的仓库内摘要。Issue 用于跟踪任务，不承担状态首页的作用。
 设计思路见 [DESIGN.md](DESIGN.md)，参数和规则见 [REFERENCE.md](REFERENCE.md)，演进背景见 [HISTORY.md](HISTORY.md)，实测结果及复现命令见 [RESULTS.md](RESULTS.md)，CI 操作见 [CI.md](CI.md)。
@@ -23,20 +23,28 @@
 | 6.0.3 ProjectRunner（诊断口径） | 已完成 632／632 | 已完成 632／632 | 未开始 |
 | 6.0.3 TranspileRunner | 已完成 37／37 条输出基线 | 未开始 | 未开始 |
 | 6.0.3 FourSlash／Server | 部分完成；已登记，诊断分母未知 | 部分完成；重放 2 条普通用例 | 未开始 |
-| 7.1.0-beta compiler/conformance Program（诊断） | 部分完成；参考已用于 13,603／13,728 条比较 | 部分完成；13,603／13,728，尚缺 125 条 | 部分完成；有大范围报告，计划分母未对齐 |
-| 7.1.0-beta CLI／Build／Watch（诊断） | 部分完成；参考已用于 56／550 条比较 | 部分完成；56／550，使用官方测试宿主默认库 | 未开始 |
-| 7.1.0-beta TranspileBaselineRunner | 已完成 41／41 条输出基线 | 未开始 | 未开始 |
-| 7.1.0-beta FourSlash／Server | 部分完成；登记 4,638 条，诊断分母未知 | 未开始；整案比较 0 | 未开始 |
+| 7.1.1-rc compiler/conformance Program（诊断） | 已完成 14,118／14,118 条可执行清单与参考 ID 核对 | 部分完成；13,843／14,118，通过 13,838、差异 5，尚缺 275 条 | 未开始；只在实际生成后登记 RC 报告 |
+| 7.1.1-rc CLI（诊断与命令） | 已完成 772／772 条调用清单保留 | 部分完成；83／772，其中类型检查 76、命令诊断 7 | 未开始 |
+| 7.1.1-rc Build（诊断、产物与序列） | 已完成 300／300 条调用清单保留 | 部分完成；53／300，另有 15 条部分执行、232 条输入缺口 | 未开始 |
+| 7.1.1-rc Watch（生命周期与启动前命令） | 已完成 107／107 条、399 个官方阶段核对 | 部分完成；启动前命令 3／107，生命周期比较 0 | 未开始 |
+| 7.1.1-rc TranspileBaselineRunner | 已完成 41／41 条输出基线 | 未开始；候选比较 0 | 未开始 |
+| 7.1.1-rc FourSlash／Server／LSP | 已完成 4,716 条登记及运行期实例核对，含官方跳过 408；诊断分母未知 | 部分完成；2 条局部 LSP 观察，整案比较 0 | 未开始 |
+| 7.1.0-beta compiler/conformance Program（历史） | 部分完成；参考已用于 13,603／13,728 条比较 | 部分完成；13,603／13,728，尚缺 125 条 | 部分完成；历史大范围报告，计划分母未对齐 |
+| 7.1.0-beta CLI／Build／Watch（历史） | 部分完成；参考已用于 56／550 条比较 | 部分完成；56／550，使用官方测试宿主默认库 | 未开始 |
+| 7.1.0-beta TranspileBaselineRunner（历史） | 已完成 41／41 条输出基线 | 未开始 | 未开始 |
+| 7.1.0-beta FourSlash／Server（历史） | 部分完成；登记 4,638 条，诊断分母未知 | 未开始；整案比较 0 | 未开始 |
 
 这里的「完成」只覆盖表内注明的口径。ProjectRunner 同版本校准不含模块解析、产物或声明断言；TranspileRunner 的官方输出基线不是候选转译结果；旧版 Program 的两来源自校准不是同一提交的一次运行，也不并入第三方结果。FourSlash 登记总数含编辑器功能，不能当作类型诊断分母。
 
-公开页从已发布证据派生上表，并保留全部历史快照和逐案下载。TS 7.1 的 [Linux/x64 Program CI][go-run] 与 [macOS arm64 本地快照][go-local]分列，状态取最佳单份、不把 13,595 与 13,603 相加。旧版证据见 [5.9.3 Program][js-program-59]、[6.0.3 Program][js-program-60]、[5.9.3 ProjectRunner][js59-project] 和 [6.0.3 ProjectRunner][js60-project]；官方参考生产记录见 [JS CI][js-run] 与[转译 CI][transpile-run]。
+公开页从已发布证据派生上表，并保留全部历史快照和逐案下载。RC 的 Program、CLI、Build、Watch、Transpile 来自各自独立清单，不能互相借用分母；当前数字是 macOS arm64 本地校准，不冒充已发生的 Actions 运行。Beta 的 [Linux/x64 Program CI][go-run] 与 [macOS arm64 本地快照][go-local]仍按历史来源分列，最佳单份为 13,603／13,728，125 条缺口中 28 条受发布版公开 API 限制；状态取最佳单份、不把不同平台或版本相加。旧版证据见 [5.9.3 Program][js-program-59]、[6.0.3 Program][js-program-60]、[5.9.3 ProjectRunner][js59-project] 和 [6.0.3 ProjectRunner][js60-project]。
 
-TS 7.1 官方 Program 运行器另排除 1,720 个旧配置和 42 个源用例，不计入测试器缺口。最佳本地快照的 125 个缺口中，97 个需要原配置叠加运行器条件，28 个需要官方内容映射宿主；29 个虚拟继承配置验证单列，不能抵扣原样执行缺口。后 28 个还受发布版公开 API 限制：当前没有安全、精确注入官方映射宿主和生成器的入口，不能开启通用外部命令、换用源码构建参考或用虚拟配置抵扣，因此不能承诺仅靠本仓剩余开发关闭 Program。CLI、Build、Watch 和语言服务的逐案范围见 [TS 7.1 类型检查覆盖](TS71-TYPECHECK-SCOPE.md)，任务跟踪见 [#37][coverage-issue]。发布链说明见[公开官方覆盖证据](CI.md#公开官方覆盖证据)。
+公开口径分三层：第一层保留官方清单／参考并标明不完整范围；第二层只报告公开 CLI／API 实际完成的比较；第三层列出内部 runner、仅参考和公开接口缺口。第二层不能替换第一层分母，第三层也不被计作候选失败。该策略不要求上游或候选为测试器增加入口。
+
+RC Program 运行器另排除 1,721 个配置和 42 个源用例。275 条未覆盖包括 134 条非默认 `checkOrder`、100 条嵌入配置和 41 条内容映射；虚拟 overlay 与单例原配置回放不抵扣这些原调用缺口。CLI 还单列 command-only 457、runner-only 13、public-interface-gap 226，Build 保留 15 条部分执行与 232 条输入缺口，Watch 生命周期比较仍为 0。逐案范围见 [RC 类型检查覆盖](TS71RC-TYPECHECK-SCOPE.md)，Beta 历史边界见 [Beta 范围说明](TS71-TYPECHECK-SCOPE.md)，发布链说明见[公开官方覆盖证据](CI.md#公开官方覆盖证据)。
 
 ### 第三方类别结论还缺什么
 
-现有第三方大范围报告的分片齐全，只表示生产者收齐分片；14,346 条评测计划记录不是官方 Program 的 13,728 个可执行配置，9,212 条已比较记录也不是官方类别完成数。要形成第一个完整的第三方类别结论，必须：
+既有 Beta 第三方大范围报告的分片齐全，只表示生产者收齐分片；14,346 条评测计划记录不是 Beta 官方 Program 的 13,728 个可执行配置，9,212 条已比较记录也不是官方类别完成数。RC 的可执行分母独立为 14,118，不能套用这些 Beta 计划或数字。要形成第一个完整的第三方类别结论，必须：
 
 1. 固定候选实现、版本、二进制摘要、官方测试集提交和调用条件，发布逐案 ID 与诊断结果；
 2. 将评测计划逐案对账到所选官方类别的清单及官方排除项，不能用旧计划分母替代；
@@ -60,7 +68,7 @@ TS 7.1 官方 Program 运行器另排除 1,720 个旧配置和 42 个源用例�
 | 能力 | 实现范围／入口 |
 | --- | --- |
 | 用例解析与分类 | 指令解析、虚拟文件、按配置分别运行、静态及运行期标签、按标签过滤 |
-| 多参考配置 | 三个参考 tsc 版本、不同测试集引用及默认用例列表 |
+| 多参考配置 | 5.9.3、6.0.3、TS7 Beta／RC 四条参考线，独立测试集引用、后端 alias 及默认用例列表 |
 | 三种参考结果来源 | 运行 tsc + 缓存；官方 `.errors.txt` 子集；TS7 async API |
 | TS7 async API 适配器 | `ts7-api` 可同时作参考与候选；Bun 进程持客户端，TS7 后端为持久子进程 |
 | 逐案与批量适配器 | `tsc-cli`、`ts7-api`、`bun-check`、检查器 CLI、通用 CLI、NDJSON 客户端与模拟实现 |
@@ -82,21 +90,23 @@ TS 7.1 官方 Program 运行器另排除 1,720 个旧配置和 42 个源用例�
 | --- | --- | --- | --- |
 | `5.9.3` | `typescript-5-9` | `microsoft/TypeScript@v5.9.3` | `config/smoke-cases-5.9.json` |
 | `6.0.3` | `typescript-6-0` | strada，固定提交 `050880ce…` | `config/smoke-cases.json` |
-| `7.1.0-beta` | `typescript-7-1` | 与 6.0.3 相同的 strada 测试集 | `config/smoke-cases.json` |
-| `7.1.0-beta-official` | `typescript-7-1` | TS7 Go 布局，固定提交 `3e923636…` | `config/smoke-cases-ts71-official.json` |
+| `7.1.1-rc` | `typescript-7-1` | 与 6.0.3 相同的 strada 测试集，仅作跨版本 smoke | `config/smoke-cases.json` |
+| `7.1.1-rc-official` | `typescript-7-1` | TS7 RC Go 布局，固定提交 `75280642…` | `config/smoke-cases-ts71-official.json` |
+| `7.1.0-beta`（历史） | `typescript-7-1-beta` | 与 6.0.3 相同的 strada 测试集 | `config/smoke-cases.json` |
+| `7.1.0-beta-official`（历史／curated-v1） | `typescript-7-1-beta` | TS7 Beta Go 布局，固定提交 `3e923636…` | `config/smoke-cases-ts71-official.json` |
 
-`7.1.0-beta-official` 选择的是参考配置，不会自动切换参考结果来源；
+`*-official` 选择的是参考配置，不会自动切换参考结果来源；
 读取官方结果文件仍需传 `--expectation-source official-baseline`。
-走 TS7 async API 时则使用 `--expectation-source ts7-api`，并可用同一适配器作候选。
+走 TS7 async API 时则使用 `--expectation-source ts7-api`，后端 alias 随基线选择 RC 或 Beta。
 
-两个官方测试集的固定提交已与对应 npm 包的 `gitHead` 对齐：
-6.0.3 对应 `050880ce…`，7.1.0-beta 对应 `3e923636…`。
+官方测试集的固定提交已与对应 npm 包的 `gitHead` 对齐：
+6.0.3 对应 `050880ce…`，Beta 对应 `3e923636…`，RC 对应 `75280642…`。
 `test/baseline-pins.test.ts` 检查此关系和 workflow 的配置驱动，
 不据此断言测试框架完全保真。
 
 ### 2.1 参考侧默认值
 
-| 配置项 | 5.9.3 | 6.0.3 | 7.1.0-beta |
+| 配置项 | 5.9.3 | 6.0.3 | 7.1 Beta／RC |
 | --- | --- | --- | --- |
 | `target` | ES5 | ES2025 | ES2026 |
 | `module` | CommonJS | ES2022 | ES2022 |
@@ -251,9 +261,9 @@ workflow 已存在不等于已验证远端运行成功。
 分支保护的必需状态检查也需要仓库设置，不能只凭 YAML 判定已启用。
 其他任务见[工作流索引](../.github/workflows/README.md)，操作与具体矩阵见 [CI.md](CI.md)。
 
-公开评测目前把 `src/` 下的 Markdown 也计入执行器指纹，因此新增源码目录的 README 会改变请求 ID。
-在公开评测排除 Markdown 前，首次按相同条件发起评测可能无法复用旧结果。若不急于取得新结果，
-可等更新后再派发，避免多跑一轮。已发布报告及其地址不受影响，无需删除、迁移或重新发布。
+公开评测请求指纹包含参考配置、语料提交、候选与执行器代码；`src/` 下的 Markdown 和 README 不计入指纹。
+`full` 的 RC 与 Beta 参考分别形成请求 ID，`fixed-120` 和 curated-v1 始终绑定 Beta。
+已发布历史报告及其地址不受影响；未实际生成的 RC 组合只显示为未运行，不能写成完成结果。
 
 ## 5. 已知限制与待办
 

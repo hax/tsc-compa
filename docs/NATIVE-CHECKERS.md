@@ -20,7 +20,7 @@ Release asset 可公开下载；Actions 日志、步骤摘要和报告 artifact 
   "release_tag": "binary-checker-0123456-linux-x64",
   "asset_name": "checker-0123456-linux-x64",
   "platform": "linux-x64",
-  "baseline": "7.1.0-beta"
+  "baseline": "7.1.1-rc"
 }
 ```
 
@@ -33,8 +33,8 @@ Release asset 可公开下载；Actions 日志、步骤摘要和报告 artifact 
   有该字段就必须匹配；GitHub 返回 `sha256:` asset 摘要时也必须匹配。
   两者都没有时，仍计算并记录实际 SHA-256，并在执行前验证下载一致性；这不等同于
   根据调用方的独立摘要验证发布物，也不验证签名。
-- 自动任务固定使用 `checker-batch`、`mode=fixed`、`limit=0`，默认参考配置仍为
-  `7.1.0-beta`，也接受 `6.0.3`、`5.9.3`。`limit=0` 表示运行该参考配置的**默认冒烟集**
+- 自动任务固定使用 `checker-batch`、`mode=fixed`、`limit=0`，默认参考配置为
+  `7.1.1-rc`，也接受历史 `7.1.0-beta`、`6.0.3`、`5.9.3`。`limit=0` 表示运行该参考配置的**默认冒烟集**
   全部源用例，不是完整 TypeScript 测试集。
 
 维护者也可在默认分支通过 Actions 手动触发，填写 `release_tag` 和 `asset_name`，
@@ -81,7 +81,7 @@ asset，再通过 GitHub API 按该 asset 的 ID 无凭据下载并计算摘要�
 ```sh
 bun install --frozen-lockfile
 bun src/run.ts \
-  --baseline 7.1.0-beta \
+  --baseline 7.1.1-rc \
   --corpus /path/to/strada/tests/cases \
   --adapter tsc-cli:/path/to/checker \
   --mode official --option-strategy aligned \
@@ -89,6 +89,7 @@ bun src/run.ts \
 ```
 
 原生工作流本次只接标准报告，不新增 `tsc-cli` 或 TS7 官方结果入口。
-若要在私有 CI 使用 TS7 官方结果，改用 `7.1.0-beta-official` 及对应 pin 下的
-`tsc/testdata/tests/cases`，加上 `--expectation-source official-baseline`；
+若要在私有 CI 使用当前 TS7 官方结果，改用 `7.1.1-rc-official` 及对应 RC pin 下的
+`tsc/testdata/tests/cases`，加上 `--expectation-source official-baseline`；历史 Beta 对照则同时选择
+`7.1.0-beta-official` 和 `typescript-7-1-beta` 后端，不能混用主 alias。
 参数与比较口径见 [REFERENCE.md](REFERENCE.md)。报告留存和访问控制由调用方的私有 CI 管理。

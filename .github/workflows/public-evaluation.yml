@@ -4,15 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       candidate:
-        description: Pinned public candidate
+        description: Pinned public candidate (typescript-rc selects the RC official control)
         type: choice
-        options: [typescript, bun-1.4.4, bun-1.4.5, tsrs, ts-rust, tsz]
-        default: typescript
+        options: [typescript-rc, typescript, bun-1.4.4, bun-1.4.5, tsrs, ts-rust, tsz]
+        default: typescript-rc
       suite:
-        description: TS7 test suite (fixed-120 is not available for ts-rust or tsz)
+        description: TS7 test suite (fixed-120 and curated-v1 are pinned to historical Beta)
         type: choice
-        options: [fixed-120, full, curated-difference-v1]
-        default: fixed-120
+        options: [full, fixed-120, curated-difference-v1]
+        default: full
+      reference:
+        description: Reference for full; fixed-120 and curated-v1 always use Beta
+        type: choice
+        options: [7.1.1-rc-official, 7.1.0-beta-official]
+        default: 7.1.1-rc-official
       preview:
         description: Read-only preview (never write to the public data branch)
         type: boolean
@@ -26,8 +31,9 @@ permissions:
   contents: read
 
 env:
-  EVAL_CANDIDATE: ${{ inputs.candidate || 'typescript' }}
-  EVAL_SUITE: ${{ inputs.suite || 'fixed-120' }}
+  EVAL_CANDIDATE: ${{ inputs.candidate || 'typescript-rc' }}
+  EVAL_SUITE: ${{ inputs.suite || 'full' }}
+  EVAL_REFERENCE: ${{ inputs.suite == 'full' && inputs.reference || '7.1.0-beta-official' }}
   TZ: UTC
   LC_ALL: C.UTF-8
 
@@ -61,7 +67,7 @@ jobs:
         with:
           node-version: 22.18.0
       - id: pin
-        run: bun scripts/public-evaluation.ts pin
+        run: bun scripts/public-evaluation.ts pin "--reference=$EVAL_REFERENCE"
       - uses: actions/checkout@v4
         with:
           repository: ${{ steps.pin.outputs.repo }}
@@ -90,7 +96,7 @@ jobs:
         run: |
           flags=()
           if [[ "$FORCE" == true ]]; then flags+=(--force); fi
-          bun scripts/public-evaluation.ts plan "$EVAL_CANDIDATE" "$EVAL_SUITE" reference/corpus .cache/public-tools request public-data "${flags[@]}"
+          bun scripts/public-evaluation.ts plan "$EVAL_CANDIDATE" "$EVAL_SUITE" reference/corpus .cache/public-tools request public-data "${flags[@]}" "--reference=$EVAL_REFERENCE"
       - name: Summarize execution decision
         env:
           ID: ${{ steps.plan.outputs.id }}

@@ -23,7 +23,7 @@ jobs:
       - name: Read candidate and reference pins
         id: plan
         env:
-          BASELINE: 7.1.0-beta-official
+          BASELINE: 7.1.1-rc-official
         run: |
           set -euo pipefail
           BASE=$(jq -ce --arg id "$BASELINE" '.baselines[] | select(.id == $id)' config/baselines.json)
@@ -99,7 +99,7 @@ jobs:
             ADAPTER_SPEC="$ADAPTER:$BIN"
           fi
           bun src/run.ts \
-            --baseline 7.1.0-beta-official \
+            --baseline 7.1.1-rc-official \
             --corpus reference/corpus/tsc/testdata/tests/cases \
             --cases "$CASES" --expectation-source official-baseline \
             --mode official --option-strategy aligned --adapter "$ADAPTER_SPEC" \
@@ -168,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           bun src/run.ts \
-            --baseline 7.1.0-beta-official \
+            --baseline 7.1.1-rc-official \
             --corpus reference/corpus/tsc/testdata/tests/cases \
             --cases "$CASES" --expectation-source ts7-api \
             --mode official --option-strategy aligned --adapter tsrs-async \

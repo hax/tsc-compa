@@ -50,18 +50,23 @@ test("the trusted producer reuses cached TS7 evidence without a Go build", () =>
   expect(workflow).not.toContain("pull_request");
   expect(workflow).not.toContain("secrets:");
   expect(workflow).not.toContain("write");
-  const children = ["official-js-reference", "official-ts71-cli", "official-project-coverage", "official-ts71-transpile"];
+  const children = ["official-js-reference", "official-ts71-cli", "official-project-coverage", "official-ts71-build", "official-ts71-transpile"];
   for (const child of children) {
     expect(workflow).toContain(`uses: ./.github/workflows/${child}.yml`);
     expect(read(`.github/workflows/${child}.yml`)).toMatch(/^  workflow_call:/m);
   }
-  expect(workflow.match(/github.ref == format/g)).toHaveLength(4);
+  expect(workflow.match(/github.ref == format/g)).toHaveLength(5);
   expect(workflow).toContain("uses: ./.github/workflows/official-ts71-transpile.yml");
   const transpile = read(".github/workflows/official-ts71-transpile.yml");
-  expect(transpile).toContain("scripts/reuse-official-ts71-reference.ts transpile");
+  expect(transpile).toContain("--transpile=7.1.1-rc config/evidence/ts71rc/transpile/inventory.json.gz");
   expect(transpile).not.toMatch(/setup-go|go test/);
   expect(workflow).toContain("adapter: ts7-api");
   expect(workflow).not.toContain("inputs.adapter");
+  const cli = read(".github/workflows/official-ts71-cli.yml");
+  expect(cli).toContain("--release rc");
+  expect(cli).toContain("($official | length) == 772");
+  expect(cli).toContain("official-cli/report/observed-output.json");
+  expect(cli).not.toContain("length == 7");
 });
 
 
@@ -83,16 +88,20 @@ test("data writes compare with the current tip on every optimistic push retry", 
 });
 
 
-test("the publisher marks absent TS7 transpile input as a gap instead of zero rows", () => {
+test("the publisher requires RC audit artifacts and publishes only versioned RC evidence", () => {
   const workflow = read(".github/workflows/publish-official-coverage.yml");
   expect(workflow).toContain('gh run download "$RUN_ID" -n official-ts71-transpile -D artifacts/transpile');
-  expect(workflow).toContain("record a publication gap, not zero rows");
+  expect(workflow).toContain('gh run download "$RUN_ID" -n official-build-ts71 -D artifacts/build');
   expect(workflow).toContain('--transpile=5.9.3 artifacts/js-5.9.3/transpile-inventory.json');
   expect(workflow).toContain('--transpile=6.0.3 artifacts/js-6.0.3/transpile-inventory.json');
   expect(workflow).toContain('test -f "artifacts/js-$version/transpile-inventory.json"');
-  expect(workflow).toContain('args+=(--transpile=7.1.0-beta artifacts/transpile/transpile-inventory.json)');
-  expect(workflow).toContain('args+=(--gap=7.1.0-beta official-ts71-transpile "可选官方转译工件未随本次可信运行提供；保留已有快照，不按 0 条计")');
-  expect(workflow).toContain("cached-evidence verifier");
-  expect(workflow).toContain("absence is an explicit publication gap");
+  expect(workflow).toContain('--rc-local=7.1.1-rc config/evidence/ts71rc');
+  expect(workflow).toContain('.coverage.records == 14118');
+  expect(workflow).toContain('.meta.coverage.records == 772');
+  expect(workflow).toContain("RC snapshots are rebuilt from the repository's versioned local evidence");
+  expect(workflow).not.toContain('--program=7.1.0-beta');
+  expect(workflow).not.toContain('--cli-fixture=7.1.0-beta');
+  expect(workflow).not.toContain('--transpile=7.1.0-beta');
+  expect(workflow).not.toContain('--gap=7.1.0-beta');
   expect(workflow).not.toContain("official-js-transpile");
 });

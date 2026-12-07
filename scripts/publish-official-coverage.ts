@@ -17,7 +17,9 @@
 // - `--program 7.1.0-beta <summary.json>`: TS7 CI Program aggregate.
 // - `--local-program 7.1.0-beta <summary.json>`: locked local TS7 Program replay.
 // - `--rc-local 7.1.1-rc <dir>`: locked local RC Program, CLI, Build, Watch and
-//   Transpile evidence, with separate inventories and per-case gap reasons.
+//   Transpile evidence, with separate inventories and per-case gap reasons. It
+//   can be added to a trusted producer build; these snapshots keep producer=null
+//   and never inherit the CI run's provenance.
 // - `cli-report=<dir> --version=7.1.0-beta`: TS7 real-CLI metrics/details.
 //
 // The output is written to a fresh or empty directory so a failed verification
@@ -1139,7 +1141,6 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     candidates.push({ ...programSnapshot(summary, version, generatedAt, workflow, true), producer: null });
   }
   if (options.rcLocal !== undefined) {
-    if (producer !== null) fail("RC local evidence is not a CI producer artifact");
     const { directory } = options.rcLocal;
     candidates.push({ ...programSnapshot(join(directory, "local-program-summary-darwin-arm64.json.gz"), "7.1.1-rc", generatedAt,
       TS71RC_LOCAL_PROGRAM_SOURCE, true), producer: null });

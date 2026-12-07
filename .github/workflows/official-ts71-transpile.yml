@@ -1,4 +1,4 @@
-# Verify the fixed TS7 TranspileRunner reference artifact without rebuilding Go.
+# Verify the fixed TS7 RC TranspileRunner reference artifact without rebuilding Go.
 name: official-ts71-transpile
 
 on:
@@ -20,14 +20,16 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      - name: Verify existing pinned TranspileRunner evidence
+      - name: Verify existing pinned RC TranspileRunner evidence
         run: |
           set -euo pipefail
-          bun scripts/reuse-official-ts71-reference.ts transpile artifacts/transpile-inventory.json
+          bun scripts/publish-official-coverage.ts --out artifacts/validated \
+            --transpile=7.1.1-rc config/evidence/ts71rc/transpile/inventory.json.gz
+          bun -e 'import { readFileSync, writeFileSync } from "node:fs"; import { gunzipSync } from "node:zlib"; const raw = gunzipSync(readFileSync("config/evidence/ts71rc/transpile/inventory.json.gz"), { maxOutputLength: 64 * 1024 * 1024 }); writeFileSync("artifacts/transpile-inventory.json", raw);'
           jq -e '.coverage.sources == 25 and .configuredTests == 28 and .coverage.official == 41 and
             (.records | length) == 41 and all(.records[]; .referenceCheck == "passed" and .coverage.result == "uncovered")' \
             artifacts/transpile-inventory.json
-          echo 'TranspileRunner: 41 cached official output baseline checks passed (28 configured tests); no candidate replay. Coverage incomplete.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'RC TranspileRunner: 41 cached official output baseline checks passed (28 configured tests); no candidate replay. Coverage incomplete.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -250,13 +250,18 @@ export function aggregate(plan: Plan, root: string, publicReport = false) {
 
 function main(): void {
   const [command, ...a] = process.argv.slice(2);
-  if (command === "plan" && a.length === 4) {
-    const [corpus, dir, count, source] = a as [string, string, string, Source];
+  if (command === "plan" && a.length >= 4 && a.length <= 5) {
+    const [corpus, dir, count, source, referenceFlag] = a as [string, string, string, Source, string?];
     if (source !== "official-baseline" && source !== "tsc") throw new Error(`Unknown source: ${source}`);
+    if (referenceFlag !== undefined && !referenceFlag.startsWith("--reference=")) throw new Error("Expected --reference=<baseline>");
+    const referenceId = referenceFlag === undefined ? rcBaseline : publicReferenceId(referenceFlag.slice("--reference=".length));
     const config = loadBaselines();
-    const ref = corpusRefOf(config, findBaseline(config, baseline));
+    const ref = corpusRefOf(config, findBaseline(config, referenceId));
     if (!ref) throw new Error("No pinned corpus");
-    const plan = buildPlan(resolve(corpus), ref, Number(count), source);
+    const selected: Candidate[] = referenceId === rcBaseline
+      ? ["typescript-rc", "bun-1.4.4", "bun-1.4.5", "tsrs"]
+      : [...defaultCandidates];
+    const plan = buildPlan(resolve(corpus), ref, Number(count), source, selected, referenceId);
     mkdirSync(dir, { recursive: true });
     writeJson(join(dir, "plan.json"), plan);
     const include = plan.candidates.flatMap((candidate) => plan.shards.map((shard) => ({ candidate, shard: shard.id, bun: candidate === "bun-1.4.4" ? "1.4.4" : "1.4.5" })));
@@ -292,7 +297,7 @@ function main(): void {
     console.log(markdown);
     if (!summary.complete) process.exitCode = 1;
   } else {
-    throw new Error("full-compatibility.ts plan <corpus> <out> <shards> <official-baseline|tsc> | run <plan.json> <shard> <candidate> <corpus> <out> [binary] | merge <plan.json> <artifacts> <out>");
+    throw new Error("full-compatibility.ts plan <corpus> <out> <shards> <official-baseline|tsc> [--reference=<baseline>] | run <plan.json> <shard> <candidate> <corpus> <out> [binary] | merge <plan.json> <artifacts> <out>");
   }
 }
 

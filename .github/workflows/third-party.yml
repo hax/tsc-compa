@@ -22,8 +22,8 @@ on:
       baseline:
         description: "基线 id（决定语料仓与期望源）"
         type: choice
-        options: ["7.1.0-beta-official", "7.1.0-beta"]
-        default: "7.1.0-beta-official"
+        options: ["7.1.1-rc-official", "7.1.1-rc", "7.1.0-beta-official", "7.1.0-beta"]
+        default: "7.1.1-rc-official"
       limit:
         description: "只跑前 N 例（0 = 全量；非 0 强制评估报告模式）"
         default: "0"
@@ -56,10 +56,10 @@ jobs:
             const corpus = c.corpora[b.corpus];
             if (!corpus) { console.error("unknown corpus: " + b.corpus); process.exit(1); }
             console.log("ref=" + corpus.ref);
-            console.log("corpus=" + (process.env.IN_BASELINE === "7.1.0-beta-official"
-              ? "reference/corpus/tsc/testdata/tests/cases"
-              : "reference/corpus/tests/cases"));
-            console.log("expect=" + (process.env.IN_BASELINE === "7.1.0-beta-official" ? "official-baseline" : "tsc"));
+            console.log("corpus=" + (b.corpus === "strada"
+              ? "reference/corpus/tests/cases"
+              : "reference/corpus/tsc/testdata/tests/cases"));
+            console.log("expect=" + (process.env.IN_BASELINE.endsWith("-official") ? "official-baseline" : "tsc"));
           ' >> "$GITHUB_OUTPUT"
           bun -e '
             const r = require("./config/implementations.json").implementations[process.env.IN_IMPL];
@@ -72,7 +72,7 @@ jobs:
             console.log("source=" + source);
             console.log("pin=" + ((acq.cargo && acq.cargo.git && acq.cargo.git.ref) || (acq.release && acq.release.version) || (acq.npm && acq.npm.version) || ""));
           ' >> "$GITHUB_OUTPUT"
-          # 回归清单按「实现 × 基线」分账；只有官方基线才有官方结果清单。
+          # 历史 ratchet 只绑定原 Beta 基线；RC 没有记录时只出评估报告。
           if [ "$IN_BASELINE" = "7.1.0-beta-official" ]; then
             ENTRY="config/ratchet/$IN_IMPL-$IN_BASELINE.tsv"
             if [ -f "$ENTRY" ]; then

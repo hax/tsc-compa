@@ -66,10 +66,17 @@ test("historical Watch reuse delegates to the same frozen verifier and rejects m
   expect(() => prepareReference("watch", forged)).toThrow("SHA-256 differs");
 });
 
-test("official TS7 workflows do not compile Go, start automatically, or run new upstream probes", () => {
-  for (const [lane, name] of Object.entries({ program: "official-project-coverage", cli: "official-ts71-cli", build: "official-ts71-build", transpile: "official-ts71-transpile" })) {
-    const body = workflow(name);
-    expect(body).toContain(`reuse-official-ts71-reference.ts ${lane} `);
+test("official TS7 workflows reuse RC evidence without Go builds, automatic triggers or new upstream probes", () => {
+  const bodies = Object.fromEntries(["official-project-coverage", "official-ts71-cli", "official-ts71-build", "official-ts71-transpile"]
+    .map((name) => [name, workflow(name)]));
+  expect(bodies["official-project-coverage"]).toContain("reuse-official-ts71-reference.ts program-rc ");
+  expect(bodies["official-ts71-cli"]).toContain("loadRcCliReference");
+  expect(bodies["official-ts71-cli"]).toContain("--release rc");
+  expect(bodies["official-ts71-build"]).toContain("official-ts71-build-inventory.json");
+  expect(bodies["official-ts71-build"]).toContain("--release rc");
+  expect(bodies["official-ts71-transpile"]).toContain("--transpile=7.1.1-rc config/evidence/ts71rc/transpile/inventory.json.gz");
+  for (const [lane, body] of Object.entries(bodies)) {
+    expect(body).not.toContain(`reuse-official-ts71-reference.ts ${lane} `);
     expect(body).not.toMatch(/setup-go|go test|official-(?:cli-)?inventory\.ts generate/);
     expect(body).not.toMatch(/^  (?:pull_request|push|schedule):/m);
   }
