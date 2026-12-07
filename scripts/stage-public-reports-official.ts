@@ -1444,6 +1444,23 @@ function parseGaps(value: unknown): OfficialCoverageGap[] {
   });
 }
 
+function verifySnapshotBindings(snapshots: readonly OfficialCoverageSnapshot[]): void {
+  const ids = new Map<string, string>();
+  const files = new Map<string, string>();
+  const combinations = new Set<string>();
+  for (const snapshot of snapshots) {
+    const combination = `${snapshot.kind}:${snapshot.version}`;
+    const idOwner = ids.get(snapshot.id);
+    if (idOwner !== undefined) fail(`duplicate snapshot ID ${snapshot.id} across ${idOwner} and ${combination}`);
+    if (combinations.has(combination)) fail(`duplicate snapshot kind and version ${combination}`);
+    const fileOwner = files.get(snapshot.evidence.file);
+    if (fileOwner !== undefined) fail(`duplicate evidence file ${snapshot.evidence.file} across ${fileOwner} and ${combination}`);
+    ids.set(snapshot.id, combination);
+    files.set(snapshot.evidence.file, combination);
+    combinations.add(combination);
+  }
+}
+
 export function readOfficialCoverage(sourceDir: string): OfficialCoverageRead {
   const indexPath = join(sourceDir, "index.json");
   const indexStat = lstatSync(indexPath, { throwIfNoEntry: false });
@@ -1461,15 +1478,7 @@ export function readOfficialCoverage(sourceDir: string): OfficialCoverageRead {
   if (!Array.isArray(rawSnapshots)) return fail("index.snapshots must be an array");
   if (rawSnapshots.length > MAX_SNAPSHOTS) return fail(`index contains more than ${MAX_SNAPSHOTS} snapshots`);
   const snapshots = (rawSnapshots as unknown[]).map(parseSnapshot);
-  const ids = new Set<string>();
-  const combinations = new Set<string>();
-  for (const snapshot of snapshots) {
-    if (ids.has(snapshot.id)) fail(`duplicate snapshot ID ${snapshot.id}`);
-    ids.add(snapshot.id);
-    const combination = `${snapshot.kind}:${snapshot.version}`;
-    if (combinations.has(combination)) fail(`duplicate snapshot kind and version ${combination}`);
-    combinations.add(combination);
-  }
+  verifySnapshotBindings(snapshots);
   const evidence = snapshots.map((snapshot) => ({
     file: snapshot.evidence.file,
     bytes: validateEvidence(snapshot, sourceDir),
@@ -2177,8 +2186,10 @@ export function mergeOfficialCoverage(existing: OfficialCoverageIndex, incoming:
   }
   for (const gap of incoming.gaps ?? []) gaps.set(`${gap.kind}:${gap.version}`, gap);
   for (const key of merged.keys()) gaps.delete(key);
-  return { schemaVersion: OFFICIAL_COVERAGE_SCHEMA_VERSION, snapshots: [...merged.values()],
+  const result = { schemaVersion: OFFICIAL_COVERAGE_SCHEMA_VERSION, snapshots: [...merged.values()],
     gaps: [...gaps.values()].sort((a, b) => `${a.kind}:${a.version}`.localeCompare(`${b.kind}:${b.version}`)) };
+  verifySnapshotBindings(result.snapshots);
+  return result;
 }
 
 function writeSnapshotEvidence(targetDir: string, index: OfficialCoverageIndex,
@@ -2237,6 +2248,16 @@ export function writeMergedOfficialCoverage(output: string, incoming: { index: O
 
 const rcPublicationDir = fileURLToPath(new URL("../config/evidence/ts71rc/publication/", import.meta.url));
 
+function verifyEvidenceBytes(snapshot: OfficialCoverageSnapshot, bytes: Buffer): void {
+  if (bytes.byteLength !== snapshot.evidence.bytes || sha256(bytes) !== snapshot.evidence.sha256) {
+    fail(`${snapshot.id} staged evidence length or SHA-256 does not match the index`);
+  }
+}
+
+export function verifyStagedOfficialCoverageEvidence(index: OfficialCoverageIndex, destination: string): void {
+  for (const snapshot of index.snapshots) verifyEvidenceBytes(snapshot, readFileSync(join(destination, snapshot.evidence.file)));
+}
+
 export function stagePublicOfficialCoverage(data: string, output: string): StageOfficialCoverageResult {
   const sourceDir = join(data, "official-coverage");
   let verified: OfficialCoverageRead = {
@@ -2257,6 +2278,13 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(join(destination, "evidence"), { recursive: true });
   writeFileSync(join(destination, "index.json"), json(index));
+  for (const snapshot of index.snapshots) {
+    const bytes = publishedEvidence.get(snapshot.evidence.file)!;
+    if (bytes === undefined) fail(`${snapshot.id} has no staged evidence bytes`);
+    verifyEvidenceBytes(snapshot, bytes);
+    writeFileSync(join(destination, snapshot.evidence.file), bytes);
+  }
+  verifyStagedOfficialCoverageEvidence(index, destination);
   writeFileSync(join(destination, "index.html"), renderOfficialCoveragePage(index, overlay.summary, language, publicCandidateReports(data), rcOverlay.summary));
   writeFileSync(join(destination, scopeFiles.cli), json(ts71CliScope));
   writeFileSync(join(destination, scopeFiles.program), json(ts71ProgramConfigGaps));
@@ -2283,11 +2311,6 @@ export function stagePublicOfficialCoverage(data: string, output: string): Stage
   copyFileSync(new URL("../config/evidence/ts71rc/build-watch/watch-startup.json", import.meta.url), join(destination, scopeFiles.rcWatchStartup));
   writeFileSync(join(destination, scopeFiles.fourSlashTs71Rc), gzipFourSlashEvidence(language.ts71rcReference));
   writeFileSync(join(destination, scopeFiles.fourSlashTs71RcLsp), json(language.ts71rcLsp));
-  for (const snapshot of index.snapshots) {
-    const bytes = publishedEvidence.get(snapshot.evidence.file);
-    if (bytes === undefined) fail(`${snapshot.id} has no staged evidence bytes`);
-    writeFileSync(join(destination, snapshot.evidence.file), bytes!);
-  }
   return {
     snapshots: index.snapshots.length,
     records: index.snapshots.reduce((total, snapshot) => total + snapshot.evidence.records, 0),

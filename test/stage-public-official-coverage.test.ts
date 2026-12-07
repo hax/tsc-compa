@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { buildOfficialCoverageStatus, mergeOfficialCoverage, renderOfficialCoveragePage, stagePublicOfficialCoverage,
-  thirdPartyCandidateStatus, writeMergedOfficialCoverage, type ThirdPartyCandidateReport } from "../scripts/stage-public-reports-official.ts";
+  thirdPartyCandidateStatus, verifyStagedOfficialCoverageEvidence, writeMergedOfficialCoverage, type OfficialCoverageIndex,
+  type ThirdPartyCandidateReport } from "../scripts/stage-public-reports-official.ts";
 import { readFourSlashPublication } from "../scripts/official-fourslash-public.ts";
 import { overlayPublication, rcOverlayPublication, verifyOverlayLedger, verifyRcOverlayLedger } from "../scripts/official-ts71-overlay-public.ts";
 import { OFFICIAL_TRANSPILE_IDS, projectTranspileRows, transpileProjectionSha256 } from "../scripts/official-transpile-reference.ts";
@@ -563,6 +564,31 @@ function withIndex(build: (root: string) => string): string {
   return root;
 }
 
+
+test("cross-source snapshot IDs and evidence paths must stay globally unique", () => {
+  withData((root) => {
+    writeSnapshot(root, snapshot("ts7-cli-rc", "js-reference", "5.9.3", jsCounts), jsRows);
+    expect(() => stagePublicOfficialCoverage(root, join(root, "site"))).toThrow("duplicate snapshot ID ts7-cli-rc");
+    expect(existsSync(join(root, "site", "official-coverage", "ts71rc-cli-dispositions.json"))).toBe(false);
+  });
+  const conflict = snapshot("js-other", "js-reference", "5.9.3", jsCounts);
+  (conflict.evidence as Record<string, unknown>).file = "evidence/ts7-cli-rc.jsonl.gz";
+  expect(() => mergeOfficialCoverage(rcPublication as never,
+    { schemaVersion: 1, snapshots: [conflict] as never, gaps: [] })).toThrow("duplicate evidence file evidence/ts7-cli-rc.jsonl.gz");
+});
+
+test("final staged evidence is read back and checked against index length and SHA-256", () => withData((root) => {
+  stagePublicOfficialCoverage(root, join(root, "site"));
+  const destination = join(root, "site", "official-coverage");
+  const index = JSON.parse(readFileSync(join(destination, "index.json"), "utf8")) as OfficialCoverageIndex;
+  const file = join(destination, "evidence", "ts7-cli-rc.jsonl.gz");
+  const original = readFileSync(file);
+  expect(() => verifyStagedOfficialCoverageEvidence(index, destination)).not.toThrow();
+  writeFileSync(file, "tampered");
+  expect(() => verifyStagedOfficialCoverageEvidence(index, destination)).toThrow("length or SHA-256 does not match the index");
+  writeFileSync(file, original);
+  expect(() => verifyStagedOfficialCoverageEvidence(index, destination)).not.toThrow();
+}));
 
 test("a newer producer wins and a non-empty merged output is refused without deletion", () => {
   const current = snapshot("js-5.9.3", "js-reference", "5.9.3", jsCounts) as unknown as Record<string, unknown>;

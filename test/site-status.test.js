@@ -4,6 +4,28 @@ import { join } from 'node:path';
 
 const read = (path) => readFileSync(join(import.meta.dir, '..', path), 'utf8');
 
+function expectBalancedHtml(html) {
+  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+  const stack = [];
+  for (const [token] of html.matchAll(/<!doctype\s[^>]*>|<!--[\s\S]*?-->|<\/?[a-z][^>]*>/gi)) {
+    if (/^<!(?:doctype|--)/i.test(token)) continue;
+    const match = token.match(/^<(\/?)([a-z][\w-]*)/i);
+    if (!match) continue;
+    const [, closing, rawName] = match;
+    const name = rawName.toLowerCase();
+    if (closing) {
+      if (stack.pop() !== name) throw new Error(`Unexpected closing tag: ${token}`);
+    } else if (!voidTags.has(name) && !token.endsWith('/>')) stack.push(name);
+  }
+  if (stack.length) throw new Error(`Unclosed tags: ${stack.join(', ')}`);
+}
+
+test('the public homepage has balanced HTML tags', () => {
+  const html = read('site/index.html');
+  expectBalancedHtml(html);
+  expect(() => expectBalancedHtml(html.replace('</main>', '</ul></main>'))).toThrow('Unexpected closing tag: </ul>');
+});
+
 test('the public homepage leads with category status instead of an issue or candidate subset', () => {
   const html = read('site/index.html');
   expect(html).toContain('项目完成状态：部分完成');
