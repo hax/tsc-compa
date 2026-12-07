@@ -11,9 +11,9 @@ const root = new URL('https://example.com/tsc-compa/');
 test('overview covers exactly the current public full tuples, without the internal candidates', () => {
   const full = publicCatalog().combinations.filter(({ suite }) => suite.id === 'full');
   const tuples = snapshot.families.flatMap(({ id, versions }) =>
-    versions.map(({ version }) => [id, version, snapshot.reference.id]));
+    versions.flatMap(({ version, references }) => references.map((reference) => [id, version, reference])));
   expect(snapshot.families.map(({ id }) => id)).toEqual(['typescript', 'bun', 'tsrs', 'ts-rust', 'tsz']);
-  expect(tuples).toEqual(full.map(({ candidate, reference }) => [candidate.id, candidate.version, reference.id]));
+  expect(tuples.sort()).toEqual(full.map(({ candidate, reference }) => [candidate.id, candidate.version, reference.id]).sort());
   expect(snapshot.internal.repo).toBe('kazhiramatsu/tsc-rs');
   expect(snapshot.internal.smoke.sha).toBe(implementations.implementations['tsc-rs'].acquisition.cargo.git.ref);
   expect(snapshot.internal.release.tag).toBe('v0.1.0');
@@ -75,6 +75,11 @@ test('renderLatest full summary uses the verified official inventory and counts 
     .toBe('官方 Program 可执行清单已核实为 13,728 个配置；该评测的 5 条计划记录尚未与官方清单逐案对齐。已比较 2 条；跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条。');
   expect(formatFullCoverageNotice({ records: 5, ran: 2, skipped: 1, executionFailures: { crash: 1, timeout: 0 } }))
     .toContain('摘要计数暂不可用');
+  const reference = publicCatalog().combinations.find((row) => row.reference.id === '7.1.1-rc-official').reference;
+  expect(formatFullCoverageNotice({ records: 5, ran: 2, skipped: 1, executionFailures: { crash: 1, timeout: 1 } }, reference))
+    .toBe('TypeScript 7.1.1-rc 官方 Program 可执行清单已核实为 14,118 个配置；该评测的 5 条计划记录尚未与官方清单逐案对齐。已比较 2 条；跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条。');
+  expect(formatFullCoverageNotice({ records: 5, ran: 2, skipped: 1, executionFailures: { crash: 1, timeout: 1 } }, { id: 'unknown' }))
+    .toContain('没有携带可核验的官方 Program 可执行清单分母');
 });
 
 test('overview shows crash and timeout as a subset of failures and preserves historical counts', () => {

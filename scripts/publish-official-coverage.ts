@@ -16,6 +16,8 @@
 // - `js-project-calibration`: same-version ProjectRunner diagnostic replay.
 // - `--program 7.1.0-beta <summary.json>`: TS7 CI Program aggregate.
 // - `--local-program 7.1.0-beta <summary.json>`: locked local TS7 Program replay.
+// - `--rc-local 7.1.1-rc <dir>`: locked local RC Program, CLI, Build, Watch and
+//   Transpile evidence, with separate inventories and per-case gap reasons.
 // - `cli-report=<dir> --version=7.1.0-beta`: TS7 real-CLI metrics/details.
 //
 // The output is written to a fresh or empty directory so a failed verification
@@ -26,8 +28,13 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { gzipSync } from "node:zlib";
-import { TS71_LOCAL_PROGRAM, TS71_LOCAL_PROGRAM_KIND, TS71_LOCAL_PROGRAM_SOURCE } from "./official-ts71-local-program-pins.ts";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { TS71_LOCAL_PROGRAM, TS71_LOCAL_PROGRAM_KIND, TS71_LOCAL_PROGRAM_SOURCE,
+  TS71RC_LOCAL_PROGRAM, TS71RC_LOCAL_PROGRAM_KIND, TS71RC_LOCAL_PROGRAM_SOURCE, TS71RC_PROGRAM_CANDIDATE } from "./official-ts71-local-program-pins.ts";
+import buildLock from "../config/official-ts71-build-inventory.json" with { type: "json" };
+import watchLock from "../config/official-ts71-watch-reference.json" with { type: "json" };
+import { loadRcCliReference } from "./official-cli-evidence.ts";
+import { readPinnedWatchEvidence } from "./official-ts71-watch.ts";
 import { JS_PROJECT_CALIBRATION_PINS, JS_PROJECT_CALIBRATION_SOURCE, jsProjectCalibrationProjectionSha256 } from "./official-js-project-calibration-pins.ts";
 import { JS_PROGRAM_CALIBRATION_KIND, JS_PROGRAM_CALIBRATION_PINS, JS_PROGRAM_CALIBRATION_SOURCE } from "./official-js-program-calibration-pins.ts";
 import { ingestJsProgramCalibration, verifyJsProgramCalibrationRows } from "./official-js-program-calibration.ts";
@@ -44,6 +51,7 @@ const PINS = {
   "5.9.3": { commit: "c63de15a992d37f0d6cec03ac7631872838602cb", tag: "v5.9.3" },
   "6.0.3": { commit: "050880ce59e30b356b686bd3144efe24f875ebc8", tag: "v6.0.3" },
   "7.1.0-beta": { commit: "3e9236361fa97a9e6c685f4833ac457ae2d8c50a", tag: null },
+  "7.1.1-rc": { commit: "75280642094620aaa7fa01077be1f456d0178655", tag: null },
 } as const;
 /** Producer identity is copied from the trusted run; this script never guesses it. */
 export interface OfficialProducerInput {
@@ -56,7 +64,7 @@ export interface OfficialProducerInput {
 
 const WORKFLOW = "official-project-coverage";
 const STAGES = ["input", "invocation", "reference", "diagnostics"] as const;
-const KINDS = ["js-reference", "js-projects-reference", "js-projects-calibration", JS_PROGRAM_CALIBRATION_KIND, "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture"] as const;
+const KINDS = ["js-reference", "js-projects-reference", "js-projects-calibration", JS_PROGRAM_CALIBRATION_KIND, "transpile-reference", "ts7-program", TS71_LOCAL_PROGRAM_KIND, TS71RC_LOCAL_PROGRAM_KIND, "ts7-cli", "ts7-cli-fixture", "ts7-cli-rc", "ts7-build-rc", "ts7-watch-rc"] as const;
 type Kind = (typeof KINDS)[number];
 type Version = keyof typeof PINS;
 type Row = Record<string, unknown>;
@@ -73,6 +81,13 @@ const TS7_CLI_IDENTITY = {
   wrapperSha256: "2219f428a7e55aaf1f7ad85b9b0f0cf5078aeb76ccc9a7c6036c92d48f492ffd",
   sdkSha256: null,
   nativeSha256: "a183b1956edbe7e7d98f2249858eedf2d8a9790809cc4909db1276e202faaa70",
+} as const;
+const TS7RC_CLI_IDENTITY = {
+  adapter: "tsc-cli",
+  version: "7.1.1-rc",
+  wrapperSha256: TS71RC_PROGRAM_CANDIDATE.wrapperSha256,
+  sdkSha256: null,
+  nativeSha256: TS71RC_PROGRAM_CANDIDATE.nativeSha256,
 } as const;
 const TS7_CORPUS = `microsoft/TypeScript@${PINS["7.1.0-beta"].commit}`;
 const TS7_CLI_ADAPTER = "tsc-cli:node_modules/typescript-7-1/bin/tsc";
@@ -95,6 +110,16 @@ const hash = (value: unknown, field: string, nullable = false): string | null =>
 const sha256 = (value: Uint8Array | string): string => createHash("sha256").update(value).digest("hex");
 const readJson = (path: string): unknown => {
   try { return JSON.parse(readFileSync(path, "utf8")); }
+  catch (error) { return fail(`${path} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`); }
+};
+const readMaybeGzip = (path: string): Buffer => {
+  const bytes = readFileSync(path);
+  if (!path.endsWith(".gz")) return bytes;
+  try { return gunzipSync(bytes, { maxOutputLength: 128 * 1024 * 1024 }); }
+  catch (error) { return fail(`${path} is not readable gzip: ${error instanceof Error ? error.message : String(error)}`); }
+};
+const readJsonMaybeGzip = (path: string): unknown => {
+  try { return JSON.parse(readMaybeGzip(path).toString("utf8")); }
   catch (error) { return fail(`${path} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`); }
 };
 /** Reject workflow/artifact URLs and candidate fields at every accepted producer input. */
@@ -203,25 +228,23 @@ type TranspileRecord = { id: string; source: string; configuration: string; kind
   sourceSha256: string | null; baselineSha256: string | null };
 
 function transpileSnapshot(inputPath: string, version: Version, workflowNameOverride?: string) {
-  rejectTransientFile(inputPath);
-  const rawBytes = readFileSync(inputPath);
+  const rawBytes = readMaybeGzip(inputPath);
   const inventory = object(JSON.parse(rawBytes.toString("utf8")), "transpile-inventory.json");
-  const schema = version === "7.1.0-beta" ? "tsc-compa-official-ts71-transpile" : "tsc-compa-official-js-transpile";
+  rejectTransient(inventory, "transpile inventory");
+  const ts7 = version === "7.1.0-beta" || version === "7.1.1-rc";
+  const schema = ts7 ? "tsc-compa-official-ts71-transpile" : "tsc-compa-official-js-transpile";
   if (inventory.schema !== schema || inventory.version !== 1) fail(`${version} transpile inventory has an unexpected schema`);
   const authority = object(inventory.authority, "transpile.authority");
   if (authority.category !== "transpile") fail("transpile inventory is not in the official transpile category");
   const pin = PINS[version];
-  const corpus = version === "7.1.0-beta" ? authority : object(authority.corpus, "transpile.authority.corpus");
+  const corpus = ts7 ? authority : object(authority.corpus, "transpile.authority.corpus");
   if (corpus.commit !== pin.commit || corpus.version !== version) fail("transpile inventory does not use the pinned corpus");
-  const runnerSha256 = version === "7.1.0-beta"
-    ? null : hash(authority.runnerSha256, "transpile.authority.runnerSha256")!;
-  const transpileSourceSha256 = version === "7.1.0-beta"
-    ? hash(authority.sourceSha, "transpile.authority.sourceSha")! : null;
+  const runnerSha256 = ts7 ? null : hash(authority.runnerSha256, "transpile.authority.runnerSha256")!;
+  const transpileSourceSha256 = ts7 ? hash(authority.sourceSha, "transpile.authority.sourceSha")! : null;
   if (transpileSourceSha256 !== null && transpileSourceSha256 !== TS7_TRANSPILE_SOURCE_SHA256) {
     fail("TS7 transpile inventory is not the pinned TranspileBaselineRunner source");
   }
-  if (version === "7.1.0-beta" &&
-      sha256(rawBytes) !== OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].inventorySha256) {
+  if (ts7 && sha256(rawBytes) !== OFFICIAL_TRANSPILE_REFERENCE[version].inventorySha256) {
     fail("TS7 transpile inventory bytes are not the pinned cached member");
   }
   const rawSources = inventory.sources;
@@ -249,7 +272,7 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
     if (configuration.length === 0 || /[\u0000-\u001f]/.test(configuration)) fail(`${id} has an unsafe configuration`);
     if (id !== `${source}#${configuration}:${kind}`) fail(`${id} does not match its source, configuration and output kind`);
     const rowSourceSha = row.sourceSha256 === undefined ? null : hash(row.sourceSha256, `${id}.sourceSha256`);
-    if (version === "7.1.0-beta") {
+    if (ts7) {
       if (rowSourceSha === null) fail(`${id} lacks its source hash`);
       const previous = sourceHashes.get(source);
       if (previous !== undefined && previous !== rowSourceSha) fail(`${id} source hash does not match its source`);
@@ -270,7 +293,7 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
     if (status !== "passed" && status !== "failed" && status !== "not-verified") fail(`${id} has an unknown official output-baseline status`);
     const baselineSha256 = row.baselineSha256 === undefined || row.baselineSha256 === null
       ? null : hash(row.baselineSha256, `${id}.baselineSha256`)!;
-    if (status === "passed" && version === "7.1.0-beta" && baselineSha256 === null) {
+    if (status === "passed" && ts7 && baselineSha256 === null) {
       fail(`${id} passed without a baseline hash`);
     }
     return { id, source, configuration, kind: kind as "js" | "declaration", officialTest, coverage,
@@ -293,9 +316,9 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
-  if (version === "7.1.0-beta") {
+  if (ts7) {
     let expectedProjection: string;
-    try { expectedProjection = lockedTranspileProjectionSha256(); }
+    try { expectedProjection = lockedTranspileProjectionSha256(version); }
     catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
     if (transpileProjectionSha256(records as unknown as Row[]) !== expectedProjection) {
       fail("TS7 transpile inventory projection does not match the cached official member");
@@ -322,7 +345,7 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
     kind: "transpile-reference" as const, version,
     label: `TypeScript ${version} · 官方 TranspileRunner 输出基线（参考）`,
     source: sourceFor(version, runnerSha256, sourceWorkflow(workflowNameOverride,
-      version === "7.1.0-beta" ? "official-ts71-transpile" : "official-js-reference")),
+      version === "7.1.1-rc" ? "local-ts71rc-transpile" : version === "7.1.0-beta" ? "official-ts71-transpile" : "official-js-reference")),
     categories: [{ name: "transpile", instances: records.length }],
     counts: { enumeratedInstances: records.length, comparedInstances: 0, uncoveredInstances: records.length },
     referenceOutcomes: { passed, failed, notRun },
@@ -330,6 +353,7 @@ function transpileSnapshot(inputPath: string, version: Version, workflowNameOver
     rows: records.sort((a, b) => a.id.localeCompare(b.id)),
     transpileSourceSha256,
     release: version === "7.1.0-beta" ? OFFICIAL_TRANSPILE_REFERENCE["7.1.0-beta"].release : null,
+    localRelease: version === "7.1.1-rc" ? OFFICIAL_TRANSPILE_REFERENCE["7.1.1-rc"].local : null,
     referenceSourceSha256: transpileSourceSha256,
   };
 }
@@ -402,7 +426,7 @@ function validateProjectDiagnostic(value: unknown, field: string, depth = 0): vo
   for (const [i, related] of array(item.related, `${field}.related`).entries()) validateProjectDiagnostic(related, `${field}.related[${i}]`, depth + 1);
 }
 
-function jsProjectCalibration(path: string, version: Exclude<Version, "7.1.0-beta">, generatedAt: string) {
+function jsProjectCalibration(path: string, version: Exclude<Version, "7.1.0-beta" | "7.1.1-rc">, generatedAt: string) {
   const bytes = readFileSync(path);
   const report = object(JSON.parse(bytes.toString("utf8")), "ProjectRunner calibration");
   const pin = JS_PROJECT_CALIBRATION_PINS[version];
@@ -477,7 +501,7 @@ function coverageOf(value: unknown, id: string): Row {
   return coverage;
 }
 
-function calibrationCoverage(input: { kind: "ts7-program" | "ts7-cli" | "js-projects-calibration"; version: Version; label: string;
+function calibrationCoverage(input: { kind: Kind; version: Version; label: string;
   runnerSha256: string | null; categories: unknown; counts: Record<string, number | Record<string, number>>;
   rows: unknown[]; generatedAt: string; candidate: OfficialCandidateIdentity | null; selfCalibrationStatus: "verified" | "unverifiable" | null;
   workflow?: string; fixture?: { rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
@@ -552,7 +576,7 @@ function calibrationCoverage(input: { kind: "ts7-program" | "ts7-cli" | "js-proj
   };
 }
 
-function candidateIdentity(summary: Record<string, unknown>, local: boolean): CandidateIdentity | null {
+function candidateIdentity(summary: Record<string, unknown>, local: boolean, referenceVersion: Version): CandidateIdentity | null {
   if (summary.evidence === undefined) return null;
   const evidence = object(summary.evidence, "summary.evidence");
   const rawCandidate = evidence.candidate;
@@ -563,7 +587,7 @@ function candidateIdentity(summary: Record<string, unknown>, local: boolean): Ca
   const wrapperSha256 = hash(candidate.wrapperSha256, "summary.evidence.candidate.wrapperSha256")!;
   const sdkSha256 = hash(candidate.sdkSha256, "summary.evidence.candidate.sdkSha256")!;
   const nativeSha256 = hash(candidate.nativeSha256, "summary.evidence.candidate.nativeSha256")!;
-  const pin = local ? TS71_LOCAL_PROGRAM.candidate : TS7_IDENTITY;
+  const pin = local ? (referenceVersion === "7.1.1-rc" ? TS71RC_LOCAL_PROGRAM.candidate : TS71_LOCAL_PROGRAM.candidate) : TS7_IDENTITY;
   if (adapter !== pin.adapter || version !== pin.version || wrapperSha256 !== pin.wrapperSha256 ||
       sdkSha256 !== pin.sdkSha256 || nativeSha256 !== pin.nativeSha256) {
     fail(`Program summary candidate identity does not match the pinned TS7 npm ${local ? TS71_LOCAL_PROGRAM.platform : "Linux/x64"} reference`);
@@ -572,11 +596,15 @@ function candidateIdentity(summary: Record<string, unknown>, local: boolean): Ca
 }
 
 function programSnapshot(inputPath: string, version: Version, generatedAt: string, workflowNameOverride?: string, local = false) {
-  rejectTransientFile(inputPath);
-  const raw = local ? readFileSync(inputPath) : null;
-  if (raw !== null && sha256(raw) !== TS71_LOCAL_PROGRAM.summarySha256) fail("local Program aggregate does not match the fixed replay");
+  const raw = local ? readMaybeGzip(inputPath) : null;
+  if (raw === null) rejectTransientFile(inputPath);
+  else if (/https:\/\/github\.com\/[^\s"]+\/actions\/runs\/\d+|https:\/\/[^\s"]+\/actions\/artifacts\/\d+/.test(raw.toString("utf8"))) {
+    fail("local Program aggregate contains a temporary workflow or artifact URL");
+  }
+  const expectedSummary = version === "7.1.1-rc" ? TS71RC_LOCAL_PROGRAM.summarySha256 : TS71_LOCAL_PROGRAM.summarySha256;
+  if (raw !== null && sha256(raw) !== expectedSummary) fail("local Program aggregate does not match the fixed replay");
   const summary = object(raw === null ? readJson(inputPath) : JSON.parse(raw.toString("utf8")), "summary.json");
-  const candidate = candidateIdentity(summary, local);
+  const candidate = candidateIdentity(summary, local, version);
   if (local && candidate === null) fail("local Program aggregate requires the pinned compiler identity");
   const selfCalibrationStatus = candidate === null ? "unverifiable" as const : "verified" as const;
   const inventory = object(summary.summary, "summary.summary");
@@ -610,7 +638,8 @@ function programSnapshot(inputPath: string, version: Version, generatedAt: strin
     uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage, count(stages[stage], `coverage.byStage.${stage}`)])),
   };
   const runnerExclusions = summary.runnerExclusions === undefined ? null : array(summary.runnerExclusions, "summary.runnerExclusions");
-  const exclusionCounts = runnerExclusions === null ? null : verifyPinnedProgramScope(runnerExclusions, rows, categories);
+  const exclusionCounts = runnerExclusions === null ? null : verifyPinnedProgramScope(runnerExclusions, rows, categories,
+    version as "7.1.0-beta" | "7.1.1-rc");
   if (exclusionCounts !== null && (exclusionCounts.sources !== count(inventory.runnerSkippedSources, "summary.runnerSkippedSources") ||
       exclusionCounts.configurations !== counts.executionGatedInstances)) fail("Program exclusion totals contradict the runner summary");
   if (summary.executableCategories !== undefined && (exclusionCounts === null ||
@@ -618,10 +647,11 @@ function programSnapshot(inputPath: string, version: Version, generatedAt: strin
     fail("Program executable categories contradict the pinned runner evidence");
   }
   if (local && exclusionCounts === null) fail("local Program aggregate lacks the official exclusions");
+  const localKind = version === "7.1.1-rc" ? TS71RC_LOCAL_PROGRAM_KIND : TS71_LOCAL_PROGRAM_KIND;
   const snapshot = calibrationCoverage({
-    kind: "ts7-program", ...(local ? { kindOverride: TS71_LOCAL_PROGRAM_KIND } : {}), version,
-    label: local ? "TypeScript 7.1.0-beta · 官方 Program（macOS arm64 本地自校准）"
-      : "TypeScript 7.1.0-beta · 官方 Program（自校准与测试器覆盖）",
+    kind: "ts7-program", ...(local ? { kindOverride: localKind } : {}), version,
+    label: local ? `TypeScript ${version} · 官方 Program（macOS arm64 本地自校准）`
+      : `TypeScript ${version} · 官方 Program（自校准与测试器覆盖）`,
     runnerSha256: null, categories, counts, rows, generatedAt, candidate, selfCalibrationStatus,
     workflow: sourceWorkflow(workflowNameOverride, "official-project-coverage"),
   });
@@ -799,6 +829,169 @@ function cliSnapshot(inputDir: string, version: Version, generatedAt: string, wo
   });
 }
 
+const publicReason = (value: string): string => value.replace(/(?:\/Users|\/private|\/tmp)\/[^\s"]+/g, "[local path]");
+
+function rcCliSnapshot(directory: string, generatedAt: string) {
+  const { lock } = loadRcCliReference();
+  const replay = lock.replay!;
+  if (replay === undefined) fail("RC CLI publication has no locked replay");
+  const dispositionsPath = join(directory, "dispositions.json");
+  const detailsPath = join(directory, "details.json.gz");
+  const dispositionsBytes = readFileSync(dispositionsPath);
+  const detailsBytes = readMaybeGzip(detailsPath);
+  if (sha256(dispositionsBytes) !== replay.dispositions.sha256 || sha256(detailsBytes) !== replay.details.rawSha256) {
+    fail("RC CLI replay bytes do not match the repository lock");
+  }
+  const dispositions = object(JSON.parse(dispositionsBytes.toString("utf8")), "RC CLI dispositions");
+  const expectedCases = array(dispositions.cases, "RC CLI dispositions.cases").map((entry, index) => {
+    const row = object(entry, `RC CLI dispositions.cases[${index}]`);
+    return { id: text(row.id, `RC CLI dispositions.cases[${index}].id`),
+      kind: text(row.kind, `RC CLI dispositions.cases[${index}].kind`),
+      disposition: text(row.disposition, `RC CLI dispositions.cases[${index}].disposition`) };
+  });
+  const details = array(JSON.parse(detailsBytes.toString("utf8")), "RC CLI details");
+  if (details.length !== expectedCases.length || details.length !== replay.summary.records) fail("RC CLI replay does not cover the complete official inventory");
+  const rows = details.map((value, index) => {
+    const row = object(value, `RC CLI details[${index}]`);
+    const id = text(row.id, `RC CLI details[${index}].id`);
+    const disposition = expectedCases[index]!;
+    if (id !== disposition.id) fail(`RC CLI details are reordered or duplicated at ${id}`);
+    const rawCoverage = coverageOf(row.coverage, id);
+    const coverage = typeof rawCoverage.reason === "string" ? { ...rawCoverage, reason: publicReason(rawCoverage.reason) } : rawCoverage;
+    if (coverage.result !== "compared") return { id, coverage };
+    const comparison = object(row.comparison, `${id}.comparison`);
+    const verdict = text(comparison.compatibility, `${id}.comparison.compatibility`);
+    if (verdict !== "pass" && verdict !== "fail") fail(`${id} has no RC CLI diagnostic verdict`);
+    return { id, coverage, verdict };
+  });
+  const categories = ["check", "build", "watch"].map((name) => ({
+    name, instances: count(lock.inventory.summary.byKind[name as "check" | "build" | "watch"], `RC CLI ${name} inventory`),
+  }));
+  const counts = {
+    enumeratedInstances: replay.summary.records, executionGatedInstances: 0, plannedInstances: replay.summary.records,
+    restoredInstances: replay.summary.restored, executedInstances: replay.summary.executed,
+    comparedInstances: replay.summary.diagnosticCompared, configurationRejectedInstances: 0,
+    crashedInstances: 0, timedOutInstances: 0, uncoveredInstances: replay.summary.records - replay.summary.diagnosticCompared,
+    uncoveredByStage: Object.fromEntries(STAGES.map((stage) => [stage,
+      rows.filter((row) => row.coverage.result === "uncovered" && row.coverage.stage === stage).length])),
+  };
+  const snapshot = calibrationCoverage({ kind: "ts7-cli-rc", version: "7.1.1-rc",
+    label: "TypeScript 7.1.1-rc · 真实 CLI 校准与完整调用清单",
+    runnerSha256: null, categories, counts, rows, generatedAt, candidate: TS7RC_CLI_IDENTITY,
+    selfCalibrationStatus: "verified", workflow: "local-ts71rc-cli-replay" });
+  const metadata = new Map(expectedCases.map((entry) => [entry.id, entry]));
+  return { ...snapshot,
+    rows: snapshot.rows.map((row) => ({ ...row, officialKind: metadata.get(row.id)!.kind, disposition: metadata.get(row.id)!.disposition })),
+    cliLayers: { ...replay.summary, dispositionsSha256: replay.dispositions.sha256,
+      detailsSha256: replay.details.rawSha256, fixtureManifestSha256: replay.candidate.fixtureManifestSha256 } };
+}
+
+function rcBuildSnapshot(directory: string, generatedAt: string) {
+  const path = join(directory, "build-replay.json.gz");
+  const raw = readMaybeGzip(path);
+  if (sha256(raw) !== buildLock.rc.replay.evidenceSha256) fail("RC Build replay differs from the repository lock");
+  const replay = object(JSON.parse(raw.toString("utf8")), "RC Build replay");
+  if (replay.release !== "rc" || replay.runnerCommit !== PINS["7.1.1-rc"].commit || replay.inventorySha256 !== buildLock.rc.inventorySha256) {
+    fail("RC Build replay identity differs from its inventory");
+  }
+  const records = array(replay.cases, "RC Build replay.cases");
+  const rows = records.map((value, index) => {
+    const row = object(value, `RC Build case ${index}`);
+    const id = text(row.id, `RC Build case ${index}.id`);
+    if (row.status === "diagnostics-and-emit") {
+      const diagnostics = object(row.diagnostics, `${id}.diagnostics`);
+      const emit = object(row.emit, `${id}.emit`);
+      const sequence = row.buildSequence === undefined ? null : object(row.buildSequence, `${id}.buildSequence`);
+      const pass = diagnostics.equal === true && emit.scopedEqual === true &&
+        (sequence === null || sequence.observedPhasesEqual === true);
+      return { id, coverage: { result: "compared", restored: true, executed: true }, verdict: pass ? "pass" as const : "fail" as const };
+    }
+    if (row.status === "partial") {
+      const reason = row.reason ?? row.emitGap ?? object(row.diagnostics, `${id}.diagnostics`).reason;
+      return { id, coverage: { result: "uncovered", stage: "diagnostics", restored: true, executed: true,
+        reason: text(reason, `${id}.reason`) } };
+    }
+    if (row.status === "uncovered") {
+      return { id, coverage: { result: "uncovered", stage: "input", restored: false, executed: false,
+        reason: text(row.reason, `${id}.reason`) } };
+    }
+    return fail(`${id} has an unsupported RC Build outcome ${String(row.status)}`);
+  });
+  const compared = rows.filter((row) => row.coverage.result === "compared").length;
+  const partial = rows.filter((row) => row.coverage.result === "uncovered" && row.coverage.stage === "diagnostics").length;
+  const inputGap = rows.filter((row) => row.coverage.result === "uncovered" && row.coverage.stage === "input").length;
+  if (records.length !== buildLock.rc.replay.total || replay.restored !== 68 || replay.executed !== 68 ||
+      replay.diagnosticsAndEmit !== compared || replay.partial !== partial || replay.uncovered !== inputGap ||
+      replay.crashed !== 0 || replay.timedOut !== 0 || compared !== 53 || partial !== 15 || inputGap !== 232) {
+    fail("RC Build replay totals contradict its per-case evidence");
+  }
+  const counts = {
+    enumeratedInstances: records.length, executionGatedInstances: 0, plannedInstances: records.length,
+    restoredInstances: 68, executedInstances: 68, comparedInstances: compared,
+    configurationRejectedInstances: 0, crashedInstances: 0, timedOutInstances: 0,
+    uncoveredInstances: partial + inputGap,
+    uncoveredByStage: { input: inputGap, invocation: 0, reference: 0, diagnostics: partial },
+  };
+  const snapshot = calibrationCoverage({ kind: "ts7-build-rc", version: "7.1.1-rc",
+    label: "TypeScript 7.1.1-rc · Build 诊断、产物与序列回放",
+    runnerSha256: null, categories: [{ name: "build", instances: records.length }], counts, rows, generatedAt,
+    candidate: TS7RC_CLI_IDENTITY, selfCalibrationStatus: "verified", workflow: "local-ts71rc-build-replay" });
+  return { ...snapshot, buildLayers: {
+    rawEvidenceSha256: buildLock.rc.replay.evidenceSha256, compressedSha256: buildLock.rc.replay.compressedSha256,
+    executed: 68, diagnosticsAndEmit: compared, partial, inputGap,
+    buildSequencesExecuted: count(replay.buildSequencesExecuted, "RC Build sequences executed"),
+    buildSequencesMatchingObservedPhases: count(replay.buildSequencesMatchingObservedPhases, "RC Build matching sequences"),
+    diagnosticsCompared: count(replay.diagnosticsCompared, "RC Build diagnosticsCompared"),
+    diagnosticsEqual: count(replay.diagnosticsEqual, "RC Build diagnosticsEqual"),
+    scopedEmitEqual: count(replay.scopedEmitEqual, "RC Build scopedEmitEqual"),
+    coherentScopedMatches: count(replay.coherentScopedMatches, "RC Build coherentScopedMatches"),
+  } };
+}
+
+function rcWatchSnapshot(directory: string, generatedAt: string) {
+  const reference = readPinnedWatchEvidence("rc");
+  const startupBytes = readFileSync(join(directory, "watch-startup.json"));
+  if (sha256(startupBytes) !== watchLock.rc.startup.evidenceSha256) fail("RC Watch startup report differs from the repository lock");
+  const startup = object(JSON.parse(startupBytes.toString("utf8")), "RC Watch startup");
+  if (startup.release !== "rc" || startup.runnerCommit !== PINS["7.1.1-rc"].commit ||
+      reference.officialInstances !== watchLock.rc.officialInstances || reference.referenceMatched !== reference.officialInstances ||
+      reference.phases !== watchLock.rc.phases || reference.candidateExecuted !== 0 || reference.compared !== 0) {
+    fail("RC Watch reference or startup identity differs");
+  }
+  const records = array(startup.records, "RC Watch startup.records");
+  const rows = records.map((value, index) => {
+    const row = object(value, `RC Watch startup.records[${index}]`);
+    const id = text(row.id, `RC Watch startup.records[${index}].id`);
+    if (row.status === "compared") {
+      const pass = row.equal === true && row.sameExit === true && row.sameTerminal === true && row.sameFiles === true;
+      return { id, coverage: { result: "compared", restored: true, executed: true }, verdict: pass ? "pass" as const : "fail" as const };
+    }
+    if (row.status === "uncovered") {
+      return { id, coverage: { result: "uncovered", stage: "invocation", restored: false, executed: false,
+        reason: text(row.reason, `${id}.reason`) } };
+    }
+    return fail(`${id} has an unsupported RC Watch outcome ${String(row.status)}`);
+  });
+  if (records.length !== watchLock.rc.officialInstances || startup.restored !== 3 || startup.executed !== 3 ||
+      startup.compared !== 3 || startup.matched !== 3 || startup.lifecycleCompared !== 0 || startup.uncovered !== 104 ||
+      startup.crashed !== 0 || startup.timedOut !== 0) fail("RC Watch startup totals contradict its per-case evidence");
+  const counts = {
+    enumeratedInstances: records.length, executionGatedInstances: 0, plannedInstances: records.length,
+    restoredInstances: 3, executedInstances: 3, comparedInstances: 3,
+    configurationRejectedInstances: 0, crashedInstances: 0, timedOutInstances: 0, uncoveredInstances: 104,
+    uncoveredByStage: { input: 0, invocation: 104, reference: 0, diagnostics: 0 },
+  };
+  const snapshot = calibrationCoverage({ kind: "ts7-watch-rc", version: "7.1.1-rc",
+    label: "TypeScript 7.1.1-rc · Watch 参考阶段与启动前命令",
+    runnerSha256: reference.authority.runnerSha256, categories: [{ name: "watch", instances: records.length }],
+    counts, rows, generatedAt, candidate: TS7RC_CLI_IDENTITY, selfCalibrationStatus: "verified", workflow: "local-ts71rc-watch-replay" });
+  return { ...snapshot, watchLayers: {
+    referenceMatched: reference.referenceMatched, referencePhases: reference.phases,
+    lifecycleCompared: 0, startupCompared: 3, uncovered: 104,
+    referenceEvidenceSha256: watchLock.rc.evidenceSha256, startupEvidenceSha256: watchLock.rc.startup.evidenceSha256,
+  } };
+}
+
 const rowsEnumerated = (categories: readonly { instances: number }[]): number =>
   categories.reduce((total, category) => total + category.instances, 0);
 
@@ -878,6 +1071,7 @@ export interface OfficialCoverageBuildOptions {
   localProgram?: { version: Version; summary: string };
   cli?: { version: Version; directory: string; workflow?: string };
   cliFixture?: { version: Version; report: string; libs: string; workflow?: string };
+  rcLocal?: { version: "7.1.1-rc"; directory: string };
   transpile?: { version: Version; inventory: string; workflow?: string }[];
   gaps?: OfficialCoverageGapInput[];
   generatedAt?: string;
@@ -897,7 +1091,8 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     fixture: { kind: "fixture-libs"; rawManifestSha256: string; manifestSha256: string; syntheticLibSha256: string;
       delivered: number; scope: string } | null;
     rows: unknown[]; generatedAt?: string; producer: OfficialProducerInput | null;
-    transpileSourceSha256?: string | null; release?: unknown; referenceSourceSha256?: string | null;
+    transpileSourceSha256?: string | null; release?: unknown; localRelease?: unknown; referenceSourceSha256?: string | null;
+    cliLayers?: Record<string, unknown>; buildLayers?: Record<string, unknown>; watchLayers?: Record<string, unknown>;
     projectCalibrationEvidence?: OfficialCoverageSnapshot["projectCalibrationEvidence"];
     jsProgramCalibrationEvidence?: OfficialCoverageSnapshot["jsProgramCalibrationEvidence"];
     runnerExclusions?: { sources: number; configurations: number };
@@ -907,7 +1102,7 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   const generatedAt = options.generatedAt === undefined ? new Date().toISOString() : timestamp(options.generatedAt, "generatedAt");
   const producer = options.producer === undefined ? null : parseProducerInput(options.producer);
   for (const input of options.jsInventory ?? []) {
-    if (input.version === "7.1.0-beta") fail("JS reference inventory requires TS 5.9.3 or 6.0.3");
+    if (input.version !== "5.9.3" && input.version !== "6.0.3") fail("JS reference inventory requires TS 5.9.3 or 6.0.3");
     const snapshot = jsReference(input.directory, input.version, input.workflow);
     candidates.push({ ...snapshot, generatedAt, producer });
   }
@@ -916,18 +1111,18 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
     candidates.push({ ...snapshot, generatedAt, producer });
   }
   for (const input of options.jsProjects ?? []) {
-    if (input.version === "7.1.0-beta") fail("JS ProjectRunner requires TS 5.9.3 or 6.0.3");
+    if (input.version !== "5.9.3" && input.version !== "6.0.3") fail("JS ProjectRunner requires TS 5.9.3 or 6.0.3");
     const snapshot = jsProjects(input.file, input.version, input.workflow);
     candidates.push({ ...snapshot, generatedAt, producer });
   }
   for (const input of options.jsProjectCalibration ?? []) {
     const { version } = input;
-    if (version === "7.1.0-beta") return fail("JS ProjectRunner calibration requires TS 5.9.3 or 6.0.3");
+    if (version !== "5.9.3" && version !== "6.0.3") return fail("JS ProjectRunner calibration requires TS 5.9.3 or 6.0.3");
     if (producer !== null) fail("ProjectRunner calibration is fixed local evidence, not a CI producer artifact");
     candidates.push({ ...jsProjectCalibration(input.file, version, generatedAt), producer: null });
   }
   for (const input of options.jsProgramCalibration ?? []) {
-    if (input.version === "7.1.0-beta") fail("JS Program calibration requires TS 5.9.3 or 6.0.3");
+    if (input.version !== "5.9.3" && input.version !== "6.0.3") fail("JS Program calibration requires TS 5.9.3 or 6.0.3");
     if (producer !== null) fail("JS Program calibration is fixed local evidence, not a CI producer artifact");
     if (input.version !== input.input.version) fail("JS Program version disagrees with its evidence input");
     candidates.push({ ...jsProgramCalibration(input.input, generatedAt), producer: null });
@@ -938,9 +1133,21 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
   }
   if (options.localProgram !== undefined) {
     const { version, summary } = options.localProgram;
-    if (version !== "7.1.0-beta") fail("local Program summary requires TS 7.1.0-beta");
+    if (version !== "7.1.0-beta" && version !== "7.1.1-rc") fail("local Program summary requires TS 7.1.0-beta or 7.1.1-rc");
     if (producer !== null) fail("local Program replay is not a CI producer artifact");
-    candidates.push({ ...programSnapshot(summary, version, generatedAt, TS71_LOCAL_PROGRAM_SOURCE, true), producer: null });
+    const workflow = version === "7.1.1-rc" ? TS71RC_LOCAL_PROGRAM_SOURCE : TS71_LOCAL_PROGRAM_SOURCE;
+    candidates.push({ ...programSnapshot(summary, version, generatedAt, workflow, true), producer: null });
+  }
+  if (options.rcLocal !== undefined) {
+    if (producer !== null) fail("RC local evidence is not a CI producer artifact");
+    const { directory } = options.rcLocal;
+    candidates.push({ ...programSnapshot(join(directory, "local-program-summary-darwin-arm64.json.gz"), "7.1.1-rc", generatedAt,
+      TS71RC_LOCAL_PROGRAM_SOURCE, true), producer: null });
+    candidates.push({ ...rcCliSnapshot(join(directory, "cli"), generatedAt), producer: null });
+    candidates.push({ ...rcBuildSnapshot(join(directory, "build-watch"), generatedAt), producer: null });
+    candidates.push({ ...rcWatchSnapshot(join(directory, "build-watch"), generatedAt), producer: null });
+    candidates.push({ ...transpileSnapshot(join(directory, "transpile", "inventory.json.gz"), "7.1.1-rc",
+      "local-ts71rc-transpile"), generatedAt, producer: null });
   }
   if (options.cli !== undefined) {
     if (options.cli.version !== "7.1.0-beta") fail("TS7 CLI report requires TS 7.1.0-beta");
@@ -977,8 +1184,9 @@ export function buildOfficialCoverage(options: OfficialCoverageBuildOptions): {
       snapshot.kind === "js-projects-calibration" ? `js-projects-calibration-${snapshot.version}` :
       snapshot.kind === JS_PROGRAM_CALIBRATION_KIND ? `${JS_PROGRAM_CALIBRATION_KIND}-${snapshot.version}` :
       snapshot.kind === "transpile-reference" ? `transpile-${snapshot.version}` :
-      (snapshot.kind === "ts7-program" || snapshot.kind === TS71_LOCAL_PROGRAM_KIND) ? snapshot.kind :
-      snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" : "ts7-cli";
+      (snapshot.kind === "ts7-program" || snapshot.kind === TS71_LOCAL_PROGRAM_KIND || snapshot.kind === TS71RC_LOCAL_PROGRAM_KIND) ? snapshot.kind :
+      snapshot.kind === "ts7-cli-fixture" ? "ts7-cli-fixture" :
+      snapshot.kind === "ts7-cli-rc" || snapshot.kind === "ts7-build-rc" || snapshot.kind === "ts7-watch-rc" ? snapshot.kind : "ts7-cli";
     const records = snapshot.rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
     const bytes = gzipSync(Buffer.from(records));
     return { id, snapshot, rowCount: snapshot.rows.length, bytes, sha256: sha256(bytes), records };
@@ -1093,6 +1301,10 @@ function main(args: string[]): void {
     else if (name === "--js-project-calibration") (options.jsProjectCalibration ??= []).push({ version: versionValue, file: path });
     else if (name === "--program") options.program = { version: versionValue, summary: path };
     else if (name === "--local-program") options.localProgram = { version: versionValue, summary: path };
+    else if (name === "--rc-local") {
+      if (versionValue !== "7.1.1-rc") fail("RC local evidence requires TS 7.1.1-rc");
+      options.rcLocal = { version: "7.1.1-rc", directory: path };
+    }
     else if (name === "--cli") options.cli = { version: versionValue, directory: path };
     else if (name === "--transpile") (options.transpile ??= []).push({ version: versionValue, inventory: path });
     else if (name === "--cli-fixture") {

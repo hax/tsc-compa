@@ -26,7 +26,7 @@ function fixture(run: (root: string) => void): void {
 
 function writeShard(root: string, plan: ReturnType<typeof buildPlan>, index: number, tweak?: "duplicate" | "crash" | "mixed" | "failures" | "unclassified") {
   const shard = plan.shards[index]!;
-  const dir = join(root, `full-typescript-${shard.id}`);
+  const dir = join(root, `full-${plan.candidates[0]}-${shard.id}`);
   mkdirSync(dir, { recursive: true });
   const ids = shard.units.map(({ id }) => id);
   const records = shard.units.flatMap(({ records }) => records.map((id) => ({ id, status: id.endsWith(".tsx") ? "skip" : "ran" })));
@@ -46,7 +46,7 @@ function writeShard(root: string, plan: ReturnType<typeof buildPlan>, index: num
   write("details.json", records);
   write("metrics.json", {
     meta: { manifest: { selectedIdsSha256: sha256(JSON.stringify(ids)) }, selectedCases: ids.length,
-      baseline: "7.1.0-beta-official", corpusRef, expectationSource: "official-baseline", options: { strategy: "aligned" },
+      baseline: plan.reference ?? "7.1.0-beta-official", corpusRef, expectationSource: "official-baseline", options: { strategy: "aligned" },
       adapter: "tsc-cli:/tool", verdictEligible: true, executionFailures,
       tools: { runner: "Bun", platform: "linux/x64", reference: tool, candidate: tweak === "mixed" ? { ...tool, sha256: "different" } : tool },
     },
@@ -139,6 +139,19 @@ test("Actions Markdown and Step Summary count skipped, crash and timeout through
   });
 });
 
+
+test("Actions Markdown and Step Summary dispatch RC coverage by Plan.reference", () => {
+  fixture((root) => {
+    const plan = buildPlan(root, corpusRef, 1, "official-baseline", ["typescript-rc"], "7.1.1-rc-official");
+    writeShard(root, plan, 0, "failures");
+    const result = mergeSummary(root, plan, "rc");
+    expect(result.status).toBe(1);
+    expect(result.step).toBe(result.markdown);
+    expect(result.markdown).toContain("TypeScript 7.1.1-rc 官方 Program 可执行清单已核实为 14,118 个配置");
+    expect(result.markdown).toContain("跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条");
+    expect(result.markdown).not.toContain("13,728");
+  });
+});
 
 test("Actions Markdown keeps unclosed failure counts unavailable instead of inventing a total", () => {
   fixture((root) => {

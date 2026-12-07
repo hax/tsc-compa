@@ -30,7 +30,7 @@ function createFixture(root: string) {
   const candidateTool = { ...tool, version: "Version 7.1.0-beta" };
   const platform = "linux/x64";
   const runner = "Bun 1.4.5 (pinned)";
-  const plan: Plan = { version: 1, corpusRef: `microsoft/TypeScript@${"a".repeat(40)}`, source: "official-baseline", candidates: ["typescript"], shards: [{
+  const plan: Plan = { version: 1, corpusRef: "microsoft/TypeScript@3e9236361fa97a9e6c685f4833ac457ae2d8c50a", source: "official-baseline", candidates: ["typescript"], shards: [{
     id: "01", units: [{ id: "compiler/<fixture>.ts", records: ["compiler/<fixture>.ts"] }, { id: "compiler/skip.ts", records: ["compiler/skip.ts"] }], estimatedCost: 1,
   }] };
   const request: Request = { version: 2, resultPolicy, candidate: "typescript", candidateVersion: "7.1.0-beta", reference: "7.1.0-beta-official", source: "official-baseline",
@@ -70,17 +70,24 @@ function createFixture(root: string) {
   return { root, data, bundle, metrics, metricsFile, plan, request, receipt, detailsFile, details, shardRoot };
 }
 
-test("retains ten historical combinations and adds six curated combinations without implying they have run", () => {
+test("retains Beta combinations, appends six RC full combinations and keeps curated on Beta", () => {
   const catalog = publicCatalog();
   expect(catalog.schemaVersion).toBe(1);
-  expect(catalog.combinations).toHaveLength(16);
+  expect(catalog.combinations).toHaveLength(22);
   expect(catalog.combinations.slice(8, 10).map((row) => [row.candidate.id, row.candidate.name, row.candidate.version, row.suite.id])).toEqual([
     ["ts-rust", "ts-rust (pingdotgg)", "0.8.0", "full"], ["tsz", "tsz", "v0.1.75", "full"],
   ]);
-  expect(new Set(catalog.combinations.map((row) => `${row.candidate.id}:${row.candidate.version}:${row.suite.id}`)).size).toBe(16);
-  expect(catalog.combinations.slice(10).map((row) => [row.candidate.id, row.suite.id])).toEqual(
+  expect(new Set(catalog.combinations.map((row) => `${row.candidate.id}:${row.candidate.version}:${row.reference.id}:${row.suite.id}`)).size).toBe(22);
+  expect(catalog.combinations.slice(10, 16).map((row) => [row.candidate.id, row.candidate.version, row.suite.id])).toEqual([
+    ["typescript", "7.1.1-rc", "full"], ["bun", "1.4.4", "full"], ["bun", "1.4.5", "full"],
+    ["tsrs", "0.25.0-ts7.1.0-beta", "full"], ["ts-rust", "0.8.0", "full"], ["tsz", "v0.1.75", "full"],
+  ]);
+  expect(catalog.combinations.slice(10, 16).every((row) => row.reference.id === "7.1.1-rc-official" &&
+    "officialProgram" in row.reference && row.reference.officialProgram.executableInstances === 14118)).toBe(true);
+  expect(catalog.combinations.slice(16).map((row) => [row.candidate.id, row.suite.id])).toEqual(
     (["typescript", "bun", "bun", "tsrs", "ts-rust", "tsz"] as const).map((id) => [id, "curated-difference-v1" as const]));
-  expect(catalog.combinations.every((row) => row.reference.id === "7.1.0-beta-official")).toBe(true);
+  expect([...catalog.combinations.slice(0, 10), ...catalog.combinations.slice(16)]
+    .every((row) => row.reference.id === "7.1.0-beta-official")).toBe(true);
 });
 
 test("rejects the blocked tsc-rs release and fixed samples for the prepared candidates before reading the corpus", () => {
@@ -579,6 +586,60 @@ function failureFixture({ details, detailsFile, metrics, metricsFile, plan, requ
   return { records, failed };
 }
 
+test("Beta and RC reports preserve their own references in staged HTML and Step Summary", () => fixture((f) => {
+  const { failed } = failureFixture(f);
+  const beta = makeReport(f.request, f.plan, f.root, run);
+  verifyReport(beta, beta.id);
+  write(join(f.bundle, `${beta.id}.json`), beta);
+  saveReport(f.data, f.bundle, beta.id);
+
+  const rcPlan: Plan = { ...f.plan, reference: "7.1.1-rc-official", corpusRef: "microsoft/TypeScript@75280642094620aaa7fa01077be1f456d0178655",
+    candidates: ["typescript-rc"] };
+  const rcRequest: Request = { ...f.request, candidate: "typescript-rc", candidateVersion: "7.1.1-rc", reference: "7.1.1-rc-official",
+    corpus: rcPlan.corpusRef, planSha256: hash(rcPlan), referenceTool: { ...f.request.referenceTool, version: "7.1.1-rc" },
+    candidateTool: { ...f.request.candidateTool, version: "Version 7.1.1-rc" } };
+  const rcShard = join(f.root, "full-typescript-rc-01");
+  cpSync(f.shardRoot, rcShard, { recursive: true });
+  const rcMetrics = structuredClone(f.metrics);
+  rcMetrics.meta.baseline = rcRequest.reference;
+  rcMetrics.meta.corpusRef = rcRequest.corpus;
+  rcMetrics.meta.tools.reference.version = "7.1.1-rc";
+  rcMetrics.meta.tools.candidate.version = "Version 7.1.1-rc";
+  write(join(rcShard, "metrics.json"), rcMetrics);
+  write(join(rcShard, "public-request.json"), { id: hash(rcRequest), shard: "01" });
+  const rc = makeReport(rcRequest, rcPlan, f.root, run);
+  expect(rc.candidateFailures).toEqual([...failed]);
+  expect(rc.reference).toMatchObject({ id: "7.1.1-rc-official", officialProgram: { executableInstances: 14118 } });
+  verifyReport(rc, rc.id);
+  const rcHtml = reportHtml(rc, { showCoverage: true });
+  expect(rcHtml).toContain("TypeScript 7.1.1-rc 官方 Program 可执行清单已核实为 14,118 个配置");
+  expect(rcHtml).toContain("跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条");
+  expect(rcHtml).not.toContain("13,728");
+  expect(reportHtml(beta, { showCoverage: true })).toContain("官方 Program 可执行清单已核实为 13,728 个配置");
+  write(join(f.bundle, `${rc.id}.json`), rc);
+  expect(saveReport(f.data, f.bundle, rc.id)).toBe("stored");
+  expect(cached(f.data, beta.id)).toBe(true);
+  expect(cached(f.data, rc.id)).toBe(true);
+
+  const staged = join(f.root, "staged-rc");
+  stagePublicReports(f.data, staged);
+  expect(readFileSync(join(staged, `${beta.id}.html`), "utf8")).toContain("13,728");
+  expect(readFileSync(join(staged, `${rc.id}.html`), "utf8")).toBe(rcHtml);
+
+  const planDir = join(f.root, "rc-request");
+  mkdirSync(planDir);
+  write(join(planDir, "request.json"), rcRequest);
+  write(join(planDir, "plan.json"), rcPlan);
+  const step = join(f.root, "rc-step.md");
+  execFileSync(process.execPath, ["scripts/public-evaluation.ts", "report", planDir, rc.id, f.root, join(f.root, "rc-bundle"), run], {
+    env: { ...process.env, GITHUB_STEP_SUMMARY: step }, stdio: "pipe",
+  });
+  const summary = readFileSync(step, "utf8");
+  expect(summary).toContain("14,118");
+  expect(summary).toContain("已比较 2/5；测试器未覆盖 1；候选崩溃 1、超时 1");
+  expect(summary).not.toContain("13,728");
+}));
+
 test("Pages and browser coverage notices share one helper and one uncompared-count contract", () => {
   const legacy = { records: 14346, ran: 9212, skipped: 5134 };
   const current = { records: 5, ran: 2, skipped: 1, executionFailures: { crash: 1, timeout: 1 } };
@@ -588,6 +649,9 @@ test("Pages and browser coverage notices share one helper and one uncompared-cou
   expect(publicCoverageNotice(legacy)).toContain("14,346 条计划记录尚未与官方清单逐案对齐");
   expect(publicCoverageNotice(legacy)).toContain("崩溃 0 条、超时 0 条，合计未比较 5,134 条");
   expect(publicCoverageNotice(current)).toContain("跳过 1 条、崩溃 1 条、超时 1 条，合计未比较 3 条");
+  const rcReference = publicCatalog().combinations.find((row) => row.reference.id === "7.1.1-rc-official")!.reference;
+  expect(publicCoverageNotice(current, rcReference)).toContain("TypeScript 7.1.1-rc 官方 Program 可执行清单已核实为 14,118 个配置");
+  expect(publicCoverageNotice(current, rcReference)).not.toContain("13,728");
   expect(publicCoverageNotice({ ...current, records: 4 })).toContain("摘要计数暂不可用");
 });
 

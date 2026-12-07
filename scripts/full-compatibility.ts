@@ -11,9 +11,23 @@ import { identifyTool, sha256 } from "../src/provenance.ts";
 import type { Metrics, ToolIdentity } from "../src/compare.ts";
 import { verifyPublicShardCases, type PublicCaseResult } from "./public-evaluation-failures.ts";
 import { formatFullCoverageNotice } from "../site/candidate-overview.js";
+import referenceLock from "../config/official-ts71-reference.json" with { type: "json" };
 
 export const baseline = "7.1.0-beta-official";
-const candidates = ["typescript", "bun-1.4.4", "bun-1.4.5", "tsrs"] as const;
+export const rcBaseline = "7.1.1-rc-official";
+export type PublicReferenceId = typeof baseline | typeof rcBaseline;
+export const publicReferences = {
+  [baseline]: { id: baseline, label: "TypeScript 7.1.0-beta 官方 .errors.txt" },
+  [rcBaseline]: { id: rcBaseline, label: "TypeScript 7.1.1-rc 官方 .errors.txt",
+    officialProgram: { executableInstances: referenceLock.rc.program.executableInstances,
+      inventorySha256: referenceLock.rc.program.inventorySha256 } },
+} as const;
+export function publicReferenceId(value: string): PublicReferenceId {
+  if (value !== baseline && value !== rcBaseline) throw new Error(`Unknown public reference: ${value}`);
+  return value;
+}
+const candidates = ["typescript", "typescript-rc", "bun-1.4.4", "bun-1.4.5", "tsrs"] as const;
+const defaultCandidates = ["typescript", "bun-1.4.4", "bun-1.4.5", "tsrs"] as const;
 export type LegacyCandidate = typeof candidates[number];
 export type Candidate = LegacyCandidate | AddedCandidate;
 type Source = "official-baseline" | "tsc";
@@ -23,6 +37,7 @@ export interface Plan {
   version: 1;
   corpusRef: string;
   source: Source;
+  reference?: PublicReferenceId;
   candidates: Candidate[];
   shards: Shard[];
 }
@@ -50,11 +65,11 @@ export function compilerCaseIds(corpus: string): string[] {
   return ids.sort();
 }
 
-export function buildPlan(corpus: string, corpusRef: string, n: number, source: Source, selected: Candidate[] = [...candidates]): Plan {
-  return buildPlanForIds(corpus, corpusRef, n, source, selected, compilerCaseIds(corpus));
+export function buildPlan(corpus: string, corpusRef: string, n: number, source: Source, selected: Candidate[] = [...defaultCandidates], referenceId: PublicReferenceId = baseline): Plan {
+  return buildPlanForIds(corpus, corpusRef, n, source, selected, compilerCaseIds(corpus), undefined, referenceId);
 }
 
-export function buildPlanForIds(corpus: string, corpusRef: string, n: number, source: Source, selected: Candidate[], ids: string[], targets?: readonly CaseTarget[]): Plan {
+export function buildPlanForIds(corpus: string, corpusRef: string, n: number, source: Source, selected: Candidate[], ids: string[], targets?: readonly CaseTarget[], referenceId: PublicReferenceId = baseline): Plan {
   if (!Number.isInteger(n) || n < 1 || n > 32) throw new Error("Shard count must be between 1 and 32");
   if (targets && JSON.stringify(targets.map((t) => t.source)) !== JSON.stringify(ids)) throw new Error("Exact targets do not match planned sources");
   const allRecordIds = new Set<string>();
@@ -83,12 +98,13 @@ export function buildPlanForIds(corpus: string, corpusRef: string, n: number, so
     shard.estimatedCost += cost;
   }
   for (const shard of shards) shard.units.sort((a, b) => a.id < b.id ? -1 : 1);
-  return { version: 1, corpusRef, source, candidates: selected, shards };
+  return { version: 1, corpusRef, source, ...(referenceId === baseline ? {} : { reference: referenceId }), candidates: selected, shards };
 }
 
 export function verifyVersion(candidate: Candidate, bin: string): void {
   const result = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000 });
   const expected = candidate === "typescript" ? "Version 7.1.0-beta"
+    : candidate === "typescript-rc" ? "Version 7.1.1-rc"
     : candidate === "tsrs" ? "Version 7.1.0-beta (tsrs 0.25.0-ts7.1.0-beta, microsoft/TypeScript@3e9236361fa9)"
     : isAddedCandidate(candidate) ? activePolicies[candidate].selfReport : candidate.slice(4);
   if (result.status !== 0 || result.stdout?.trim() !== expected) throw new Error(`${candidate}: expected ${expected}, got ${result.stdout || result.stderr || result.error}`);
@@ -104,11 +120,14 @@ export function shardTargets(shard: Shard): CaseTarget[] | undefined {
 
 export function runShard(plan: Plan, shard: Shard, candidate: Candidate, corpus: string, dir: string, binArg?: string, candidateArgs: readonly string[] = [], candidateEnv: Readonly<Record<string, string>> = {}): void {
   const config = loadBaselines();
-  const referenceWrapper = resolveBaselineTsc(findBaseline(config, baseline));
+  const referenceId = plan.reference ?? baseline;
+  const referenceVersion = referenceId === rcBaseline ? "7.1.1-rc" : "7.1.0-beta";
+  const referenceCandidate = referenceId === rcBaseline ? "typescript-rc" : "typescript";
+  const referenceWrapper = resolveBaselineTsc(findBaseline(config, referenceId));
   // Bypass the npm JavaScript launcher for each case, not the pinned native compiler.
-  const reference = identifyTool(referenceWrapper, "7.1.0-beta")?.native?.path ?? referenceWrapper;
-  const bin = binArg === undefined && candidate === "typescript" ? reference : resolve(binArg ?? "");
-  verifyVersion("typescript", reference);
+  const reference = identifyTool(referenceWrapper, referenceVersion)?.native?.path ?? referenceWrapper;
+  const bin = binArg === undefined && (candidate === "typescript" || candidate === "typescript-rc") ? reference : resolve(binArg ?? "");
+  verifyVersion(referenceCandidate, reference);
   verifyVersion(candidate, bin);
   const isBun = candidate.startsWith("bun-");
   const native = isBun ? spawnSync(bin, ["-p", "process.execPath"], { encoding: "utf8", timeout: 10_000 }) : null;
@@ -117,7 +136,7 @@ export function runShard(plan: Plan, shard: Shard, candidate: Candidate, corpus:
   const manifest = join(dir, "cases.json");
   const targets = shardTargets(shard);
   writeJson(manifest, targets ?? shard.units.map((unit) => unit.id));
-  const result = spawnSync(process.execPath, ["src/run.ts", "--baseline", baseline, "--tsc", reference,
+  const result = spawnSync(process.execPath, ["src/run.ts", "--baseline", referenceId, "--tsc", reference,
     "--corpus", corpus, targets ? "--case-targets" : "--cases", manifest, "--expectation-source", plan.source, "--option-strategy", "aligned",
     "--adapter", `${isBun ? "bun-check" : "tsc-cli"}:${candidateBin}`, "--out", dir], {
     cwd: REPO_ROOT, env: { ...process.env, ...candidateEnv, TSC_COMPA_ADAPTER_ARGS: candidateArgs.join(" "), TSC_BIN: "" }, stdio: "inherit",
@@ -142,7 +161,7 @@ export function verifyShard(plan: Plan, shard: Shard, dir: string, candidate?: C
         return target && (record.caseId ?? record.id) === target.source && (record.configuration ?? null) === target.configuration;
       })) ||
       metrics.meta?.manifest?.selectedIdsSha256 !== manifestHash(ids) || metrics.meta.selectedCases !== ids.length ||
-      metrics.meta.baseline !== baseline || metrics.meta.corpusRef !== plan.corpusRef || metrics.meta.expectationSource !== plan.source ||
+      metrics.meta.baseline !== (plan.reference ?? baseline) || metrics.meta.corpusRef !== plan.corpusRef || metrics.meta.expectationSource !== plan.source ||
       metrics.meta.options?.strategy !== "aligned" || metrics.meta.verdictEligible !== true ||
       (candidate !== undefined && !metrics.meta.adapter.startsWith(candidate.startsWith("bun-") ? "bun-check:" : "tsc-cli:")) ||
       !Array.isArray(metrics.meta.executionFailures) || JSON.stringify(records.map((record) => record.id)) !== JSON.stringify(expected) ||
@@ -253,13 +272,14 @@ function main(): void {
     if (metrics.meta.executionFailures!.length > 0) process.exitCode = 1;
   } else if (command === "merge" && a.length === 3) {
     const [planPath, root, out] = a as [string, string, string];
-    const summary = aggregate(readJson<Plan>(planPath), root);
+    const plan = readJson<Plan>(planPath);
+    const summary = aggregate(plan, root);
     mkdirSync(out, { recursive: true });
     writeJson(join(out, "summary.json"), summary);
     const rows = summary.candidates.map((row) => ({ row, skipped: row.skipped - row.executionFailures,
       executionFailures: row.executionFailureCounts }));
     const lines = ["# TS7 官方类型检查对照", "", "以下按候选使用同一覆盖口径；比较数不是官方类别通过率。", "",
-      ...rows.map(({ row, skipped, executionFailures }) => `- **${row.candidate}**：覆盖不完整｜${formatFullCoverageNotice({ records: row.records, ran: row.ran, skipped, executionFailures })}`), "",
+      ...rows.map(({ row, skipped, executionFailures }) => `- **${row.candidate}**：覆盖不完整｜${formatFullCoverageNotice({ records: row.records, ran: row.ran, skipped, executionFailures }, publicReferences[plan.reference ?? baseline])}`), "",
       `参考：\`${summary.source}\`；测试集：\`${summary.corpusRef}\``, "",
       `每个候选计划 ${summary.sourceFiles} 个源文件、${summary.records} 条配置记录（包括未展开的跳过项）。${summary.complete ? "所有分片已核对。" : `结果不完整：${summary.issues.length} 个问题。`}`, "",
       "| 候选 | 分片 | 已比较 / 跳过 / 崩溃 / 超时 | 兼容（通 / 败 / 未知） | 严格（通 / 败 / 未知） | 命中 / 期望 | 多报 / 漏报 / 错锚 |",

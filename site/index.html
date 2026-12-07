@@ -17,7 +17,7 @@
   <main class="shell">
     <header class="intro">
       <h1>项目状态与检查器兼容性报告</h1>
-      <p>先按官方类别查看项目完成程度，再按候选版本浏览实际比较结果。参考固定为 TypeScript 7.1.0-beta 官方结果文件；页面不会启动 CI。</p>
+      <p>先按官方类别查看项目完成程度，再按候选版本和 reference 浏览实际比较结果。Beta 历史报告与 RC 新证据分别展示；页面不会启动 CI。</p>
       <p><a href="./official-coverage/index.html">查看总体与类别完成状态</a> · <a href="#candidate-overview">查看第三方候选报告</a></p>
     </header>
     <section id="official-coverage" class="panel" aria-labelledby="official-coverage-heading">
@@ -25,9 +25,11 @@
       <p>完成状态属于一个官方类别和一种证据口径，不合并成总百分比。官方参考、同版本校准和第三方候选分开判断；Issue 只跟踪任务，不作状态首页。</p>
       <ul>
         <li><span class="status status-complete">已完成</span> TS 5.9.3／6.0.3 的 Program 与 ProjectRunner 已完成官方参考和同版本诊断校准；三版 TranspileRunner 只完成官方输出基线核对。</li>
-        <li><span class="status status-partial">部分完成</span> TS 7.1 Program 的最佳单份校准为 13,603／13,728，仍有 125 条原调用缺口；其中 28 条受发布版公开 API 限制，不能仅靠本仓开发承诺关闭。CLI／Build／Watch 和 FourSlash 也未完成。</li>
-        <li><span class="status status-partial">第三方候选：部分完成</span> TS 7.1 compiler/conformance 已有大范围报告，但只覆盖实际比较子集，计划分母未与官方清单对齐；没有任何类别的第三方完整结论。</li>
+        <li><span class="status status-partial">部分完成</span> Beta Program 的最佳单份校准仍为 13,603／13,728，125 条原调用缺口及原因原样保留，其中 28 条受发布版公开 API 限制；旧 HTML 仍按 Beta reference 生成。</li>
+        <li><span class="status status-partial">部分完成</span> RC Program 的公开 API 校准为 13,843／14,118，另有 275 条逐案缺口。RC CLI、Build、Watch 分别比较 83、53、3 条，Transpile 的 41 条仅为官方参考；分母不互相替代。</li>
+        <li><span class="status status-partial">第三方候选：部分完成</span> 报告按候选版本与 reference 精确组合展示，只覆盖实际比较子集；没有任何类别的第三方完整结论。</li>
       </ul>
+      <p>公开口径分三层：完整官方清单／参考、公开 CLI／API 可比较覆盖、内部 runner／仅参考及公开接口缺口。未执行、跳过、崩溃、超时和明确缺口均不从官方分母中静默删除。</p>
       <p><a class="report-main" href="./official-coverage/index.html">进入项目完成状态与逐案证据</a></p>
     </section>
     <section class="panel" aria-labelledby="filters-heading">

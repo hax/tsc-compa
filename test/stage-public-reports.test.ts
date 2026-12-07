@@ -39,15 +39,19 @@ test("uses the Pages command layout: official coverage and candidate reports are
   const workflow = readFileSync(new URL("../.github/workflows/publish-public-reports.yml", import.meta.url), "utf8");
   const command = workflow.match(/^\s+bun source\/scripts\/stage-public-reports\.ts (.+)$/m)?.[1];
   expect(command).toBeDefined();
+  const step = join(workDir, "step.md");
   const run = Bun.spawnSync([
     process.execPath, resolve(import.meta.dir, "../scripts/stage-public-reports.ts"), ...command!.split(" "),
-  ], { cwd: workDir });
+  ], { cwd: workDir, env: { ...process.env, GITHUB_STEP_SUMMARY: step } });
   expect(run.stderr.toString()).toBe("");
   expect(run.exitCode).toBe(0);
   expect(existsSync(join(site, "reports/index.json"))).toBe(true);
   expect(existsSync(join(site, "reports/official-coverage"))).toBe(false);
   expect(existsSync(join(site, "official-coverage/index.json"))).toBe(true);
   expect(readFileSync(join(site, "official-coverage/index.html"), "utf8")).toContain("覆盖");
+  const summary = readFileSync(step, "utf8");
+  expect(summary).toContain("候选报告 0 份");
+  expect(summary).toContain("ts7-program-local-rc：计划 14,118，已比较 13,843，未覆盖 275，崩溃 0，超时 0");
 }));
 
 test("rejects extra HTML, hidden files, nested trees and orphaned reports before staging anything", () => {
