@@ -381,7 +381,7 @@ bun scripts/version-probes.ts --ts7 rc --candidate tsrs --bin "$BIN"
 ```
 
 `--bin` 也可以直接指向已有的固定版本二进制。一次运行一项候选，复用其登记的 adapter；
-默认把 `report.json` 和 `report.md` 写到 `.cache/version-probes/<候选名>`，也可用 `--out`。
+RC 默认把 `report.json` 和 `report.md` 写到 `.cache/version-probes-rc/<候选名>`；Beta 默认写到 `.cache/version-probes/<候选名>`，也可用 `--out`。
 报告记录源码指纹、选项、工具身份、期望与实测。按用例内文件、UTF-16 行列（从 1 开始）、
 严重度、诊断码比较诊断多重集，保留重复诊断，不比较顺序或措辞，也不合并等价码。
 `ts6` / `ts7` 指完整指纹吻合一侧；`neither` 是实际完成、与两侧均不同，正常的空诊断也参与比较。
