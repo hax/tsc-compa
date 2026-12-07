@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aggregate, buildPlan } from "../scripts/full-compatibility.ts";
+import { aggregate, buildPlan, rcBaseline } from "../scripts/full-compatibility.ts";
 import { sha256 } from "../src/provenance.ts";
 import { formatFullCoverageNotice } from "../site/candidate-overview.js";
 
@@ -55,6 +55,32 @@ function writeShard(root: string, plan: ReturnType<typeof buildPlan>, index: num
     comparison: { compatibility: { pass: 0, fail: ran, unknown: 0 }, strict: { pass: 0, fail: 0, unknown: ran } },
   });
 }
+
+test("CLI plan defaults to RC and requires an explicit historical Beta reference", () => {
+  fixture((root) => {
+    const run = (name: string, reference?: string) => {
+      const output = join(root, `${name}-output`);
+      const dir = join(root, name);
+      const args = [join(import.meta.dir, "../scripts/full-compatibility.ts"), "plan", root, dir, "2", "official-baseline",
+        ...(reference === undefined ? [] : [`--reference=${reference}`])];
+      const result = spawnSync(process.execPath, args, { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output } });
+      expect(result.status).toBe(0);
+      const plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
+      const matrix = JSON.parse(readFileSync(output, "utf8").split("matrix=")[1]!);
+      return { plan, matrix };
+    };
+    const rc = run("rc");
+    expect(rc.plan.reference).toBe(rcBaseline);
+    expect(rc.plan.candidates).toEqual(["typescript-rc", "bun-1.4.4", "bun-1.4.5", "tsrs"]);
+    expect(rc.plan.corpusRef).toBe("microsoft/TypeScript@75280642094620aaa7fa01077be1f456d0178655");
+    expect(rc.matrix.include).toHaveLength(8);
+    expect(rc.matrix.include.filter((entry: { candidate: string }) => entry.candidate === "typescript-rc")).toHaveLength(2);
+    const beta = run("beta", "7.1.0-beta-official");
+    expect(beta.plan.reference).toBeUndefined();
+    expect(beta.plan.candidates).toEqual(["typescript", "bun-1.4.4", "bun-1.4.5", "tsrs"]);
+    expect(beta.plan.corpusRef).toBe("microsoft/TypeScript@3e9236361fa97a9e6c685f4833ac457ae2d8c50a");
+  });
+});
 
 test("planner inventories four TS extensions, keeps configurations together and balances deterministically", () => {
   fixture((root) => {

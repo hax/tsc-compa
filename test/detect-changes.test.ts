@@ -35,7 +35,8 @@ function makeRoot(): string {
       {
         devDependencies: {
           "typescript-6-0": "npm:typescript@6.0.3",
-          "typescript-7-1": "npm:typescript@7.1.0-beta",
+          "typescript-7-1": "npm:typescript@7.1.1-rc",
+          "typescript-7-1-beta": "npm:typescript@7.1.0-beta",
           loose: "npm:foo@^1.2.3",
         },
       },
@@ -103,6 +104,7 @@ describe("外部 pin 收集", () => {
       "npm:tsrs@0.25.0-ts7.1.0-beta",
       "npm:typescript@6.0.3",
       "npm:typescript@7.1.0-beta",
+      "npm:typescript@7.1.1-rc",
     ]);
     expect(npm.skipped.join()).toContain("foo@^1.2.3"); // 范围版本不可比对
 

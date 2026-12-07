@@ -41,9 +41,10 @@
 | 运行模式 `--mode` | `fixed` | 使用适配器声明的 `fixedOptions`，不使用用例编译选项指令 |
 
 `official` 表示遵循用例选项，不表示一定读取官方诊断基线。
-三种参考结果来源都可以与 `official` 模式组合。`ts7-api` 要求所选参考配置解析出的
-tsc 版本为 `7.1.0-beta`（当前 `7.1.0-beta` 与 `7.1.0-beta-official` 都满足），
-并禁止用 `--tsc` / `TSC_BIN` 覆盖参考二进制；参考与候选都是 TS7 async API 时，
+三种参考结果来源都可以与 `official` 模式组合。`ts7-api` 要求所选参考配置属于受支持的
+TS7 发布线：当前 `7.1.1-rc`／`7.1.1-rc-official` 使用 `typescript-7-1/async`，历史
+`7.1.0-beta`／`7.1.0-beta-official` 使用 `typescript-7-1-beta/async`。
+API 禁止用 `--tsc` / `TSC_BIN` 覆盖参考二进制；参考与候选都是 TS7 async API 时，
 各自为每个用例建立 program，不共享 program 结果。
 
 `fixed` 模式用于验证固定选项检查器的调用流水线，要求适配器声明 `fixedOptions`。
@@ -373,7 +374,7 @@ compilerIdentity = 参考原生二进制或 wrapper 的 sha256
 
 `ts7-api` 的补充约定：
 
-- 使用 `typescript-7-1/async` 的 `API` 类；参考和候选各建一个适配器实例，实例内串行排队；
+- 当前 RC 使用 `typescript-7-1/async` 的 `API` 类；显式 Beta 基线改用 `typescript-7-1-beta/async`，两条发布线不共用后端。参考和候选各建一个适配器实例，实例内串行排队；
 - 命令行由适配器默认参数、`CaseInput.args`、物化后的文件路径组成，再交给
   `parseCommandLine`；`createProgram` 使用解析出的文件与选项，相对路径选项按用例临时目录解析；
 - 诊断按命令行解析、program、global、配置、语法、语义、声明生成阶段的顺序收集；有语法诊断
@@ -391,7 +392,7 @@ compilerIdentity = 参考原生二进制或 wrapper 的 sha256
 `config/tsrs-async` 的隔离安装目录加载 `tsrs@0.25.0-ts7.1.0-beta` 的 `tsrs/async`，并显式启动同一
 npm 发布的平台原生程序。该目录的 `bun.lock` 固定 SDK 和各平台原生包的版本及 tarball 完整性。
 `TSRS_BINARY` 非空时拒绝运行，不回退到官方 `tsc` 或逐案 CLI。
-`--expectation-source ts7-api` 仍单独加载官方 `typescript-7-1/async`。报告中的
+`--expectation-source ts7-api` 当前单独加载官方 RC `typescript-7-1/async`；显式 Beta 基线则加载独立 Beta alias。报告中的
 `meta.tools.candidate.{path,version,sha256}` 记录实际用于启动 API 的原生程序；
 `meta.tools.candidate.sdk` 记录模块名、版本、入口路径和入口文件的 SHA-256（不是整个 SDK 包的哈希）。
 安装与复跑命令见 [tsrs async 试验记录](RESULTS.md#tsrs-async-候选试验2026-11-27)。
@@ -539,6 +540,12 @@ Markdown 和自包含 HTML 报告从同一份数据渲染，不再执行测试�
 CI 可以接收外部实现构建出的二进制，再交给适配器执行。
 分发渠道、下载权限和触发方式属于部署配置，不改变诊断比较规则。
 报告产物、分支保护配置及二进制接入操作见 [CI 使用说明](CI.md)。
+
+公开候选报告的 `request.reference` 和索引中的 `reference.id` 区分 `7.1.1-rc-official` 与历史
+`7.1.0-beta-official`；`full` 当前默认 RC，`fixed-120` 和 `curated-difference-v1` 只接受 Beta。
+官方覆盖页另按三层展示：官方清单／参考及其不完整范围、公开 CLI／API 实际比较、内部 runner／仅参考与接口缺口。
+RC CI 回放是审计工件；公开 RC 快照由 `config/evidence/ts71rc` 的版本化锁重建，快照的 `producer` 为 `null`，
+不把本地回放伪装成 Actions 产物。合并只替换相同 `kind:version` 的快照，历史 Beta 证据不被改名或删除。
 
 ## 11. 两档比较与回归判定规则
 

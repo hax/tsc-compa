@@ -24,6 +24,10 @@ jobs:
       adapter: ts7-api
       shards: 8
 
+  official-ts71-build:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/official-ts71-build.yml
+
   official-ts71-transpile:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     uses: ./.github/workflows/official-ts71-transpile.yml

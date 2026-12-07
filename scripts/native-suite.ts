@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { loadBaselines, REPO_ROOT } from "../src/baselines.ts";
 
-const BASELINES = ["7.1.0-beta", "6.0.3", "5.9.3"] as const;
+const BASELINES = ["7.1.1-rc", "7.1.0-beta", "6.0.3", "5.9.3"] as const;
 const config = loadBaselines();
 const TIMEOUT_MS = 5 * 60_000;
 const ASSET_HOSTS = new Set(["release-assets.githubusercontent.com", "objects.githubusercontent.com"]);
@@ -58,7 +58,7 @@ export function parseNativeRequest(eventName: string, event: unknown) {
   if (text(input.platform, "platform", "linux-x64") !== "linux-x64") throw new NativeInputError("Only linux-x64 is supported");
   const tag = identifier(input.release_tag, "release_tag");
   const asset = identifier(input.asset_name, "asset_name");
-  const baselineId = text(input.baseline, "baseline", "7.1.0-beta");
+  const baselineId = text(input.baseline, "baseline", "7.1.1-rc");
   const baseline = BASELINES.find((id) => id === baselineId);
   if (!baseline) throw new NativeInputError("Unsupported native baseline");
   const mode = automatic ? "fixed" : text(input.mode, "mode", "fixed");

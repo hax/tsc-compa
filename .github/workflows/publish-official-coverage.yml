@@ -12,11 +12,15 @@
 # candidate comparison. Producer contract notes:
 # - `official-js-inventory-<version>` must contain `executed-inventory.json`
 #   and may contain `projects-inventory.json` (optional reference-only check).
-# - `official-project-summary` must contain `summary.json`.
-# - `official-real-cli-ts71` must contain `report/metrics.json` and
+# - `official-project-summary` must contain the RC `summary.json`.
+# - `official-real-cli-ts71` must contain the RC `report/metrics.json` and
 #   `report/details.json`.
-# - `official-ts71-transpile` is the cached-evidence verifier's
-#   `transpile-inventory.json`; absence is an explicit publication gap.
+# - `official-build-ts71` must contain the RC Build replay.
+# - `official-ts71-transpile` is the RC cached-evidence verifier's
+#   `transpile-inventory.json`.
+# These RC artifacts are audit inputs, not relabelled public snapshots. Public
+# RC snapshots are rebuilt from the repository's versioned local evidence and
+# keep producer=null; historical Beta snapshots are preserved by the merge.
 # If a producer changes those names or JSON shapes, update this workflow and
 # scripts/publish-official-coverage.ts together.
 name: Publish official coverage evidence
@@ -165,21 +169,16 @@ jobs:
           done
           gh run download "$RUN_ID" -n official-project-summary -D artifacts/program
           gh run download "$RUN_ID" -n official-real-cli-ts71 -D artifacts/cli
-          # Transpile is an optional independent worker output. Missing means
-          # no new transpile snapshot from this run, never zero cases.
-          if gh run download "$RUN_ID" -n official-ts71-transpile -D artifacts/transpile 2>/dev/null; then
-            test -f artifacts/transpile/transpile-inventory.json
-            echo 'TS7 transpile evidence present'
-          else
-            echo 'TS7 transpile evidence absent; record a publication gap, not zero rows'
-            rm -rf artifacts/transpile
-          fi
+          gh run download "$RUN_ID" -n official-build-ts71 -D artifacts/build
+          gh run download "$RUN_ID" -n official-ts71-transpile -D artifacts/transpile
           check_attempt
           test -f artifacts/program/summary.json
           test -f artifacts/cli/inventory.json
           test -f artifacts/cli/report/metrics.json
           test -f artifacts/cli/report/details.json
           test -f artifacts/cli/fixture-libs/fixture-libs.json
+          test -f artifacts/build/replay.json
+          test -f artifacts/transpile/transpile-inventory.json
           for version in 5.9.3 6.0.3; do
             test -f "artifacts/js-$version/executed-inventory.json"
             test -f "artifacts/js-$version/projects-inventory.json"
@@ -203,13 +202,15 @@ jobs:
             --js-projects=6.0.3 artifacts/js-6.0.3/projects-inventory.json
             --transpile=5.9.3 artifacts/js-5.9.3/transpile-inventory.json
             --transpile=6.0.3 artifacts/js-6.0.3/transpile-inventory.json
-            --program=7.1.0-beta artifacts/program/summary.json
-            --cli-fixture=7.1.0-beta artifacts/cli/report artifacts/cli/fixture-libs/fixture-libs.json)
-          if [[ -f artifacts/transpile/transpile-inventory.json ]]; then
-            args+=(--transpile=7.1.0-beta artifacts/transpile/transpile-inventory.json)
-          else
-            args+=(--gap=7.1.0-beta official-ts71-transpile "可选官方转译工件未随本次可信运行提供；保留已有快照，不按 0 条计")
-          fi
+            --rc-local=7.1.1-rc config/evidence/ts71rc)
+          jq -e '.inventoryHash == "29e74d776e498f00b22bca632c498302761d8681f7bd3d335a5203fbfb033c66" and
+            .coverage.records == 14118 and .evidence.candidate.version == "7.1.1-rc"' artifacts/program/summary.json
+          jq -e '.meta.tscVersion == "7.1.1-rc" and .meta.coverage.records == 772 and
+            .meta.manifest.sha256 == "c0180517a4a13b87457ab41a39ae35c6c5ee1b49bda8b80faad6c16a2d78186f"' artifacts/cli/report/metrics.json
+          jq -e '.release == "rc" and .runnerCommit == "75280642094620aaa7fa01077be1f456d0178655" and
+            .inventorySha256 == "f13b62a8714cc0cf1f9dc72366653c462665c00da427ac4a2ac4bb8111463d0e"' artifacts/build/replay.json
+          jq -e '.authority.version == "7.1.1-rc" and .authority.commit == "75280642094620aaa7fa01077be1f456d0178655"' \
+            artifacts/transpile/transpile-inventory.json
           bun scripts/publish-official-coverage.ts "${args[@]}"
           bun scripts/stage-public-reports-official.ts incoming validation/site
           test -f validation/site/official-coverage/index.html

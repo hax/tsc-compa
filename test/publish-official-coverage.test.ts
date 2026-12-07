@@ -820,6 +820,19 @@ test.skipIf(!ts71LocalAggregate)("publishes the fixed local TS7 Program beside t
   expect(stage).toThrow("does not match the fixed local Program replay");
 }));
 
+test("trusted producer metadata never leaks into additive RC local evidence", () => withRoot((root) => {
+  const built = buildOfficialCoverage({
+    jsInventory: [{ version: "5.9.3", directory: jsExecuted(root, "5.9.3") }],
+    rcLocal: { version: "7.1.1-rc", directory: new URL("../config/evidence/ts71rc/", import.meta.url).pathname },
+    producer: projectProducer,
+  });
+  expect(built.index.snapshots[0]).toMatchObject({ id: "js-5.9.3", producer: projectProducer });
+  expect(built.index.snapshots.slice(1).map((snapshot) => snapshot.id)).toEqual([
+    "ts7-program-local-rc", "ts7-cli-rc", "ts7-build-rc", "ts7-watch-rc", "transpile-7.1.1-rc",
+  ]);
+  expect(built.index.snapshots.slice(1).every((snapshot) => snapshot.producer === null)).toBe(true);
+}));
+
 test("builds and re-verifies Beta and all five RC evidence lanes additively", () => withRoot((root) => {
   const built = buildOfficialCoverage({ generatedAt: "2026-12-07T00:00:00Z",
     program: { version: "7.1.0-beta", summary: program(root) },
@@ -845,6 +858,7 @@ test("builds and re-verifies Beta and all five RC evidence lanes additively", ()
   writeOfficialCoverage(join(data, "official-coverage"), built);
   mkdirSync(join(data, "reports"), { recursive: true });
   writeFileSync(join(data, "reports", "index.json"), JSON.stringify({ schemaVersion: 1, reports: [] }));
+  expect(built.index.snapshots.filter((snapshot) => snapshot.version === "7.1.1-rc").every((snapshot) => snapshot.producer === null)).toBe(true);
   expect(stagePublicOfficialCoverage(data, join(root, "site"))).toEqual(withRc(1, 4));
   const html = readFileSync(join(root, "site", "official-coverage", "index.html"), "utf8");
   expect(html).toContain("TypeScript 7.1.0-beta");

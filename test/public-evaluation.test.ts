@@ -1,6 +1,6 @@
 import { configuredRecordId } from "../src/case-targets.ts";
 import { curatedCorpus, curatedTargetHash, curatedTargets } from "../scripts/public-evaluation-curated.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { expect, test } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,6 +88,32 @@ test("retains Beta combinations, appends six RC full combinations and keeps cura
     (["typescript", "bun", "bun", "tsrs", "ts-rust", "tsz"] as const).map((id) => [id, "curated-difference-v1" as const]));
   expect([...catalog.combinations.slice(0, 10), ...catalog.combinations.slice(16)]
     .every((row) => row.reference.id === "7.1.0-beta-official")).toBe(true);
+});
+
+test("default RC workflow plan reaches corpus validation and rejects official candidate/version mismatches first", () => {
+  const plan = (candidate: string, suite: string, reference: string) => spawnSync(process.execPath,
+    ["scripts/public-evaluation.ts", "plan", candidate, suite, "missing-corpus", "tools", "request", "public-data", `--reference=${reference}`],
+    { encoding: "utf8" });
+  const current = plan("typescript-rc", "full", "7.1.1-rc-official");
+  expect(current.status).toBe(1);
+  expect(current.stderr).toContain("Could not read pinned Git tree");
+  expect(current.stderr).toContain("missing-corpus");
+  expect(current.stderr).not.toContain("not selectable");
+
+  for (const [suite, reference] of [
+    ["fixed-120", "7.1.0-beta-official"],
+    ["curated-difference-v1", "7.1.0-beta-official"],
+    ["full", "7.1.0-beta-official"],
+  ] as const) {
+    const rejected = plan("typescript-rc", suite, reference);
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toContain(`typescript-rc is not selectable with ${suite} and ${reference}`);
+    expect(rejected.stderr).not.toContain("Could not read pinned Git tree");
+  }
+  const wrongOfficial = plan("typescript", "full", "7.1.1-rc-official");
+  expect(wrongOfficial.status).toBe(1);
+  expect(wrongOfficial.stderr).toContain("typescript is not selectable with full and 7.1.1-rc-official");
+  expect(wrongOfficial.stderr).not.toContain("Could not read pinned Git tree");
 });
 
 test("rejects the blocked tsc-rs release and fixed samples for the prepared candidates before reading the corpus", () => {

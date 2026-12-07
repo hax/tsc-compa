@@ -11,19 +11,23 @@
 
 ## 官方清单和候选评测分别运行
 
-- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 读取已固定的 TS 7.1 `compiler`／`conformance` Program 清单，再使用发布版后端分片执行。默认用同版本 `ts7-api` 校准；全量仅由显式手动执行或默认分支证据收集任务启动。最多 8 片；分片共用 80 分钟的超时额度。汇总工件 `official-project-summary` 对账每个可执行 ID，即使缺片也会列出未覆盖并让 CI 失败。`summary.json` 的 `runnerExclusions` 单列官方排除的源用例、配置和原因，不并入测试器未覆盖或候选结果。
+- [`official-project-coverage`](../.github/workflows/official-project-coverage.yml) 通过 `program-rc` 读取固定的 TS 7.1.1-rc `compiler`／`conformance` Program 清单，再使用 RC 发布版后端分片执行。默认用同版本 `ts7-api` 校准；全量仅由显式手动执行或默认分支证据收集任务启动。最多 8 片；分片共用 80 分钟的超时额度。汇总工件 `official-project-summary` 对账 14,118 个可执行 ID，即使缺片也会列出未覆盖并让 CI 失败。`summary.json` 的 `runnerExclusions` 单列官方排除的源用例、配置和原因，不并入测试器未覆盖或候选结果。
 - [`official-js-reference`](../.github/workflows/official-js-reference.yml) 核对固定 TS 5.9.3、6.0.3 的 `compiler`、`conformance`、ProjectRunner 参考诊断，以及 TranspileRunner 的输出基线。工件为 `official-js-inventory-<版本>`，不运行外部候选。
-- [`official-ts71-cli`](../.github/workflows/official-ts71-cli.yml) 和 [`official-ts71-build`](../.github/workflows/official-ts71-build.yml) 复用固定的官方调用记录，再用发布版原生程序回放可还原的检查与构建。
-- [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 校验已留存的官方 TranspileBaselineRunner 参考工件；核对时不运行候选，也不重新构建上游。
-- `public-evaluation` 评估选定候选和已登记测试集；报告不代表整个官方范围。官方覆盖情况见[实现状态](STATUS.md#官方测试覆盖不完整)。
+- [`official-ts71-cli`](../.github/workflows/official-ts71-cli.yml) 和 [`official-ts71-build`](../.github/workflows/official-ts71-build.yml) 分别复用 RC 的 772 条调用清单和 300 条 Build 清单，再用 RC 发布版原生程序回放可还原的检查与构建；不复用 Beta 的 550／193 条分母。
+- [`official-ts71-transpile`](../.github/workflows/official-ts71-transpile.yml) 校验已留存的 RC 官方 TranspileBaselineRunner 参考工件；核对时不运行候选，也不重新构建上游。
+- `public-evaluation` 评估选定候选和已登记测试集；`full` 默认 RC，`fixed-120` 与 curated-v1 固定 Beta。报告不代表整个官方范围。官方覆盖情况见[实现状态](STATUS.md#官方测试覆盖不完整)。
 
 官方 Program 的完整虚拟文件系统可保留 `A:/`、`B:/` 等独立盘符，包括官方记录的大小写与入口顺序；不将它们落到宿主临时目录。若原案还要求解析嵌入配置或交付未支持的盘符链接，仍逐案记输入缺口。
 
-### TS 7.1 的发布版和官方参考数据
+### TS 7.1 RC 发布版和版本化官方参考数据
 
-[参考工件清单](../config/evidence/ts71/README.md)保留了官方运行器先前实际执行留下的数据。新评测校验、读取这些记录，不编译 Go，也不修改发布版后端。检查器收到的输入仍须与对应的官方记录对账。如果参考工件没有证明调用，或者发布版无法收到同样的输入，就按 ID 记录缺口。
+RC 的 Program、CLI、Build、Watch、Transpile 分别使用 [`config/evidence/ts71rc`](../config/evidence/ts71rc) 下的独立清单和锁。当前 CI 回放校验并读取这些记录，不编译 Go，也不修改发布版后端。检查器收到的输入仍须与对应官方记录对账；如果参考工件没有证明调用，或者发布版无法收到同样的输入，就按 ID 记录缺口。RC 公开页分三层展示：官方清单／参考及其不完整范围、公开 CLI／API 实际比较、内部 runner／仅参考与公开接口缺口，不要求上游或候选为关闭边界另作改造。
 
-Watch 的历史参考包括固定清单中 107 个 `tscInput.run` watch／build-watch ID；它记录模拟文件事件、文件快照与官方基线，并不包括候选 watch 执行，也不定义其他 Watch 测试的分母。历史证据以 `config/evidence/ts71/watch-exact-phases.json.gz` 保存，原始 JSON、压缩字节和 107 个 ID 均由 `config/official-ts71-watch-reference.json` 固定；可用 `bun scripts/official-ts71-watch.ts verify-history` 对真实 git baseline 逐条复验。该证据没有可核实的 Actions run／artifact 来源字段，因此不记录、也不推断 run ID。
+[RC Program 范围](TS71RC-TYPECHECK-SCOPE.md)固定 14,118 个可执行配置；本地校准比较 13,843 条。RC CLI 比较 83 条，Build 完整比较 53 条，Watch 只比较 3 条启动前命令，Transpile 的 41 条只有官方参考。上述均为已生成的本地证据，不声称相应 Actions 已运行。
+
+### Beta 历史参考数据
+
+[Beta 参考工件清单](../config/evidence/ts71/README.md)保留官方运行器先前实际执行留下的数据，仅用于历史核对，不能改名成 RC。Beta Watch 参考包括固定清单中 107 个 `tscInput.run` watch／build-watch ID；它记录模拟文件事件、文件快照与官方基线，并不包括候选 watch 执行，也不定义其他 Watch 测试的分母。历史证据以 `config/evidence/ts71/watch-exact-phases.json.gz` 保存，原始 JSON、压缩字节和 107 个 ID 均由 `config/official-ts71-watch-reference.json` 固定；可用 `bun scripts/official-ts71-watch.ts verify-history` 对真实 git baseline 逐条复验。该证据没有可核实的 Actions run／artifact 来源字段，因此不记录、也不推断 run ID。
 
 历史 Watch inventory 的 SHA-256 是 `0aa207ee…dea6`，不同于当前 CLI reference lock 的 `99a15517…c3f4`。前者是产生这批 phase 观察的历史生产输入，后者是独立运行时用于核对同一 107 个 ID 的输入；两者分开校验，不互相冒充。可移植的锁定输入包括 manifest 摘要和完整 ID 集摘要、真实 runner／testmain／probe 字节、原始与压缩证据摘要，以及真实 baseline 哈希表；`verify-history <pinned-checkout>` 固定从仓库锁读取这些值，不接受调用方传入任意 SHA。
 
@@ -35,7 +39,7 @@ bun scripts/official-ts71-watch-startup.ts /path/to/fixture-libs.json /path/to/p
 
 报告核对退出码、原始终端输出和项目文件。创建配置和拒绝无效参数属于 CLI 启动行为，不等于监听行为；需要模拟事件和逐阶段监听注册的 104 条仍逐案标为未覆盖。
 
-### 核对 TS 7.1 FourSlash 的历史文档诊断记录
+### 核对 Beta FourSlash 的历史文档诊断记录
 
 ```sh
 bun scripts/official-ts71-fourslash.ts .cache/official-ts71-fourslash.json
@@ -43,7 +47,7 @@ bun scripts/official-ts71-fourslash.ts .cache/official-ts71-fourslash.json
 
 此命令只读取锁定的官方运行记录，不编译 Go，也不运行候选。报告逐案保留官方注册、执行结果、跳过理由和实际 `textDocument/diagnostic` 请求及响应。官方主动跳过的 413 条单列，不算候选重放缺口。没有观察到该请求的用例不等于不涉及类型检查；候选会话及编辑序列尚未还原，不计为比较。
 
-### 局部重放 TS 7.1 发布版 LSP
+### 局部重放 Beta 发布版 LSP（历史）
 
 ```sh
 bun scripts/official-ts71-fourslash-lsp.ts /path/to/pinned-TypeScript /tmp/ts71-lsp-observations.json
@@ -53,15 +57,13 @@ bun scripts/official-ts71-fourslash-lsp.ts /path/to/pinned-TypeScript /tmp/ts71-
 
 ### 公开官方覆盖证据
 
-从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 TS 7.1 的 Program、真实 CLI 和缓存参考校验器。TranspileRunner 子任务只校验 0788bb0 锁定的既有官方记录，不构建 Go；CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境。
+从默认分支手动运行 `Collect official coverage evidence`。它在同一次 CI 运行中并行调用两个旧版的官方参考检查，以及 RC 的 Program、真实 CLI、Build 和缓存 Transpile 校验器。CLI 使用官方测试宿主的默认声明库，不冒充 npm 发行版原装环境；TranspileRunner 子任务只校验 RC 锁定的既有官方记录，不构建 Go。各任务只生成对应版本的审计工件，缺任一类必需工件都不能冒充完整生产输入。
 
-旧版 JS 工件中的 `transpile-inventory.json` 会作为 `transpile-reference` 快照发布（5.9.3／6.0.3 各 37 条官方输出基线），只核对官方输出，不执行候选。TS 7.1 的 `official-ts71-transpile` 由同一可信运行调用缓存参考校验器产生；Pages 快照写入 0788bb0 锁定的仓库内压缩证据、原 Actions run／artifact、ZIP SHA-256 和完整 41-ID 分母，不重新构建 Go。若该运行没有可核实的工件，发布链记录 `index.gaps` 并在页面“本次缺失的可选输入”中明示，保留已有快照，不按 0 条计，也不导入 PR 或临时 artifact。页面结果不构成候选转译或诊断兼容率。
+生产成功后，`Publish official coverage evidence` 先核对运行来源、RC Program 的 14,118 条分母、RC CLI 的 772 条分母、Build 和 Transpile 的 RC 身份，再从 `config/evidence/ts71rc` 的版本化锁重建公开快照。CI 工件不直接改名成公开结果，RC 快照保持 `producer=null` 和真实本地来源；历史 Beta 快照只在合并时保留，不与 RC 数字相加或互相替换。旧版 JS 工件仍分别发布 5.9.3／6.0.3 各 37 条 Transpile 参考，不执行候选。
 
-生产成功后，`Publish official coverage evidence` 核对运行来源，将逐案证据保存到公开报告数据分支，再重新部署 Pages。若存储或部署失败，可从默认分支手动运行发布任务并传入原生产 run ID，不用重跑评测。若生产任务本身失败，从默认分支发起新的收集任务；发布不接受同一 run 的重跑工件。页面单列不同官方类别、未覆盖阶段和逐案下载；外部候选评测仍走独立入口。
+随后发布器把逐案证据保存到公开报告数据分支，再调用 Pages 部署。若存储或部署失败，可从默认分支手动运行发布任务并传入原生产 run ID，不用重跑评测。若生产任务本身失败，从默认分支发起新的收集任务；发布不接受同一 run 的重跑工件，也不导入 PR 或临时 artifact。本文不触发这些操作。
 
-TS 7.1 Program 的分母只包含官方会执行的配置。新快照的逐案下载中，`runnerExclusion` 记录单列官方排除的源用例或配置及原因；它们不计入测试器未覆盖。旧快照没有逐条排除记录时，页面会注明。
-
-Pages 同时从仓库附上[逐案范围标注](TS71-TYPECHECK-SCOPE.md)的下载，不重跑评测，也不改变任何已发布快照的统计。
+Pages 单列不同官方类别、未覆盖阶段和逐案下载，并附上 [RC 范围](TS71RC-TYPECHECK-SCOPE.md)与 [Beta 历史范围](TS71-TYPECHECK-SCOPE.md)。RC Program 的 `runnerExclusion` 记录官方排除的源用例或配置及原因，不计入测试器未覆盖；旧 Beta 快照没有逐条排除记录时，页面会注明。外部候选评测仍走独立入口，官方参考或同版本校准不构成候选兼容率。
 
 ### 在本地暂存 ProjectRunner 诊断自校准
 
@@ -92,19 +94,20 @@ bun scripts/stage-public-reports-official.ts /path/to/staged-data /path/to/site
 
 脚本只读既有证据，不运行候选、编译器或 Actions。历史批次贡献已执行的行和每个分片的 receipt 摘要；补测只贡献历史缺口，并逐条绑定 capture 和 replay details 摘要。两段 ID 必须与固定官方清单相等且互不相交。页面和逐案 JSONL 明确列出历史/补测来源、两个 runner 和逐案 verdict；不得据此推导候选通过率。该快照只覆盖 `compiler/conformance`，不含 ProjectRunner、CLI、构建、watch 或语言服务。
 
-### 在本地暂存 TS 7.1 Program 诊断自校准
+### 在本地暂存 TS 7.1 RC 诊断自校准
 
-先用官方固定清单和 TypeScript 检出复核本地分片，再把已固定摘要的 `summary.json` 加到发布数据。以下命令只核对已有证据，不执行候选，也不触发 Actions：
+先用 RC 固定清单和 TypeScript 检出复核本地分片，再核对已固定摘要的 `summary.json`。当前公开 RC 的 Program、CLI、Build、Watch、Transpile 由同一份版本化目录加法生成，不能只挑一个类别冒充整套证据。以下命令只核对已有证据，不执行候选，也不触发 Actions：
 
 ```sh
+bun scripts/reuse-official-ts71-reference.ts program-rc /path/to/official-inventory.json
 bun scripts/official-project-aggregate.ts /path/to/official-inventory.json \
-  /path/to/local-shards /path/to/aggregate 16 /path/to/pinned-TypeScript
+  /path/to/local-shards /path/to/aggregate 16 /path/to/pinned-TypeScript-RC
 bun scripts/publish-official-coverage.ts --existing-data /path/to/public-report-data \
   --out /path/to/staged-official-coverage \
-  --local-program=7.1.0-beta /path/to/aggregate/summary.json
+  --rc-local=7.1.1-rc config/evidence/ts71rc
 ```
 
-这是 macOS arm64 发布版的自校准，与 Linux/x64 CI 快照分开，不替换后者。逐案下载列出诊断差异、测试器未覆盖和官方排除。虚拟继承配置的校准不计入本快照的原样执行结果。
+`--rc-local` 要求仓内锁定的本地证据逐字匹配；若同时带可信 CI producer 信息，只有旧版 JS 快照继承该信息，RC 快照仍为 `producer=null`。RC 与 Linux/x64 CI 审计工件、Beta 历史快照分别保存。逐案下载列出诊断差异、测试器未覆盖和官方排除；虚拟继承配置与单例回放不计入原样执行结果。
 
 ## CI 兼容性门禁（`smoke.yml`）
 
@@ -116,9 +119,9 @@ PR 只运行 `smoke.yml` 的一份轻量检查：类型检查、单元测试、�
 | --- | --- | --- | --- | --- |
 | 5.9.3 自比（`5.9.3-self`） | 5.9.3 | `v5.9.3` | 运行 tsc | `aligned`；已完成用例全部兼容，零多报／漏报／位置差异 |
 | 6.0.3 自比（`6.0.3-self`） | 6.0.3 | strada | 运行 tsc | 同上 |
-| 7.1.0-beta 自比（`7.1.0-beta-self`） | 7.1.0-beta | strada | 运行 tsc | 同上 |
-| TS7 async API 自比（`7.1.0-beta-api-self`） | 7.1.0-beta-official | TS7 Go 布局 | `ts7-api`（参考与候选共用实现） | `aligned`，`--gate --gate-profile strict`，无 ratchet；严格档必须全部 `pass`，`unknown` 不能当通过 |
-| TS7 官方结果文件（`7.1.0-beta-official`） | 7.1.0-beta-official | TS7 Go 布局 | 官方 `.errors.txt` | `config/ratchet-ts71-official.tsv` 保护已验证的兼容用例，默认兼容保护档 |
+| 7.1.1-rc 自比（`7.1.1-rc-self`） | 7.1.1-rc | strada | 运行 RC tsc | 同上 |
+| TS7 RC async API 自比（`7.1.1-rc-api-self`） | 7.1.1-rc-official | TS7 RC Go 布局 | `ts7-api`（参考与候选共用 RC 实现） | `aligned`，`--gate --gate-profile strict`，无 ratchet；严格档必须全部 `pass`，`unknown` 不能当通过 |
+| TS7 RC 官方结果文件（`7.1.1-rc-official`） | 7.1.1-rc-official | TS7 RC Go 布局 | 官方 `.errors.txt` | 完成用例全部兼容；不使用 `config/ratchet-ts71-official.tsv` 的 Beta 历史记录 |
 | 6.0 官方结果子集（`6.0.3-official-subset`） | 6.0.3 | strada | 官方 `.errors.txt` | `config/ratchet/typescript-6.0.3-official.tsv`，另检查 `--gate-max-fp 12 --gate-max-miss 4 --gate-min-coverage 0.99` |
 
 
@@ -127,7 +130,7 @@ PR 只运行 `smoke.yml` 的一份轻量检查：类型检查、单元测试、�
 在 `metrics.meta.gate` 可查看阻断原因，在 `metrics.meta.ratchet.regressionDetails` 可查看逐案回归。
 
 API 档没有 ratchet 时，严格档要求本次已完成用例全部为 `pass`；`fail` 或 `unknown` 都阻断。
-2026-11-27 用 Bun 1.4.4 复跑，本地报告 `.cache/goal/certified-final-2026-11-27/api-self` 显示严格通过 28/28。
+2026-11-27 的 Beta 历史记录用 Bun 1.4.4 复跑，本地报告 `.cache/goal/certified-final-2026-11-27/api-self` 显示严格通过 28/28；它不是 RC 结果。
 远端结果以 Actions 产物为准。纯文本 CLI 的严格档 `unknown`
 不计为通过，也不从另一种期望源的结果反推。
 
@@ -240,15 +243,15 @@ bun src/run.ts --baseline 6.0.3 --corpus /path/to/strada/tests/cases \
 
 ## 本地 TS7 官方结果文件对照
 
-要在 GitHub Actions 重跑默认的 28 例官方结果文件门禁，手动运行 [`smoke`](../.github/workflows/smoke.yml)
-并勾选 `force`；该档的报告产物是 `report-7.1.0-beta-official`。只想跑这一档、限制用例数或换适配器时，
-在仓库根目录安装依赖，并检出 [`config/baselines.json`](../config/baselines.json) 中 `ts71-official` 固定提交的
+要在 GitHub Actions 重跑默认的 28 例 RC 官方结果文件门禁，手动运行 [`smoke`](../.github/workflows/smoke.yml)
+并勾选 `force`；该档的报告产物是 `report-7.1.1-rc-official`。只想跑这一档、限制用例数或换适配器时，
+在仓库根目录安装依赖，并检出 [`config/baselines.json`](../config/baselines.json) 中 `ts71-rc-official` 固定提交的
 测试集。下面的命令只取用例和对应的官方结果文件；后续两组命令均使用 `TS71_CASES`：
 
 ```sh
 bun install --frozen-lockfile
 TS71_CORPUS="$PWD/.cache/ts71-corpus"
-TS71_REF=$(bun -e 'console.log(require("./config/baselines.json").corpora["ts71-official"].ref)')
+TS71_REF=$(bun -e 'console.log(require("./config/baselines.json").corpora["ts71-rc-official"].ref)')
 mkdir -p "$TS71_CORPUS"
 curl -fsSL "https://codeload.github.com/microsoft/TypeScript/tar.gz/$TS71_REF" |
   tar -xz -C "$TS71_CORPUS" --strip-components=1 \
@@ -258,18 +261,18 @@ TS71_CASES="$TS71_CORPUS/tsc/testdata/tests/cases"
 ```
 
 ```sh
-# 只复现 smoke 的 TS7 官方结果文件门禁；读取已入库的回归记录，不写回
-OUT=.cache/ts71-official/gate
-bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TS71_CASES" \
+# 只复现 smoke 的 RC 官方结果文件零差异门禁；不读取或写回 Beta 回归记录
+OUT=.cache/ts71-rc-official/gate
+bun src/run.ts --baseline 7.1.1-rc-official --corpus "$TS71_CASES" \
   --cases config/smoke-cases-ts71-official.json --expectation-source official-baseline \
   --mode official --option-strategy aligned --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc \
-  --ratchet config/ratchet-ts71-official.tsv --gate --out "$OUT" --report-out "$OUT"
+  --gate --out "$OUT" --report-out "$OUT"
 
 # 自选适配器和源用例数；仅出报告，不读写回归记录或启用门禁
 ADAPTER=tsc-cli:node_modules/typescript-7-1/bin/tsc  # 可改为 tsc-cli:<二进制路径> 或其他已支持的适配器
 LIMIT=5
-OUT=.cache/ts71-official/preview
-bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TS71_CASES" \
+OUT=.cache/ts71-rc-official/preview
+bun src/run.ts --baseline 7.1.1-rc-official --corpus "$TS71_CASES" \
   --cases config/smoke-cases-ts71-official.json --expectation-source official-baseline \
   --mode official --option-strategy aligned --adapter "$ADAPTER" \
   --limit "$LIMIT" --out "$OUT" --report-out "$OUT"
@@ -281,7 +284,7 @@ bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TS71_CASES" \
 
 ## 第三方实现冒烟（`third-party.yml`）
 
-手动触发，输入「实现名（config/implementations.json）× 基线 id（7.1.0-beta-official / 7.1.0-beta）」：
+手动触发，输入「实现名（config/implementations.json）× 基线 id」。默认 `7.1.1-rc-official`，也可选 `7.1.1-rc`；历史验证须显式选择 `7.1.0-beta-official` 或 `7.1.0-beta`：
 
 - 按参考配置从 `config/baselines.json` 取得测试集引用并检出（官方结果文件使用 TS7 Go 布局，普通 7.1 使用 strada）；
 - 实现按 registry 的获取方式安装：`localEnv` 指向有效路径时优先用于本地调试，否则依次选择已登记的 release、npm 或 cargo 获取方式；`scripts/install-impl.ts` 打印二进制路径；
@@ -289,8 +292,9 @@ bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TS71_CASES" \
 - 新增实现时：在 `config/implementations.json` 登记 `cargo.git.url/ref`（本地开发仍可直接用 `reference/<repo>` 检出）、构建命令、产物相对 `target/` 的路径与必要的 `env`；无需改 workflow 或 adapter；
 - 批量协议实现（例如 `ts-checker` 登记项）用 `adapter: "checker-batch"` 登记；workflow 安装后通过 `CHECKER_BATCH_BIN` 接线并以 `--adapter checker-batch` 运行。`release` 获取支持默认 `format: "zip"` 与 `format: "binary"`（原始可执行文件，非 zip）；`release.repo` 可以指向本仓，资产由调用方发布到本仓 Release；
 - `tsc-cli` 实现自动带 registry 里的固定 CLI 参数（如 `tsrs` 的 `--singleThreaded`）；`checker-batch` 通过逐案协议传选项，不读取该环境覆盖；
-- 官方结果对照在已入库 `config/ratchet/<impl>-7.1.0-beta-official.tsv` 且 `limit=0` 时
-  使用 `--ratchet` + `--gate`；没有记录或限制样本时进入评估报告模式，不写回 tracked 清单；
+- 只有显式选择历史 `7.1.0-beta-official`，且已入库 `config/ratchet/<impl>-7.1.0-beta-official.tsv`、
+  `limit=0` 时才使用对应 `--ratchet` + `--gate`；RC 没有沿用 Beta 清单，默认进入评估报告模式。
+  没有记录或限制样本时也不写回 tracked 清单；
 - 报告与指标作为产物上传；任务摘要标出适配器、模式、`limit`、回归记录路径及选中的源文件数。
   比较完成数须看 `totals.ran`；展开配置后它不一定等于源文件数。
 
@@ -305,8 +309,9 @@ bun src/run.ts --baseline 7.1.0-beta-official --corpus "$TS71_CASES" \
 ## 候选检查器的适配器冒烟（`candidate-adapter-smoke.yml`）
 
 同一份 TS7 官方 28 例列表也用于候选适配器的端到端验证。工作流从
-`config/implementations.json` 选出支持 `7.1.0-beta-official` 的固定版本，
-用各自登记的适配器逐一运行，对照同一提交里的官方 `.errors.txt`。只手动运行，不纳入 `smoke.yml` 的 `compat-gate`。
+`config/implementations.json` 选出支持 `7.1.1-rc-official` 的固定版本，
+用各自登记的适配器逐一运行，对照 RC 提交里的官方 `.errors.txt`。候选自身版本和 upstreamPin 保持独立；
+任务只手动运行，不纳入 `smoke.yml` 的 `compat-gate`。
 
 下载／构建失败、执行崩溃／超时或所有用例都跳过会使对应任务失败。单案跳过和原因
 单列（例如 Bun 1.4.x 不支持继承的 `target=es2026`），诊断差异写入报告但不阻断。
@@ -346,7 +351,7 @@ test -x "$TSRS" && bun scripts/validate-compatibility.ts "$TS71_CASES" "$OUT/tsr
 
 ## TS7 全量类型检查对照（`full-compatibility.yml`）
 
-这项评估与 `smoke.yml` 的 PR 门禁分开。只从 Actions 手动运行，不随 PR 更新。默认使用固定提交的官方 `.errors.txt`，因为参考结果不用逐案重新生成；需要独立检查官方测试框架与现场 CLI 的差异时，手动选择 `reference=tsc`。全量对照不是速度基准。
+这项评估与 `smoke.yml` 的 PR 门禁分开。只从 Actions 手动运行，不随 PR 更新。`baseline` 默认 `7.1.1-rc-official`，使用 RC 固定提交的官方 `.errors.txt`；历史验证须显式选择 `7.1.0-beta-official`。`reference=tsc` 用于独立检查官方测试框架与现场 CLI 的差异，不改变所选版本。全量对照不是速度基准。
 
 计划任务清点 `compiler/` 和 `conformance/` 下的 `.ts`、`.tsx`、`.mts`、`.cts` 源文件。转译、IDE 和辅助文件不算作检查用例。默认每个候选 8 片，4 个候选共 32 个任务，最多同时跑 8 个。按源文件分片：同一源文件的配置不拆开；按配置数、测试源大小和估计的进程启动开销平衡负载。工作流使用固定的语料提交，只检出所需子目录，并优先直接调用原生 tsc，避免每案再启动 npm 的 JavaScript 启动器。
 
@@ -358,12 +363,13 @@ test -x "$TSRS" && bun scripts/validate-compatibility.ts "$TS71_CASES" "$OUT/tsr
 
 ## TS6 / TS7 版本差异探针（`version-probes.yml`）
 
-`bun run probes:versions` 在同一源码、相同显式选项下，断言官方 TypeScript
-`6.0.3` 和 `7.1.0-beta` 各自的逐例行为。PR 在轻量检查中直接运行这条命令，不上传工件。另可手动执行独立工作流并保存 `ts-version-probes-official` 工件。
+`bun scripts/version-probes.ts --ts7 rc` 在同一源码、相同显式选项下，断言官方 TypeScript
+`6.0.3` 和 `7.1.1-rc` 各自的逐例行为。PR 在轻量检查中直接运行这条命令，不上传工件。另可手动执行独立工作流并保存 `ts-version-probes-official` 工件，内容来自 `.cache/version-probes-rc/official`。
 
-探针源码和来源见 [`config/version-probes`](../config/version-probes)：从两个固定官方测试集的
-诊断差异里找样本，再用固定编译器在同一配置下实测。样本分别覆盖递归 mixin 不再报错、
-泛型回调的解构新增隐式 `any`，以及两版均报错但诊断码、位置或条数变化。样本不读取外部
+当前探针源码和来源见 [`config/version-probes-rc`](../config/version-probes-rc)：从两个固定官方测试集的
+诊断差异里找样本，再用固定编译器在同一配置下实测。RC 保留四案，覆盖递归 mixin、诊断码、位置或条数变化；
+Beta 的 `inferred-rest-binding` 在 RC 已与 TS6 一样返回零诊断，不再作为版本差异探针。
+[Beta 探针](../config/version-probes)仍可用 `--ts7 beta` 显式复验，不计入 RC 结果。样本不读取外部
 fixture；显式选择 ES2022 标准库、目标和模块选项，用空类型根隔离环境声明。
 
 已有候选二进制时，可用 `config/implementations.json` 的登记名走同一套探针：
@@ -371,11 +377,11 @@ fixture；显式选择 ES2022 标准库、目标和模块选项，用空类型�
 ```sh
 bun install --frozen-lockfile
 BIN=$(bun scripts/install-impl.ts --name tsrs --dest .cache/tools --source npm)
-bun run probes:versions --candidate tsrs --bin "$BIN"
+bun scripts/version-probes.ts --ts7 rc --candidate tsrs --bin "$BIN"
 ```
 
 `--bin` 也可以直接指向已有的固定版本二进制。一次运行一项候选，复用其登记的 adapter；
-默认把 `report.json` 和 `report.md` 写到 `.cache/version-probes/<候选名>`，也可用 `--out`。
+RC 默认把 `report.json` 和 `report.md` 写到 `.cache/version-probes-rc/<候选名>`；Beta 默认写到 `.cache/version-probes/<候选名>`，也可用 `--out`。
 报告记录源码指纹、选项、工具身份、期望与实测。按用例内文件、UTF-16 行列（从 1 开始）、
 严重度、诊断码比较诊断多重集，保留重复诊断，不比较顺序或措辞，也不合并等价码。
 `ts6` / `ts7` 指完整指纹吻合一侧；`neither` 是实际完成、与两侧均不同，正常的空诊断也参与比较。
@@ -385,18 +391,22 @@ bun run probes:versions --candidate tsrs --bin "$BIN"
 
 ## 公开评测与报告目录（`public-evaluation.yml`）
 
-公开候选与固定版本见[候选检查器一览](CHECKERS.md)。`typescript`、`bun-1.4.4`、
-`bun-1.4.5` 和 `tsrs` 可以选 `fixed-120`（120 个固定诊断样本）。六个固定候选均可选 `full`
-或 `curated-difference-v1`；`ts-rust` 和 `tsz` 不支持 `fixed-120`。`full` 覆盖 `compiler/` 与 `conformance/`
-下的 TS 源用例，按配置展开后分 8 片。所有组合都对照固定提交的 TS 7.1.0-beta 官方
-`.errors.txt`。Bun 走 `bun-check`，其余走 `tsc-cli`；不用填写二进制地址或 adapter。
+公开候选与固定版本见[候选检查器一览](CHECKERS.md)。当前默认组合是 `typescript-rc`／`full`／
+`7.1.1-rc-official`。`full` 覆盖 `compiler/` 与 `conformance/` 下的 TS 源用例，按配置展开后分 8 片，
+也可显式选择历史 `7.1.0-beta-official`；此时官方对照候选名应选 `typescript`，不能选 `typescript-rc`。
+Bun、tsrs、ts-rust、tsz 的候选版本与 upstreamPin 保持独立，参考切到 RC 不改写候选身份。
+
+`fixed-120` 和 `curated-difference-v1` 始终固定 Beta 语料和后端，忽略 `reference` 输入的 RC 默认值。
+`typescript`、`bun-1.4.4`、`bun-1.4.5` 和 `tsrs` 可以选 `fixed-120`；`ts-rust` 和 `tsz` 不支持。
+六个候选名均可选 curated-v1，但不能用 `typescript-rc` 代替其 Beta 官方对照。Bun 走 `bun-check`，其余走
+`tsc-cli`；不用填写二进制地址或 adapter。
 
 有仓库写权限的维护者在 **Actions → public-evaluation → Run workflow** 选默认分支、候选和测试集；
 也可以用 CLI（下面以本仓 `main` 为例）：
 
 ```sh
 gh workflow run public-evaluation.yml -R hax/tsc-compa --ref main \
-  -f candidate=typescript -f suite=fixed-120
+  -f candidate=typescript-rc -f suite=full -f reference=7.1.1-rc-official
 ```
 
 默认不勾选 `force`（`false`）：命中完全相同的已完成报告时，跳过用例和写入。
@@ -404,7 +414,7 @@ gh workflow run public-evaluation.yml -R hax/tsc-compa --ref main \
 
 ```sh
 gh workflow run public-evaluation.yml -R hax/tsc-compa --ref main \
-  -f candidate=typescript -f suite=fixed-120 -f force=true
+  -f candidate=typescript-rc -f suite=full -f reference=7.1.1-rc-official -f force=true
 ```
 
 选非默认分支时，只有勾选 `preview` 才允许运行；预演产物留在本次 Actions，永远不写公开报告分支。
@@ -434,7 +444,7 @@ TS7／tsrs 的原生发行包（包含声明库）指纹。无论是否勾选 `f
 ### 精选差异样本 v1：单候选重跑与六方对照
 
 在评测选择器或 `public-evaluation.yml` 中选择 `curated-difference-v1`，即可查看单候选报告或派发运行。
-本测试集固定使用 TypeScript 提交 `3e9236361fa97a9e6c685f4833ac457ae2d8c50a` 的官方 `.errors.txt`，
+本测试集是历史 Beta 评测，固定使用 TypeScript 提交 `3e9236361fa97a9e6c685f4833ac457ae2d8c50a` 的官方 `.errors.txt`，
 只跑 [#27 标记的 33 个「源文件 + 配置」](../config/curated-difference-v1/README.md)；不会执行同源的其他配置。
 请求 ID 还绑定这份规范列表的 SHA-256，与 `fixed-120` 和 `full` 分开。旧报告和旧请求仍可核验；执行器变更后的新请求按原有指纹规则判断是否能复用。
 
@@ -443,18 +453,22 @@ TS7／tsrs 的原生发行包（包含声明库）指纹。无论是否勾选 `f
 gh workflow run public-evaluation.yml -R hax/tsc-compa --ref main \
   -f candidate=typescript -f suite=curated-difference-v1 -f preview=true
 
-# 本地重跑：先安装依赖，并按上文设置指向固定测试集的 TS71_CASES。
+# 本地重跑：准备 Beta 语料和 Beta 后端；不要沿用上文的 RC TS71_CASES 或主 alias。
+TS71_BETA_REF=$(bun -e 'console.log(require("./config/baselines.json").corpora["ts71-official"].ref)')
+TS71_BETA_CHECKOUT=/path/to/typescript-beta
+TS71_BETA_CASES="$TS71_BETA_CHECKOUT/tsc/testdata/tests/cases"
+test "$(git -C "$TS71_BETA_CHECKOUT" rev-parse HEAD)" = "$TS71_BETA_REF"
 OUT=.cache/curated-v1-local
 mkdir -p "$OUT"
 bun scripts/public-evaluation-curated.ts > "$OUT/targets.json"
 TSC_COMPA_ADAPTER_ARGS='' bun src/run.ts --baseline 7.1.0-beta-official \
-  --corpus "$TS71_CASES" --case-targets "$OUT/targets.json" \
+  --corpus "$TS71_BETA_CASES" --case-targets "$OUT/targets.json" \
   --expectation-source official-baseline --option-strategy aligned \
-  --adapter tsc-cli:node_modules/typescript-7-1/bin/tsc --out "$OUT" --report-out "$OUT"
+  --adapter tsc-cli:node_modules/typescript-7-1-beta/bin/tsc --out "$OUT" --report-out "$OUT"
 ```
 
 单候选报告区分通过、差异、未确认和跳过；这组刻意选出的用例不能用来估计总体兼容率或排名。
-五个官方 TS6／TS7 校准探针不计入这 33 条，可用 `bun run probes:versions` 单独重跑。
+五个 Beta 官方 TS6／TS7 校准探针不计入这 33 条，可用 `bun scripts/version-probes.ts --ts7 beta` 单独复验；当前 RC 的四条探针另用 `--ts7 rc`，两组证据不混算。
 首页的六方对照页仍是固定全量运行的只读摘录（含两份只读预演）；派发单候选不会更新它。
 要本地暂存六方页面，可运行 `bun scripts/curated-comparison.ts .cache/curated-web`，输出在
 `reports/curated-difference-v1/index.html` 和 `comparison.json`；不会写公开数据分支或部署。
@@ -477,7 +491,7 @@ TSC_COMPA_ADAPTER_ARGS='' bun src/run.ts --baseline 7.1.0-beta-official \
 
 ### 首次发布与更新
 
-1. 在默认分支非预演运行一次 `typescript` / `fixed-120`。评测通过后，`persist` job
+1. 在默认分支非预演运行一次 `typescript-rc` / `full` / `7.1.1-rc-official`。评测通过后，`persist` job
    用仓库 `GITHUB_TOKEN` 初始化或快进更新 `public-report-data`。不用手工创建空分支，
    也不用把仓库的默认 token 权限调为可写；组织策略若阻止该 job 推送，先检查策略。
    写入冲突时会以最新分支为基础重试，不使用强推。数据分支只保存 `reports/` 下的公开目录、
@@ -492,13 +506,13 @@ TSC_COMPA_ADAPTER_ARGS='' bun src/run.ts --baseline 7.1.0-beta-official \
 ### 验收
 
 - 在独立测试仓库，选择包含 workflow 的非默认分支：不勾 `preview` 应在规划前退出；
-  同时勾选 `preview` 和 `force` 后，用 `typescript` / `fixed-120` 应只生成 Actions 产物，
-  不改变 `public-report-data`。
-- 默认分支首次运行 `typescript` / `fixed-120`：检查只有 1 个执行任务，`persist` 写入 1 条索引，
-  `catalog.json` 有 10 个组合。在相同输入条件下勾选 `force` 再派发：检查用例确实重跑，
+  同时勾选 `preview` 和 `force` 后，用 `typescript-rc` / `full` / `7.1.1-rc-official` 应只生成 Actions 产物，
+  不改变 `public-report-data`。另用 `typescript` / `fixed-120` 验证其仍固定 Beta。
+- 默认分支首次运行当前 RC 组合：检查 8 个执行任务，`persist` 写入 1 条索引，
+  `catalog.json` 登记 22 个受支持组合，但索引只含实际完成的报告。在相同输入条件下勾选 `force` 再派发：检查用例确实重跑，
   同一 ID 的索引和报告指向新运行，没有新增同 ID 的索引。最后不勾选 `force` 再派发，
   检查 `plan` 命中、不启动执行分片，数据分支不变。
-- 再用 `full`：检查只跑所选候选、总共 8 片。缺片、参考侧或基础设施故障时，检查无新增索引；
+- 再用另一候选的 `full`：检查只跑所选候选、总共 8 片。缺片、参考侧或基础设施故障时，检查无新增索引；
   齐全时检查计划、已比较、跳过和候选执行失败的计数，以及仅基于已比较配置的诊断命中数。
 - 部署后，在 Pages 选择已运行与未运行的组合，分别看到报告入口和「未运行」。
 

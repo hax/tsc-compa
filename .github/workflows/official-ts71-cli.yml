@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: microsoft/TypeScript
-          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          ref: 75280642094620aaa7fa01077be1f456d0178655
           path: reference/corpus
           sparse-checkout: tsc
           persist-credentials: false
@@ -28,38 +28,41 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      - name: Exercise fixture validation against the actual pinned checkout
+      - name: Exercise fixture and RC evidence validation against the actual pinned checkout
         env:
           TSC_PINNED_CORPUS: reference/corpus
-        run: bun test --timeout 20000 test/fixture-lib-candidate.test.ts test/official-cli-fixture-libs.test.ts test/official-cli-link-baselines.test.ts test/official-cli-color.test.ts
+        run: bun test --timeout 20000 test/fixture-lib-candidate.test.ts test/official-cli-fixture-libs.test.ts test/official-cli-rc-evidence.test.ts
       - name: Build the fixture default-lib delivery from the pinned corpus
         run: |
           set -euo pipefail
           bun scripts/official-cli-fixture-libs.ts \
             --corpus reference/corpus \
             --out official-cli/fixture-libs
-      - name: Replay supported calls from the pinned reference
+      - name: Replay supported calls from the pinned RC reference
         run: |
           set -euo pipefail
-          bun scripts/reuse-official-ts71-reference.ts cli official-cli/inventory.json
+          bun -e 'import { writeFileSync } from "node:fs"; import { loadRcCliReference } from "./scripts/official-cli-evidence.ts"; writeFileSync("official-cli/inventory.json", loadRcCliReference().raw);'
           TSC_PINNED_CORPUS=reference/corpus bun scripts/official-cli-suite.ts \
             official-cli/inventory.json \
             tsc-cli:node_modules/typescript-7-1/bin/tsc official-cli/report \
-            --fixture-libs official-cli/fixture-libs/fixture-libs.json
+            --fixture-libs official-cli/fixture-libs/fixture-libs.json --release rc
       - name: Reconcile every official invocation against the per-case report
         if: always()
         run: |
           set -euo pipefail
           jq -e -s '
             .[0].records as $official | .[1] as $results |
-            ($official | length) == 550 and
-            ($official | group_by(.kind) | map({key: .[0].kind, value: length}) | from_entries) == {build: 193, check: 250, watch: 107} and
+            ($official | length) == 772 and
+            ($official | group_by(.kind) | map({key: .[0].kind, value: length}) | from_entries) == {build: 300, check: 365, watch: 107} and
             ([$official[].id] | unique | length) == ($official | length) and
             ([$official[].id] | sort) == ([$results[].id] | sort) and
             all($results[]; .coverage != null and
               (if .coverage.result == "uncovered" then (.coverage.reason | type == "string" and length > 0) else true end))
           ' official-cli/inventory.json official-cli/report/details.json
-          TSC_OFFICIAL_CLI_CAPTURE=official-cli/inventory.json bun test test/official-cli-dispositions.test.ts
+          jq -e '.summary.records == 772 and
+            (.summary.diagnosticPass + .summary.diagnosticFail) == .summary.diagnosticCompared and
+            (.summary.typecheckPass + .summary.typecheckFail) == .summary.typecheckCompared' \
+            official-cli/report/dispositions.json
       - name: Summarize the official CLI scope and calibration
         if: always()
         run: |
@@ -79,8 +82,8 @@ jobs:
             else
               echo 'No execution report was produced. This run has no verified comparison results.'
             fi
-            if [[ -s official-cli/report/pipe-color.json ]]; then
-              jq -r '"Explicit pipe/color assertions: \([.[] | select(.outputMatches == true)] | length) match, \([.[] | select(.outputMatches == false)] | length) differ, \([.[] | select(.outputMatches == null)] | length) unverified."' official-cli/report/pipe-color.json
+            if [[ -s official-cli/report/observed-output.json ]]; then
+              jq -r '"Observed output differences: \(.count); these are recorded separately from diagnostic compatibility."' official-cli/report/observed-output.json
             fi
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Require matching CLI assertions in the comparable calibration subset
@@ -88,8 +91,10 @@ jobs:
           set -euo pipefail
           jq -e '.meta.coverage.compared > 0 and .meta.coverage.compared == .comparison.compatibility.pass' \
             official-cli/report/metrics.json
-          jq -e 'length == 7 and all(.[]; .outputMatches == true)' official-cli/report/pipe-color.json
+          jq -e '.runnerCommit == "75280642094620aaa7fa01077be1f456d0178655" and
+            .count == (.cases | length) and all(.cases[]; .compatibility == "pass")' official-cli/report/observed-output.json
           jq -e 'length >= 4 and all(.[]; .sameResolutions == true)' official-cli/report/resolution-trace.json
+          jq -e '.count == 0 and (.cases | length) == 0' official-cli/report/not-comparable.json
       - name: Upload real CLI inventory and per-case report
         if: always()
         uses: actions/upload-artifact@v4

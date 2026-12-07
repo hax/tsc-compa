@@ -86,7 +86,12 @@ export function semanticFingerprint(root = REPO_ROOT): string {
   return hash(files.sort().map((path) => [path, sha256(readFileSync(join(root, path)))]));
 }
 
-const supportsSuite = (candidate: Candidate, suite: keyof typeof suites) => candidate !== "typescript-rc" && (!isAddedCandidate(candidate) || suite !== "fixed-120");
+const supportsSuite = (candidate: Candidate, suite: keyof typeof suites, referenceId: PublicReferenceId) => {
+  if (suite !== "full" && referenceId !== baseline) return false;
+  if (candidate === "typescript-rc") return suite === "full" && referenceId === rcBaseline;
+  if (candidate === "typescript" && referenceId === rcBaseline) return false;
+  return !isAddedCandidate(candidate) || suite !== "fixed-120";
+};
 const legacyCatalog = () => ({ schemaVersion: 1, combinations: Object.values(legacyCandidates).flatMap((candidate) =>
   Object.values(historicalSuites).map((suite) => ({ candidate, reference: publicReferences[baseline], suite }))) });
 const betaCatalogFor = (policies: typeof activePolicies) => ({ schemaVersion: 1, combinations: [...legacyCatalog().combinations,
@@ -416,7 +421,7 @@ export function verifyReport(value: unknown, id: string): asserts value is Repor
       (q.version !== 2 && q.version !== 3) || !isString(q.candidate) || !Object.hasOwn(candidates, q.candidate) ||
       prepared !== isAddedCandidate(q.candidate) || q.candidateVersion !== r.candidate.version ||
       q.source !== source || expectedReference === undefined || q.suite !== r.suite.id ||
-      (isAddedCandidate(q.candidate) ? !supportsSuite(q.candidate, q.suite) || q.candidate !== r.candidate.id
+      (isAddedCandidate(q.candidate) ? !supportsSuite(q.candidate, q.suite, q.reference) || q.candidate !== r.candidate.id
         : expectedCandidate === undefined || !sameCombination(indexEntry(r), expectedCandidate, expectedReference, suites[q.suite])) ||
       !isString(q.corpus) || !/^microsoft\/TypeScript@[a-f0-9]{40}$/.test(q.corpus) || q.corpus !== expectedCorpus || !isHash(q.planSha256) || !isHash(q.harnessSha256) ||
       !(q.suite === "fixed-120" ? isHash(q.manifestSha256) : q.suite === curatedSuite.id ? q.manifestSha256 === curatedTargetHash : q.manifestSha256 === null) ||
@@ -552,7 +557,7 @@ function main() {
     const [candidateArg, suiteArg, checkout, dest, dir, data] = positional as [string, string, string, string, string, string];
     const candidate = asCandidate(candidateArg);
     const suite = asSuite(suiteArg);
-    if (!supportsSuite(candidate, suite) || suite !== "full" && referenceId !== baseline) {
+    if (!supportsSuite(candidate, suite, referenceId)) {
       throw new Error(`${candidate} is not selectable with ${suite} and ${referenceId}`);
     }
     const { config, definition, ref } = configuration(referenceId);

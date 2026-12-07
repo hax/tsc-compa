@@ -74,7 +74,7 @@ jobs:
         run: bun test ./test
       - name: Check the fixed TypeScript version probes
         if: github.event_name == 'pull_request'
-        run: bun run probes:versions
+        run: bun scripts/version-probes.ts --ts7 rc
       - name: Check the five project-input calibration fixtures
         if: github.event_name == 'pull_request'
         run: |
@@ -118,9 +118,9 @@ jobs:
             gate_max_fp: ""
             gate_max_miss: ""
             gate_min_coverage: ""
-          - slug: 7.1.0-beta-self
-            name: 7.1.0-beta 自比（零差异 gate）
-            baseline: 7.1.0-beta
+          - slug: 7.1.1-rc-self
+            name: 7.1.1-rc 自比（零差异 gate）
+            baseline: 7.1.1-rc
             tsc: node_modules/typescript-7-1/bin/tsc
             corpus_path: tests/cases
             cases: config/smoke-cases.json
@@ -129,9 +129,9 @@ jobs:
             gate_max_fp: ""
             gate_max_miss: ""
             gate_min_coverage: ""
-          - slug: 7.1.0-beta-api-self
-            name: 7.1.0-beta API 自比（严格一致 gate）
-            baseline: 7.1.0-beta-official
+          - slug: 7.1.1-rc-api-self
+            name: 7.1.1-rc API 自比（严格一致 gate）
+            baseline: 7.1.1-rc-official
             tsc: node_modules/typescript-7-1/bin/tsc
             adapter: ts7-api
             gate_profile: strict
@@ -142,14 +142,14 @@ jobs:
             gate_max_fp: ""
             gate_max_miss: ""
             gate_min_coverage: ""
-          - slug: 7.1.0-beta-official
-            name: 7.1.0-beta-official 28 例（官方基线 + ratchet gate）
-            baseline: 7.1.0-beta-official
+          - slug: 7.1.1-rc-official
+            name: 7.1.1-rc-official 28 例（官方基线 + 零差异 gate）
+            baseline: 7.1.1-rc-official
             tsc: node_modules/typescript-7-1/bin/tsc
             corpus_path: tsc/testdata/tests/cases
             cases: config/smoke-cases-ts71-official.json
             expectation_source: official-baseline
-            ratchet: config/ratchet-ts71-official.tsv
+            ratchet: ""
             gate_max_fp: ""
             gate_max_miss: ""
             gate_min_coverage: ""

@@ -84,4 +84,6 @@ bun scripts/official-project-aggregate.ts .cache/rc-program.json .cache/rc-shard
 
 `program-rc` 的 reference-reuse 只校验并复制本次 RC 本地清单，不读取 Beta 字节，也不虚构 Actions 来源。overlay 和 replay 默认仍走 Beta 历史路径；只有显式 `--release=rc` 才读取 RC 证据并启动 RC SDK。
 
+当前 `official-project-coverage` 工作流也使用同一 `program-rc` 清单和 RC 后端，生成独立的 CI 审计工件；只有真实运行成功后才能引用对应 run。公开 RC 快照不把这些 CI 工件与本地回放重复登记，而是由 `publish-official-coverage.ts --rc-local=7.1.1-rc config/evidence/ts71rc` 从版本化锁重建，并保持 `producer=null`。历史 Beta 快照在合并时保留，不能改名成 RC。
+
 [pin]: https://github.com/microsoft/TypeScript/tree/75280642094620aaa7fa01077be1f456d0178655/tsc

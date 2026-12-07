@@ -12,12 +12,17 @@ on:
         type: choice
         options: [official-baseline, tsc]
         default: official-baseline
+      baseline:
+        description: Versioned reference; Beta is retained only for historical validation
+        type: choice
+        options: [7.1.1-rc-official, 7.1.0-beta-official]
+        default: 7.1.1-rc-official
 
 permissions:
   contents: read
 
 concurrency:
-  group: full-compatibility-${{ github.ref }}-${{ inputs.reference || 'official-baseline' }}
+  group: full-compatibility-${{ github.ref }}-${{ inputs.baseline || '7.1.1-rc-official' }}-${{ inputs.reference || 'official-baseline' }}
   cancel-in-progress: false
 
 jobs:
@@ -35,8 +40,10 @@ jobs:
           bun-version: 1.4.5
       - name: Read pinned corpus
         id: pin
+        env:
+          BASELINE: ${{ inputs.baseline || '7.1.1-rc-official' }}
         run: |
-          bun -e 'const c = require("./config/baselines.json"); const pin = c.corpora[c.baselines.find(b => b.id === "7.1.0-beta-official").corpus]; console.log(`ref=${pin.ref}\nrepository=${pin.repo}`)' >> "$GITHUB_OUTPUT"
+          bun -e 'const c = require("./config/baselines.json"); const selected = c.baselines.find(b => b.id === process.env.BASELINE); if (!selected) throw new Error("Unknown baseline"); const pin = c.corpora[selected.corpus]; console.log(`ref=${pin.ref}\nrepository=${pin.repo}`)' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: ${{ steps.pin.outputs.repository }}
@@ -49,7 +56,8 @@ jobs:
         env:
           SHARDS: ${{ inputs.shards || 8 }}
           REFERENCE_SOURCE: ${{ inputs.reference || 'official-baseline' }}
-        run: bun scripts/full-compatibility.ts plan reference/corpus/tsc/testdata/tests/cases shard-plan "$SHARDS" "$REFERENCE_SOURCE"
+          REFERENCE_BASELINE: ${{ inputs.baseline || '7.1.1-rc-official' }}
+        run: bun scripts/full-compatibility.ts plan reference/corpus/tsc/testdata/tests/cases shard-plan "$SHARDS" "$REFERENCE_SOURCE" "--reference=$REFERENCE_BASELINE"
       - uses: actions/upload-artifact@v4
         with:
           name: compatibility-shard-plan
@@ -93,7 +101,7 @@ jobs:
           set -euo pipefail
           ARGS=()
           case "$CANDIDATE" in
-            typescript) ;;
+            typescript|typescript-rc) ;;
             bun-*) ARGS+=("$(command -v bun)") ;;
             tsrs)
               BIN=$(bun scripts/install-impl.ts --name tsrs --dest .cache/checkers | tail -n 1)

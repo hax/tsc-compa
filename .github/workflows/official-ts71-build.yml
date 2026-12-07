@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: microsoft/TypeScript
-          ref: 3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+          ref: 75280642094620aaa7fa01077be1f456d0178655
           path: reference/corpus
           sparse-checkout: tsc
           persist-credentials: false
@@ -36,12 +36,12 @@ jobs:
         run: |
           set -euo pipefail
           bun scripts/official-cli-fixture-libs.ts --corpus reference/corpus --out official-build/fixture-libs
-      - name: Replay one-shot builds from the pinned reference
+      - name: Replay one-shot builds from the pinned RC reference
         run: |
           set -euo pipefail
-          bun scripts/reuse-official-ts71-reference.ts build official-build/inventory.json
+          bun -e 'import { readFileSync, writeFileSync } from "node:fs"; import { gunzipSync } from "node:zlib"; import { sha256 } from "./src/provenance.ts"; import lock from "./config/official-ts71-build-inventory.json" with { type: "json" }; const compressed = readFileSync("config/evidence/ts71rc/build-watch/build-inventory.json.gz"); if (sha256(compressed) !== lock.rc.compressedSha256) throw new Error("RC Build compressed inventory differs from its lock"); const raw = gunzipSync(compressed, { maxOutputLength: 64 * 1024 * 1024 }); if (sha256(raw) !== lock.rc.inventorySha256) throw new Error("RC Build inventory differs from its lock"); writeFileSync("official-build/inventory.json", raw);'
           bun scripts/official-build-suite.ts official-build/inventory.json \
-            official-build/fixture-libs/fixture-libs.json reference/corpus official-build/replay.json
+            official-build/fixture-libs/fixture-libs.json reference/corpus official-build/replay.json --release rc
       - name: Reconcile every enumerated build and never claim unverified coverage
         if: always()
         run: |
@@ -49,7 +49,7 @@ jobs:
           jq -e -s '
             .[0].records as $records | .[1] as $report |
             ($records | map(select(.kind=="build") | .id) | sort) == ($report.cases | map(.id) | sort) and
-            $report.total == 193 and $report.total == ($report.cases | length) and
+            $report.total == 300 and $report.total == ($report.cases | length) and
             ($report.diagnosticsAndEmit + $report.partial + $report.uncovered + $report.crashed + $report.timedOut) == $report.total and
             $report.diagnosticsCompared == ([$report.cases[] | select(.diagnostics.equal | type == "boolean")] | length) and
             $report.fileOutputCompared == ([$report.cases[] | select(.fileOutput.sameFileIdentities | type == "boolean")] | length) and

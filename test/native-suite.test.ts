@@ -44,16 +44,16 @@ function harnessFixtureEnv(dir: string) {
   return { PATH: `${binDir}:/usr/bin:/bin`, RUNNER_TEMP: dir, TMPDIR: dir };
 }
 
-test("legacy automatic inputs keep all three baselines and fixed full-smoke defaults", () => {
+test("automatic inputs default to RC, retain explicit historical baselines and force fixed full-smoke", () => {
   expect(dispatch({ mode: "official", limit: 2, adapter: "tsc-cli" })).toEqual({
     implementation: payload.implementation, sourceSha: payload.source_sha,
     tag: payload.release_tag, asset: payload.asset_name, baseline: payload.baseline,
     mode: "fixed", limit: 0, sha256: null,
   });
-  for (const baseline of ["7.1.0-beta", "6.0.3", "5.9.3"] as const) {
+  for (const baseline of ["7.1.1-rc", "7.1.0-beta", "6.0.3", "5.9.3"] as const) {
     expect(dispatch({ baseline }).baseline).toBe(baseline);
   }
-  expect(dispatch({ baseline: undefined }).baseline).toBe("7.1.0-beta");
+  expect(dispatch({ baseline: undefined }).baseline).toBe("7.1.1-rc");
   expect(manual({ mode: "official", limit: "2", sha256: sha.toUpperCase() })).toMatchObject({ mode: "official", limit: 2, sha256: sha });
 });
 
@@ -181,7 +181,7 @@ test("verified synthetic batch executable produces the four standard reports and
       }
     `}`;
     const digest = hash(checker);
-    const request = manual({ baseline: "7.1.0-beta", limit: "1", sha256: digest });
+    const request = manual({ baseline: "7.1.1-rc", limit: "1", sha256: digest });
     const plan = { request, assetId: asset.id, size: Buffer.byteLength(checker), binarySha256: digest, releaseDigestVerified: true };
     expect(await executeNativePlan(repo, plan, corpus, out, {
       ...harnessFixtureEnv(dir), GH_TOKEN: "synthetic-token", GITHUB_ENV: "synthetic-env", NATIVE_PLAN: "synthetic-plan",
@@ -193,7 +193,7 @@ test("verified synthetic batch executable produces the four standard reports and
     }))).toEqual({ harness: { status: "ok" } });
     const read = (name: string) => readFileSync(join(out, name), "utf8");
     const metrics = JSON.parse(read("metrics.json"));
-    expect(metrics.meta).toMatchObject({ baseline: "7.1.0-beta", adapter: "checker-batch", mode: "fixed", verdictEligible: false, selectedCases: 1 });
+    expect(metrics.meta).toMatchObject({ baseline: "7.1.1-rc", adapter: "checker-batch", mode: "fixed", verdictEligible: false, selectedCases: 1 });
     expect(metrics.meta.tools.candidate).toMatchObject({ sha256: digest, version: "Synthetic checker 1" });
     expect(metrics.skips).toEqual([]);
     expect(metrics.totals.ran).toBe(1);
