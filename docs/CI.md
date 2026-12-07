@@ -245,7 +245,7 @@ bun src/run.ts --baseline 6.0.3 --corpus /path/to/strada/tests/cases \
 
 要在 GitHub Actions 重跑默认的 28 例 RC 官方结果文件门禁，手动运行 [`smoke`](../.github/workflows/smoke.yml)
 并勾选 `force`；该档的报告产物是 `report-7.1.1-rc-official`。只想跑这一档、限制用例数或换适配器时，
-在仓库根目录安装依赖，并检出 [`config/baselines.json`](../config/baselines.json) 中 `ts71-official` 固定提交的
+在仓库根目录安装依赖，并检出 [`config/baselines.json`](../config/baselines.json) 中 `ts71-rc-official` 固定提交的
 测试集。下面的命令只取用例和对应的官方结果文件；后续两组命令均使用 `TS71_CASES`：
 
 ```sh
